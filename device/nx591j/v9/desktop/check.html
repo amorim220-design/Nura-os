@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>NURA · Teste de toque</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0d1626;color:#effaff;font:20px system-ui;padding:16px 4vw}
+main{max-width:1080px;margin:auto}header,section{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+header{justify-content:space-between}strong{color:#62e8db;letter-spacing:.06em}p{margin:12px 0}
+input,button{border-radius:12px;padding:14px;font:600 23px system-ui}
+input{flex:1;min-width:200px;background:#182b43;border:2px solid #82a1bf;color:white}
+input:focus{outline:3px solid #56e0db}button{border:none;color:#042328;background:#56e0db}
+output{display:block;font-weight:600;margin-top:14px}small{color:#a7c3da}output[data-ok="yes"]{color:#69f8a1}
+</style>
+<main><header><strong>NURA / L6</strong><small id="focus">Toque no campo</small></header>
+<p>Toque no campo, abra <b>KB</b> e digite <b>nura</b> sem tocar no campo outra vez.</p>
+<section><input id="field" placeholder="Digite aqui" aria-label="Teste de digitação" autocomplete="off" autocapitalize="off" spellcheck="false"><button id="reset">Recomeçar</button></section>
+<output id="result" aria-live="polite">Aguardando a primeira letra</output>
+<p><small id="count">As letras ficam nesta página. Use apenas a palavra de teste.</small></p></main>
+<script>
+const el=id=>document.getElementById(id);
+const field=el('field'), result=el('result');
+let losses=0, changes=0, wrong=false, previous='', active=false;
+function render(){
+  const value=field.value;
+  const pass=value==='nura' && changes===4 && !wrong && !losses;
+  result.dataset.ok=pass?'yes':'no';
+  result.textContent=pass?'Sequência correta e foco mantido':losses?'O campo perdeu o foco':wrong?'Sequência diferente. Recomece.':changes?'Continue digitando':'Aguardando a primeira letra';
+  el('count').textContent='Alterações: '+changes+'  ·  Perdas de foco: '+losses;
+  el('focus').textContent=active?'Campo ativo':'Campo sem foco';
+}
+field.onfocus=()=>{active=true;render()};
+function lost(){if(active){active=false;losses++;render()}}
+field.onblur=lost;
+window.addEventListener('blur',lost);
+window.addEventListener('focus',()=>{if(document.activeElement===field){active=true;render()}});
+field.oninput=()=>{
+  changes++;
+  wrong=wrong || !active || field.value!==('nura'.slice(0,changes)) || field.value.length!==previous.length+1;
+  previous=field.value;
+  render();
+};
+el('reset').onclick=()=>{losses=changes=0;wrong=false;previous=field.value='';field.focus();render()};
+</script></html>

@@ -6,3 +6,22 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# NURA local archives and private device records
+*.img
+*.img.*
+*.apk
+*.keystore
+*.pem
+*.p12
+*.key
+*.pcap*
+*.bin
+*.tar*
+client_secret*.json
+credentials*.json
+*token*.json
+.nura-orchestrator/
+.codex-attachments/
+**/flash-*.json
+**/private-backups/
