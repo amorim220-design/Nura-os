@@ -4,6 +4,8 @@ O NURA OS explora como usar um celular como computador de mesa. No **Nubia Z17 L
 
 **[Explorar o código Linux](https://github.com/amorim220-design/Nura-os/tree/snapshot/nura-linux-20261213)** · [Histórico do Nubia](https://github.com/amorim220-design/Nura-os/blob/4ee81155e11de57ba069344c6f9fa26489ecb489/device/nx591j/v9/README.md) · [Guia para outros celulares](https://github.com/amorim220-design/Nura-os/blob/4ee81155e11de57ba069344c6f9fa26489ecb489/docs/ports/README.md)
 
+[Diário de desenvolvimento, pendências e oportunidades de apoio](DESENVOLVIMENTO.md)
+
 ## Por onde começar
 
 | Objetivo | Onde encontrar |
