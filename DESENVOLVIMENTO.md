@@ -1,0 +1,34 @@
+# Desenvolvimento e oportunidades do NURA OS
+
+[Visão geral](README.md) · [Código Linux de referência](https://github.com/amorim220-design/Nura-os/tree/4ee81155e11de57ba069344c6f9fa26489ecb489) · [Como preservar o projeto](https://github.com/amorim220-design/Nura-os/blob/4ee81155e11de57ba069344c6f9fa26489ecb489/docs/PRESERVACAO.md)
+
+## Diário de desenvolvimento
+
+### 14/12/2026 — Desktop L6.2 no Nubia Z17 Lite
+
+- **No aparelho** — A área de trabalho iniciou com a base protegida contra escrita. Em duas pesquisas no Chromium com teclado virtual, o monitor coletou 1.117 amostras em cerca de 75 segundos com a janela em tamanho normal. Nenhuma indicou perda dos quatro controles monitorados. Ainda falta medir o consumo de CPU durante reprodução de vídeo.
+- **Energia** — Na tomada, a carga indicada passou de 75% para 77% com a sessão manual desligada. Uma prévia temporária do painel separou a corrente da bateria do estado do botão. Falta integrar a mudança. O toque não despertou a tela após o apagamento automático.
+- **Conectividade** — O acesso remoto temporário funcionou na rede inicial. Após a troca de rede, a conexão falhou antes da negociação SSH. Falta verificar a reconexão sem cabo. Pareamento Bluetooth e áudio de inicialização aguardam teste físico.
+- **Em laboratório** — Os testes do [LD36](https://github.com/amorim220-design/Nura-os/tree/4ee81155e11de57ba069344c6f9fa26489ecb489/components/ld36) cobrem protocolo e transporte simulado. A imagem na TV ainda precisa de validação com o adaptador.
+- **Próximo passo** — Registrar um procedimento reproduzível para investigar o despertar por toque, com duração da inatividade, estado da tela e resultado de cada forma de despertar.
+
+## Oportunidades de apoio
+
+Critérios consultados em 14/12/2026. Verificar os termos novamente antes de cada inscrição. Nenhuma candidatura enviada nesta revisão.
+
+| Programa | O que oferece | Próxima ação |
+|---|---|---|
+| [GitHub Sponsors](https://docs.github.com/en/sponsors/getting-started-with-github-sponsors/about-github-sponsors) | O Brasil está entre as regiões atendidas. A comunidade pode apoiar mantenedores diretamente. | Preparar uma descrição pública das entregas que o apoio financiaria, como testes de vídeo em hardware real. O cadastro financeiro é privado e depende do titular. |
+| [Codex for Open Source](https://developers.openai.com/community/codex-for-oss) | Seis meses de ChatGPT Pro com Codex para selecionados. O programa também avalia projetos que expliquem sua importância para o ecossistema. | Mostrar exemplos verificáveis de reutilização do código, revisões e testes. O alcance externo do NURA ainda precisa ser demonstrado. [Formulário oficial](https://openai.com/form/codex-for-oss/). |
+| [Claude para código aberto](https://claude.com/contact-sales/claude-for-oss) | Seis meses de assinatura para selecionados. Os [termos](https://www.anthropic.com/claude-for-oss-terms) exigem conta GitHub com pelo menos dois anos, atividade pública nos 90 dias anteriores e contribuição em projeto com licença aprovada pela OSI, entre outros critérios. | Rever em 15/01/2028, quando a conta atual completa dois anos. A data por si só não garante aprovação. |
+
+## Preparação para futuras candidaturas
+
+- [ ] Inventariar autoria, licenças e permissões dos componentes. A licença geral do NURA ainda precisa ser definida pelo titular.
+- [ ] Documentar como executar os testes locais de cada componente, com versão e resultado esperado.
+- [ ] Registrar contribuições externas aceitas, projetos que reutilizam componentes e relatos de uso em outros aparelhos. Vincular as evidências públicas e indicar o período medido.
+- [ ] Em cada entrega, registrar data, mudança, resultado, limitação, próxima ação e link para o código quando disponível. Manter registros brutos e identificadores privados fora do repositório.
+
+### Resumo do projeto para candidaturas
+
+O NURA OS investiga como reaproveitar celulares como computadores Linux. O primeiro alvo é o Nubia Z17 Lite. O projeto documenta a inicialização protegida, a interação por toque em janelas X11 e os testes de um adaptador de vídeo. O apoio ajudaria a revisar mudanças, tornar os testes reproduzíveis e separar as partes reutilizáveis das adaptações específicas do aparelho.
