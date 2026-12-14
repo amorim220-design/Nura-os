@@ -6,6 +6,10 @@ O NURA OS explora como usar um celular como computador de mesa. No **Nubia Z17 L
 
 [Diário de desenvolvimento, pendências e oportunidades de apoio](DESENVOLVIMENTO.md)
 
+[Como contribuir e reproduzir os testes](CONTRIBUTING.md) · [Desenvolvimento Linux](https://github.com/amorim220-design/Nura-os/tree/dev/nura-linux) · [Licença MIT e escopo](LICENCIAMENTO.md)
+
+**English** · NURA OS explores extending the useful life of older phones by turning them into Linux desktops. The first target is the Nubia Z17 Lite. The project documents protected boot, touchscreen window management and experimental video transport. [Run the desktop focus checks and 21 simulated LD36 tests without a phone](CONTRIBUTING.md).
+
 ## Por onde começar
 
 | Objetivo | Onde encontrar |
