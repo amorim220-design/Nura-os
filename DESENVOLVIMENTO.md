@@ -4,6 +4,10 @@
 
 ## Diário de desenvolvimento
 
+### 14/12/2026 — Contribuições e licenciamento
+
+Publicamos a [licença MIT para o material próprio](LICENCIAMENTO.md) na demonstração e na [linha de desenvolvimento Linux](https://github.com/amorim220-design/Nura-os/tree/f6efd2bd0f9d371b36750d42190b0d4958a8e436). O [guia de contribuição](CONTRIBUTING.md) indica os resultados esperados para foco de janelas e 21 casos simulados do LD36. A revisão conferiu o código dos testes sem repetir os ensaios. A próxima evidência procurada é a reprodução independente em outro computador.
+
 ### 14/12/2026 — Desktop L6.2 no Nubia Z17 Lite
 
 - **No aparelho** — A área de trabalho iniciou com a base protegida contra escrita. Em duas pesquisas no Chromium com teclado virtual, o monitor coletou 1.117 amostras em cerca de 75 segundos com a janela em tamanho normal. Nenhuma indicou perda dos quatro controles monitorados. Ainda falta medir o consumo de CPU durante reprodução de vídeo.
@@ -24,8 +28,8 @@ Critérios consultados em 14/12/2026. Verificar os termos novamente antes de cad
 
 ## Preparação para futuras candidaturas
 
-- [ ] Inventariar autoria, licenças e permissões dos componentes. A licença geral do NURA ainda precisa ser definida pelo titular.
-- [ ] Documentar como executar os testes locais de cada componente, com versão e resultado esperado.
+- [ ] Inventariar autoria, licenças e permissões dos componentes. A MIT cobre o material próprio. A auditoria de componentes externos continua aberta.
+- [x] Documentar os testes locais do Desktop L6.2 e do LD36 com versão e resultado esperado.
 - [ ] Registrar contribuições externas aceitas, projetos que reutilizam componentes e relatos de uso em outros aparelhos. Vincular as evidências públicas e indicar o período medido.
 - [ ] Em cada entrega, registrar data, mudança, resultado, limitação, próxima ação e link para o código quando disponível. Manter registros brutos e identificadores privados fora do repositório.
 
