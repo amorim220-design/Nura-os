@@ -18,7 +18,7 @@ Publicamos a [licença MIT para o material próprio](LICENCIAMENTO.md) na demons
 
 ## Oportunidades de apoio
 
-Critérios consultados em 14/12/2026. Verificar os termos novamente antes de cada inscrição. Nenhuma candidatura enviada nesta revisão.
+Critérios consultados em 14/12/2026. Verificar os termos novamente antes de cada inscrição. A OpenAI confirmou o recebimento da candidatura do NURA ao Codex for Open Source em 14/12/2026. A seleção está pendente.
 
 | Programa | O que oferece | Próxima ação |
 |---|---|---|
