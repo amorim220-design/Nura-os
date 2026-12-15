@@ -4,6 +4,12 @@
 
 ## Diário de desenvolvimento
 
+### 15/12/2026 — SSH pelo hotspot sem USB
+
+No Nubia, após a troca de Wi-Fi para um hotspot, uma nova sessão SSH pelo Remote.It confirmou a identidade do aparelho e autenticou por chave. O Desktop protegido continuou ativo no mesmo boot. A rota padrão usava Wi-Fi, o USB estava sem conexão de dados e os dois agentes registravam zero reinícios.
+
+O teste confirmou o acesso após a troca de rede. Ainda falta verificar se o aparelho volta ao hotspot e aceita uma nova sessão após reiniciar.
+
 ### 15/12/2026 — Prévia de repouso e despertar no Nubia
 
 O desligamento do painel pelo X11 impedia o retorno por toque no teste anterior. A [prévia para o NX591J](https://github.com/amorim220-design/Nura-os/commit/c052f7e8303dd9fc2b0f1061812c5674febaa6c4) mantém o sensor e o painel ativos, cobre a área de trabalho e reduz o brilho. Esse modo pode consumir mais energia e não bloqueia a sessão.
