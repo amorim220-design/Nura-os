@@ -4,6 +4,13 @@
 
 ## Diário de desenvolvimento
 
+### 15/12/2026 — Inicialização automática do Remote.It validada no NX591J
+
+- **Antes da atualização** — O SSH externo funcionou sem conexão USB de dados na sessão preparada manualmente.
+- **Instalação** — A primeira tentativa parou antes da escrita porque uma verificação ainda esperava a versão anterior à L6.2. Após corrigir a comparação, o procedimento confirmou a versão instalada e a recuperação. A leitura integral da partição de boot conferiu com a nova imagem.
+- **Após reiniciar** — O Desktop iniciou com a base somente leitura. Os agentes aguardaram a rede e iniciaram sem intervenção manual. Uma sessão SSH por chave pelo proxy externo confirmou o mesmo boot observado por USB, com ambos os agentes ativos e sem reinícios. O túnel de teste foi encerrado.
+- **Pendente** — Validar a reconexão após trocar de Wi-Fi sem USB. A inicialização depende dos arquivos privados mantidos no cache do aparelho.
+
 ### 15/12/2026 — Acesso remoto após reiniciar o Nubia
 
 - **No aparelho** — O SSH por chave via Remote.It funcionou em duas inicializações da L6.2. O cabo USB permaneceu conectado para diagnóstico. Após reiniciar, foi preciso recuperar o cadastro salvo pelo canal USB e reiniciar os agentes com o Wi-Fi disponível. Os dois túneis de teste foram encerrados.
