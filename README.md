@@ -1,6 +1,6 @@
 # NURA OS
 
-O NURA OS explora como usar um celular como computador de mesa. No **Nubia Z17 Lite (NX591J)**, o projeto já inicia uma área de trabalho Linux em paisagem, com janelas, teclado virtual e Chromium. Em um teste de quase dois minutos, o adaptador LD36 exibiu a área de trabalho ao vivo na TV em 720p.
+O NURA OS explora como usar um celular como computador de mesa. No **Nubia Z17 Lite (NX591J)**, o projeto já inicia uma área de trabalho Linux em paisagem, com janelas, teclado virtual e Chromium. Na prévia em RAM, o LD36 exibiu o Desktop na TV em 720p e o som do Chromium chegou à TV por Bluetooth.
 
 **[Explorar o código Linux](https://github.com/amorim220-design/Nura-os/tree/snapshot/nura-linux-20261213)** · [Histórico do Nubia](https://github.com/amorim220-design/Nura-os/blob/4ee81155e11de57ba069344c6f9fa26489ecb489/device/nx591j/v9/README.md) · [Guia para outros celulares](https://github.com/amorim220-design/Nura-os/blob/4ee81155e11de57ba069344c6f9fa26489ecb489/docs/ports/README.md)
 
@@ -17,7 +17,7 @@ O NURA OS explora como usar um celular como computador de mesa. No **Nubia Z17 L
 | Experimentar a interface no navegador | A branch `main` contém a demonstração em React, TypeScript e Vite. Os indicadores de hardware são simulados. |
 | Estudar o sistema que roda no celular | A branch `snapshot/nura-linux-20261213` reúne fontes selecionadas da versão Linux V9, baseada em postmarketOS. |
 | Investigar o foco das janelas e o teclado | [Desktop X11 L6.2 em Python](https://github.com/amorim220-design/Nura-os/blob/4ee81155e11de57ba069344c6f9fa26489ecb489/device/nx591j/v9/desktop/desktop.py) |
-| Entender a comunicação com o adaptador de TV | [LD36, testes e prévia física](https://github.com/amorim220-design/Nura-os/blob/415761799516b966970d06e740d9fb24a251846c/components/ld36/README.md) |
+| Entender a comunicação com o adaptador de TV | [LD36, testes e prévia física](https://github.com/amorim220-design/Nura-os/blob/78e8c36693f4d383b87227b7a0a7252b3ed6d097/components/ld36/README.md) |
 
 ## O que funciona no Nubia
 
@@ -30,8 +30,8 @@ Atualização de **15 de dezembro de 2026**. O [registro de código de 13 de dez
 | Chromium | A pesquisa com teclado virtual funcionou com os controles da janela visíveis. | Reduzir os picos de CPU ao abrir o YouTube. |
 | Rede e USB | Wi-Fi, navegação e SSH por USB funcionaram. O Remote.It iniciou automaticamente e o SSH por chave funcionou após o reinício e, em outro teste, após a troca para um hotspot sem USB. | Verificar a reconexão ao hotspot após reiniciar. |
 | Bateria | Na tomada, a estimativa subiu de 75% para 77% com a sessão manual desligada. Uma prévia do painel mostrou a corrente real no PC. | Integrar a indicação de carga separada do botão manual e medir a autonomia. |
-| Bluetooth e áudio | Rádio ligado no NX591J. Ensaio de áudio sintético em memória aprovado. | Localizar o receptor, parear e testar som na TV e na inicialização. |
-| TV via LD36 | Espelhamento temporário confirmado na TV, com orientação corrigida e envio de quase 6 fps. | Início e parada pelo botão confirmados. Faltam reconexão, uso prolongado, áudio e integração permanente. |
+| Bluetooth e áudio | Pareamento e áudio do Chromium confirmados na TV via A2DP. | Verificar sincronismo, reconexão, alto-falantes internos e som de inicialização. |
+| TV via LD36 | Sessão em 720p por mais de 16 minutos com a orientação correta. | Comparar carga da CPU e fluidez, testar retirada do cabo e preparar integração permanente. |
 
 **Uma descoberta importante sobre a bateria.** O aviso de sessão manual interrompida pode aparecer mesmo quando a bateria recebe energia. Para diagnosticar a carga, compare a corrente líquida da bateria com a evolução do percentual. O limite configurado na entrada USB, sozinho, não informa quanto está entrando na bateria.
 

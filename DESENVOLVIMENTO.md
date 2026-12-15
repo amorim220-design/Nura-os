@@ -4,6 +4,16 @@
 
 ## Diário de desenvolvimento
 
+### 15/12/2026 — Imagem e som do Chromium na TV
+
+**Confirmado no Nubia.** O LD36 exibiu o Desktop em 720p. Durante o espelhamento, o Nubia encontrou o receptor Bluetooth e o usuário ouviu o áudio do Chromium na TV. A saída A2DP usou SBC estéreo a 48 kHz. O áudio de inicialização e os alto-falantes internos continuam pendentes.
+
+**Estabilidade e desempenho.** Duas falhas de alinhamento na USB motivaram limitar as escritas a 4096 bytes. A sessão seguinte passou de 16 minutos e terminou pelo botão. Com o Chromium aberto, uma amostra de seis segundos chegou a 96,8% de CPU ocupada. Esse valor descreve o sistema inteiro.
+
+**[Prévia em RAM e testes](https://github.com/amorim220-design/Nura-os/commit/78e8c36693f4d383b87227b7a0a7252b3ed6d097).** O botão TV + som e o ajuste automático entre 4 e 6 fps estão em teste no Nubia. O vídeo iniciou e o transporte A2DP voltou a ficar ativo. A economia de CPU ainda precisa de medição comparável. Sete testes locais verificaram controle, cancelamento, seleção de receptor e cadência.
+
+**Próximas verificações.** Medir sincronismo e fluidez, comparar a CPU com o mesmo vídeo, retirar e reconectar o cabo em ensaio controlado e validar a inicialização persistente com recuperação disponível.
+
 ### 15/12/2026 — Controle da TV e primeira ativação do Bluetooth
 
 Na [prévia do LD36](https://github.com/amorim220-design/Nura-os/commit/415761799516b966970d06e740d9fb24a251846c), o usuário iniciou e parou a transmissão pelo botão flutuante e confirmou letras mais nítidas em 720p. O emissor enviou 663 quadros em 113,78 segundos (5,83 fps). Dois testes simulados verificaram o controle. A recuperação após retirar o cabo e o uso prolongado continuam pendentes.
