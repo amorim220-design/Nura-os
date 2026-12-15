@@ -1,0 +1,88 @@
+"""Bounded test. Only the local USB endpoint receives the desktop."""
+import os
+import pwd
+import re
+import signal
+import struct
+import subprocess
+import threading
+import time
+from pathlib import Path
+from queue import Queue, Full
+
+
+def heartbeats(fd, pending):
+    try:
+        for _ in range(128):
+            data = os.read(fd, 4096)
+            if not data:
+                return
+            if data == bytes(4):
+                pending.put_nowait(data)
+    except (OSError, Full):
+        pass
+    finally:
+        os.close(fd)
+
+
+def send(session, tx, rx):
+    angle = int(os.environ.get('LD36_ANGLE', '90'))
+    if angle not in (0, 90, 180, 270):
+        raise ValueError('angle')
+    print('VDAT angle', angle, flush=True)
+    mode = session.session.mode
+    if (mode.width, mode.height) != (1280, 720):
+        raise ValueError('resolution')
+    account = pwd.getpwuid(int(os.environ['LD36_DESKTOP_UID']))
+    if not account.pw_uid:
+        raise ValueError('expected desktop account')
+    signal.alarm(46)
+    pending = Queue(8)
+    threading.Thread(target=heartbeats, args=(os.dup(rx), pending), daemon=True).start()
+    env = dict(HOME=account.pw_dir, PATH='/usr/sbin:/usr/bin:/bin', DISPLAY=':0',
+               GST_REGISTRY_UPDATE='no', GST_REGISTRY_FORK='no', LD36_SHM='1')
+    count = 180
+    with Path(__file__).with_name('screen_source.py').open('rb') as source:
+        process = subprocess.Popen(['/usr/sbin/python3', '-IB', '-', str(count), 'pipe'],
+                                   stdin=source, stdout=subprocess.PIPE, env=env, cwd='/',
+                                   user=account.pw_uid, group=account.pw_gid, extra_groups=[])
+    try:
+        start = time.monotonic()
+        for i in range(count):
+            n, = struct.unpack('<I', process.stdout.read(4))
+            if not 5 <= n <= 1048500:
+                raise ValueError('bad size')
+            frame = process.stdout.read(n)
+            if len(frame) != n:
+                raise IOError('truncated')
+            parts = re.split(b'\x00\x00\x00?\x01', frame)
+            if parts[0] or not parts[1:] or not all(parts[1:]):
+                raise ValueError('NAL framing')
+            config, picture = [], []
+            for nal in parts[1:]:
+                target = config if nal[0] & 31 in (7, 8) else picture
+                target.append(b'\0\0\0\1' + nal)
+            # The offline adapter expires a session after 4 s without input.
+            # Use confirmed incoming heartbeat traffic to track liveness.
+            while not pending.empty():
+                session.feed(pending.get_nowait())
+            for batch in (config, picture):
+                if batch:
+                    session.video(b''.join(batch), int(time.time()*1000), angle)
+                    while session.pending:
+                        if not session.write_once(lambda data: os.write(tx, data[:16384])):
+                            raise IOError('bulk stalled')
+            if i == 0 or i % 30 == 29:
+                temperatures = [int(p.read_text()) for p in Path('/sys/class/thermal').glob('thermal_zone*/temp')]
+                peak = max(temperatures)
+                print('max sensor mC', peak, flush=True)
+                if peak >= 65000:
+                    raise RuntimeError('test temperature cutoff')
+                print('screen frames', i + 1, 'elapsed', round(time.monotonic()-start, 2), flush=True)
+        if process.wait(timeout=2):
+            raise IOError('capture failed')
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=2)
+        process.stdout.close()

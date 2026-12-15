@@ -1,6 +1,6 @@
 # LD36 · adaptador de espelhamento
 
-Implementação experimental em Python da sessão Mirror v2 para Linux. O [diagnóstico Android](https://github.com/amorim220-design/NURA-LD36-Diagnostic) continua em projeto separado. A proposta para Linux usa o adaptador como host e o celular como periférico. Essa hipótese ainda precisa de captura física.
+Implementação experimental em Python da sessão Mirror v2 para Linux. O [diagnóstico Android](https://github.com/amorim220-design/NURA-LD36-Diagnostic) continua em projeto separado. A proposta para Linux usa o adaptador como host e o celular como periférico. O teste no NX591J confirmou os pedidos AOA do adaptador.
 
 | Módulo | Responsabilidade | Ensaios registrados |
 |---|---|---|
@@ -9,12 +9,21 @@ Implementação experimental em Python da sessão Mirror v2 para Linux. O [diagn
 | [stream.py](stream.py) | Entradas fragmentadas, escritas parciais, limite da fila e desconexão | 5 |
 | [stream_ep0.py](stream_ep0.py) | Modelo binário FunctionFS e passagem do controle para o fluxo de dados | 4 |
 
-Os 21 testes em memória exercitam mensagens sintéticas, incluindo fragmentação em todas as posições da negociação. O componente não abre portas, não captura a tela nem configura o controlador USB. Os vetores H.264 testam o enquadramento, sem comprovar decodificação.
+Os 21 testes em memória exercitam mensagens sintéticas, incluindo fragmentação em todas as posições da negociação. O simulador não abre portas, não captura a tela nem configura o controlador USB. Os vetores H.264 testam o enquadramento, sem comprovar decodificação.
 
 A [especificação AOA](https://source.android.com/docs/core/interaction/accessories/aoa) indica pedidos 51, 52 e 53 em decimal. Em hexadecimal são 0x33, 0x34 e 0x35. Os modelos de identificação usados no teste vêm da investigação do aplicativo e podem divergir do dongle real.
 
 O build V9 contém usb_f_fs como módulo. Ele não foi encontrado no ramdisk da v5. As fontes locais de FunctionFS sugerem a possibilidade de receber pedidos de dispositivo antes de SET_CONFIGURATION usando ALL_CTRL_RECIP e CONFIG0_SETUP. A leitura do endpoint de controle deve começar antes de ENABLE. O modelo exige concluir o status de START antes da reenumeração.
 
-## O que ainda falta
+## Ensaio físico de 15/12/2026 no NX591J
 
-Validar o módulo e a negociação com um perfil de laboratório separado. O caminho de manutenção NCM usa a mesma porta. Antes de conectar o adaptador, prever acesso independente e retorno automático ao perfil anterior. Começar com vídeo sintético decodificável. Só testar captura da área de trabalho com consentimento. Espelhamento real e áudio permanecem pendentes.
+O perfil USB de manutenção recusou GET_PROTOCOL. Com FunctionFS temporário, o adaptador enviou seis campos sem NUL final. O ensaio normalizou o terminador, validou a identidade esperada e recebeu START. Após a reenumeração, o LD36 enviou SYNC versão 3 e STAR antes da confirmação. A resposta ao SYNC recíproco permitiu receber o ACK.
+
+O teste com barras completou 30 quadros após habilitar a leitura simultânea do canal de retorno. A primeira transmissão X11 acompanhou o movimento, com a barra de tarefas à direita. O ângulo VDAT de 90° corrigiu a orientação. Com MIT-SHM, libyuv e OpenH264, o Nubia enviou 180 quadros em 30,3 segundos a 1280 × 720. O usuário confirmou melhora visual. A taxa de exibição na TV não foi medida.
+
+### Limites da prévia
+
+- **trial_ep0.py** troca temporariamente o perfil USB e pode cortar o acesso de manutenção. O teste usou acesso independente e temporizador externo de restauração. Ambos são necessários. O perfil ACM/NCM voltou ao final.
+- **bars_trial.py** depende de uma amostra sintética local não distribuída.
+- **screen_source.py** captura a tela inteira. **screen_link.py** transmite o conteúdo visível. Use apenas com consentimento e em uma TV de confiança. A cópia pública exige LD36_DESKTOP_UID fornecido pelo administrador em lugar da conta local do ensaio. Essa adaptação não foi testada no aparelho.
+- O material documenta um protótipo em RAM. O lançador e o temporizador não estão incluídos. Faltam controle de início e parada, uso prolongado, áudio e integração permanente.
