@@ -4,6 +4,13 @@
 
 ## Diário de desenvolvimento
 
+### 15/12/2026 — Prévia de repouso e despertar no Nubia
+
+O desligamento do painel pelo X11 impedia o retorno por toque no teste anterior. A [prévia para o NX591J](https://github.com/amorim220-design/Nura-os/commit/c052f7e8303dd9fc2b0f1061812c5674febaa6c4) mantém o sensor e o painel ativos, cobre a área de trabalho e reduz o brilho. Esse modo pode consumir mais energia e não bloqueia a sessão.
+
+- **No aparelho, em RAM** — O teste por comando reduziu o brilho de 2048 para 1 e restaurou 2048. O usuário confirmou que conseguiu acordar o Desktop. Os registros não distinguem qual gesto foi usado.
+- **Pendente** — A instalação permanente do despertar ainda depende do Recovery. O [roteiro de verificação](https://github.com/amorim220-design/Nura-os/blob/c052f7e8303dd9fc2b0f1061812c5674febaa6c4/device/nx591j/v9/desktop/wake/README.md) cobre toque, energia, volume, inatividade e reinício.
+
 ### 15/12/2026 — Inicialização automática do Remote.It validada no NX591J
 
 - **Antes da atualização** — O SSH externo funcionou sem conexão USB de dados na sessão preparada manualmente.
