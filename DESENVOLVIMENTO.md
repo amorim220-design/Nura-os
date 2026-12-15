@@ -4,6 +4,12 @@
 
 ## Diário de desenvolvimento
 
+### 15/12/2026 — Controle da TV e primeira ativação do Bluetooth
+
+Na [prévia do LD36](https://github.com/amorim220-design/Nura-os/commit/415761799516b966970d06e740d9fb24a251846c), o usuário iniciou e parou a transmissão pelo botão flutuante e confirmou letras mais nítidas em 720p. O emissor enviou 663 quadros em 113,78 segundos (5,83 fps). Dois testes simulados verificaram o controle. A recuperação após retirar o cabo e o uso prolongado continuam pendentes.
+
+No NX591J, o controlador Bluetooth ligou em BR/EDR com o Wi-Fi ativo. A busca ainda não encontrou o receptor. O teste ALSA verificou 1.920 bytes de áudio sintético em memória. Faltam pareamento, som na TV e confirmação de persistência.
+
 ### 15/12/2026 — Desktop ao vivo na TV pelo LD36
 
 A [prévia Linux](https://github.com/amorim220-design/Nura-os/commit/a5d5a5cfddf62b8e11ae8915d463446fa27227fe) passou da simulação para o teste físico no NX591J. O perfil de manutenção recusava o pedido inicial do LD36. Um perfil temporário com FunctionFS completou a negociação AOA e Mirror. A leitura simultânea do canal de retorno permitiu enviar 30 quadros de barras coloridas, confirmadas na TV.
