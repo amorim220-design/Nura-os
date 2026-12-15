@@ -28,7 +28,7 @@ Atualização de **14 de dezembro de 2026**. O [registro de código de 13 de dez
 | Inicialização | A L6.2 iniciou no Nubia com a base do sistema protegida contra escrita. | Acompanhar a estabilidade em uso prolongado. |
 | Tela e toque | O Desktop X11 funciona em 1920 × 1080 com toque. | Corrigir o despertar após o apagamento automático. O toque sozinho não reativou a tela no teste. |
 | Chromium | A pesquisa com teclado virtual funcionou com os controles da janela visíveis. | Reduzir os picos de CPU ao abrir o YouTube. |
-| Rede e USB | Wi-Fi, navegação e SSH por USB funcionaram. O SSH via Remote.It funcionou em duas inicializações, com intervenção manual após reiniciar. | Validar a inicialização automática e a troca de Wi-Fi sem USB. |
+| Rede e USB | Wi-Fi, navegação e SSH por USB funcionaram. O Remote.It iniciou automaticamente e o SSH por chave funcionou após o reinício. | Testar a reconexão ao trocar de Wi-Fi sem USB. |
 | Bateria | Na tomada, a estimativa subiu de 75% para 77% com a sessão manual desligada. Uma prévia do painel mostrou a corrente real no PC. | Integrar a indicação de carga separada do botão manual e medir a autonomia. |
 | Bluetooth e áudio | Validação física pendente. | Testar pareamento, saída de som e áudio de inicialização. |
 | TV via LD36 | Os testes locais cobrem o protocolo e o transporte simulado. | Validar o adaptador físico, a codificação de vídeo e a imagem na TV. |
