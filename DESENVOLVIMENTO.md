@@ -3,6 +3,9 @@
 [Visão geral](README.md) · [Código Linux de referência](https://github.com/amorim220-design/Nura-os/tree/4ee81155e11de57ba069344c6f9fa26489ecb489) · [Como preservar o projeto](https://github.com/amorim220-design/Nura-os/blob/4ee81155e11de57ba069344c6f9fa26489ecb489/docs/PRESERVACAO.md)
 
 ## Diário de desenvolvimento
+### 15/12/2026 — Botão combinado e limites de desempenho
+
+O usuário confirmou imagem e áudio do Chromium na TV ao tocar uma vez em **TV + som**. A sessão foi iniciada novamente e o áudio A2DP voltou a 48 kHz. Sob reprodução de vídeo no navegador, a CPU ficou entre 98,9% e 99,5% em duas medições, mesmo com a taxa de envio adaptativo reduzida para cerca de 4 quadros por segundo. A temperatura observada foi 54–55 °C. A cadência adaptativa funcionou, mas não resolveu a saturação. Fica como prioridade investigar aceleração gráfica, composição X11 e decodificação do vídeo. O sincronismo e a recuperação após retirar o cabo seguem sem validação.
 
 ### 15/12/2026 — TV com imagem e som em um toque
 
