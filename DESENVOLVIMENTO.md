@@ -4,6 +4,12 @@
 
 ## Diário de desenvolvimento
 
+### 15/12/2026 — Acesso remoto após reiniciar o Nubia
+
+- **No aparelho** — O SSH por chave via Remote.It funcionou em duas inicializações da L6.2. O cabo USB permaneceu conectado para diagnóstico. Após reiniciar, foi preciso recuperar o cadastro salvo pelo canal USB e reiniciar os agentes com o Wi-Fi disponível. Os dois túneis de teste foram encerrados.
+- **Preparação local** — A imagem com inicialização automática passou pela comparação dos arquivos. O Nubia voltou ao Desktop em vez de entrar no Recovery e a bateria indicou 53%, abaixo dos 60% exigidos pelo procedimento. O boot original foi preservado.
+- **Próximos testes** — Verificar se os agentes aguardam a rede, confirmar o Recovery com carga suficiente e validar separadamente a inicialização automática e a troca de Wi-Fi sem cabo.
+
 ### 14/12/2026 — Contribuições e licenciamento
 
 Publicamos a [licença MIT para o material próprio](LICENCIAMENTO.md) na demonstração e na [linha de desenvolvimento Linux](https://github.com/amorim220-design/Nura-os/tree/f6efd2bd0f9d371b36750d42190b0d4958a8e436). O [guia de contribuição](CONTRIBUTING.md) indica os resultados esperados para foco de janelas e 21 casos simulados do LD36. A revisão conferiu o código dos testes sem repetir os ensaios. A próxima evidência procurada é a reprodução independente em outro computador.
