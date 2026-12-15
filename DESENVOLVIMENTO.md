@@ -4,6 +4,10 @@
 
 ## Diário de desenvolvimento
 
+### 15/12/2026 — TV com imagem e som em um toque
+
+O usuário confirmou que o botão **TV + som** iniciou o espelhamento e o áudio do Chromium juntos na prévia em RAM. Na [medição no Nubia](https://github.com/amorim220-design/Nura-os/commit/1d5a2330272d9382fae3cabb83935827d0d9d076), a transmissão reduziu o envio para cerca de 4 fps sob carga, mas a CPU ainda atingiu 99,5%. A prioridade é reduzir a carga do navegador e medir o sincronismo. A recuperação após retirar o cabo e a instalação permanente seguem pendentes.
+
 ### 15/12/2026 — Imagem e som do Chromium na TV
 
 **Confirmado no Nubia.** O LD36 exibiu o Desktop em 720p. Durante o espelhamento, o Nubia encontrou o receptor Bluetooth e o usuário ouviu o áudio do Chromium na TV. A saída A2DP usou SBC estéreo a 48 kHz. O áudio de inicialização e os alto-falantes internos continuam pendentes.
