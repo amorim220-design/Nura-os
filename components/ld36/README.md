@@ -66,6 +66,10 @@ python3 -B components/ld36/chromium_audio_test.py
 python3 -B components/ld36/combined_test.py
 ```
 
-O botão TV + som e o ajuste automático entre 4 e 6 fps estão em teste no Nubia. O vídeo iniciou e o transporte A2DP voltou a ficar ativo. A economia de CPU ainda precisa de medição comparável.
+## Resultado do botão combinado em 15/12/2026
+
+Partindo da transmissão parada, o usuário tocou apenas em **TV + som** e confirmou a imagem e o áudio do Chromium na TV. A saída do navegador estava ativa em estéreo a 44,1 kHz. O transporte Bluetooth voltou a funcionar em SBC a 48 kHz. O ensaio ocorreu na mesma sessão do sistema, sem retirada do cabo ou reinicialização.
+
+Em duas janelas consecutivas de seis segundos, a CPU ocupada ficou em 98,9% e 99,5%. O emissor registrou aproximadamente 4,08 e 3,91 fps a partir das marcas de progresso. As leituras térmicas foram 54 e 55 °C. A redução de cadência ocorreu, mas a CPU continuou saturada. O conteúdo não foi controlado para comparação. Em uma amostra separada havia quatro CPUs lógicas online. Investigar primeiro a carga do Chromium e do Xorg.
 
 Os fontes documentam o experimento. O pacote público não inclui a identidade do receptor, o perfil do navegador, os lançadores privados ou a configuração de boot. Faltam medir sincronismo, comparar CPU com o mesmo vídeo, verificar a recuperação após retirada do cabo e validar persistência.
