@@ -34,3 +34,5 @@ ee6d23d69d8f4c2fc5529fbc687115481aa8f9d61092eaabdfcd9a28f91e9d9f  device/nx591j/
 88e15f8b7635fb8f0aa24dabd03731b84359340af25c32bdb9113cd045aa247b  device/nx591j/v9/src/nura_theme.py
 787930982bfa1e6591a231fd8cfa4189aaf49e90f9eb62d831d7cd4865c81705  device/nx591j/v9/src/nura_ui.py
 f9f9f933e7d3b412d8c8e5b9fe0afbff6311df27bd3595c64409584e95c165ef  device/nx591j/v9/src/nura_window.py
+8f4f69eab3ad5abc5e2fbeda2cf8ee9a20885e14ec1a1ab5cb7e335b10f85465  device/nx591j/v9/desktop/wake/README.md
+8a6330a0b1adc59342a56f35734c64f36096a0713743aac6fc3ccbbc6a661e56  device/nx591j/v9/desktop/wake/wake.py
