@@ -4,6 +4,14 @@
 
 ## Diário de desenvolvimento
 
+### 15/12/2026 — Desktop ao vivo na TV pelo LD36
+
+A [prévia Linux](https://github.com/amorim220-design/Nura-os/commit/a5d5a5cfddf62b8e11ae8915d463446fa27227fe) passou da simulação para o teste físico no NX591J. O perfil de manutenção recusava o pedido inicial do LD36. Um perfil temporário com FunctionFS completou a negociação AOA e Mirror. A leitura simultânea do canal de retorno permitiu enviar 30 quadros de barras coloridas, confirmadas na TV.
+
+O usuário viu as janelas se moverem e confirmou a barra de tarefas embaixo após ajustar a saída para 90°. A captura por memória compartilhada e a conversão com libyuv elevaram o envio de cerca de 3 para **5,94 fps em 720p**. Foram 180 quadros em 30,3 segundos. A maior temperatura amostrada foi 47 °C. A USB retornou ao perfil de manutenção.
+
+A sessão terminou e a prévia ficou em RAM. Faltam controle de início e parada, uso prolongado, áudio e instalação permanente. O [relatório técnico](https://github.com/amorim220-design/Nura-os/blob/a5d5a5cfddf62b8e11ae8915d463446fa27227fe/components/ld36/README.md) explica os limites do teste e a adaptação da cópia pública.
+
 ### 15/12/2026 — SSH pelo hotspot sem USB
 
 No Nubia, após a troca de Wi-Fi para um hotspot, uma nova sessão SSH pelo Remote.It confirmou a identidade do aparelho e autenticou por chave. O Desktop protegido continuou ativo no mesmo boot. A rota padrão usava Wi-Fi, o USB estava sem conexão de dados e os dois agentes registravam zero reinícios.
