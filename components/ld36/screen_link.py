@@ -70,7 +70,7 @@ def send(session, tx, rx):
                 if batch:
                     session.video(b''.join(batch), int(time.time()*1000), angle)
                     while session.pending:
-                        if not session.write_once(lambda data: os.write(tx, data[:16384])):
+                        if not session.write_once(lambda data: os.write(tx, data[:4096])):
                             raise IOError('bulk stalled')
             if i == 0 or i % 30 == 29:
                 temperatures = [int(p.read_text()) for p in Path('/sys/class/thermal').glob('thermal_zone*/temp')]

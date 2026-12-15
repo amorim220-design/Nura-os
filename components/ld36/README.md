@@ -26,18 +26,19 @@ O teste com barras completou 30 quadros após habilitar a leitura simultânea do
 - **trial_ep0.py** troca temporariamente o perfil USB e pode cortar o acesso de manutenção. O teste usou acesso independente e temporizador externo de restauração. Ambos são necessários. O perfil ACM/NCM voltou ao final.
 - **bars_trial.py** depende de uma amostra sintética local não distribuída.
 - **screen_source.py** captura a tela inteira. **screen_link.py** transmite o conteúdo visível. Use apenas com consentimento e em uma TV de confiança. A cópia pública exige LD36_DESKTOP_UID fornecido pelo administrador em lugar da conta local do ensaio. Essa adaptação não foi testada no aparelho.
-- O material documenta um protótipo em RAM. O lançador e o temporizador não estão incluídos. Faltam controle de início e parada, uso prolongado, áudio e integração permanente.
+- O material documenta um protótipo em RAM. O lançador e o temporizador não estão incluídos. Os ensaios seguintes usaram um controlador temporário.
+
 ## Prévia física no NX591J em 15/12/2026
 
 Em RAM, um perfil USB temporário com FunctionFS completou a negociação. A TV mostrou barras de teste e depois o Desktop em movimento. A rotação de 90° colocou a barra de tarefas embaixo. O usuário conseguiu iniciar e parar pelo botão flutuante e percebeu letras mais nítidas com redução bilinear para 720p. O emissor enviou 663 quadros em 113,78 s (5,83 fps). A taxa mede o envio, sem medir a latência na TV. A comparação com 1080p ocorreu apenas no codificador local.
 
-O botão [tv_control.py](tv_control.py) compartilha a tela inteira quando ligado ao serviço experimental. Feche conteúdo privado antes de transmitir. Esta seleção pública inclui o cliente X11 e dois testes com serviço simulado, ambos aprovados. O serviço privilegiado, o emissor e a configuração USB ficam fora desta seleção. O cliente isolado indica indisponibilidade. O cartão do Control Center ainda precisa de validação física.
+O botão [tv_control.py](tv_control.py) compartilha a tela inteira quando ligado ao serviço experimental. Feche conteúdo privado antes de transmitir. Esta seleção pública inclui o cliente X11 e dois testes com serviço simulado, ambos aprovados. O lançador da sessão, a configuração privada e o serviço de controle USB permanecem no laboratório. O cliente isolado indica indisponibilidade. O cartão do Control Center ainda precisa de validação física.
 
 ## Áudio e Bluetooth
 
 O ensaio [audio_pcm.py](audio_pcm.py) em processo separado no Nubia verificou 1.920 bytes sintéticos em um pipe ALSA privado (480 quadros estéreo S16_LE a 48 kHz). Não houve captura de aplicativos ou reprodução na TV. O ALSA não enumerou placa física nessa sessão.
 
-Com módulos V9 e BlueZ temporários, o controlador pediu o endereço público de fábrica. Após conferir e aplicar o registro do próprio aparelho, o rádio ligou em BR/EDR. O Wi-Fi permaneceu ativo. A busca terminou sem detectar o receptor de áudio. A persistência da configuração é desconhecida. Não reutilize dados de outro aparelho.
+Com módulos V9 e BlueZ temporários, o controlador pediu o endereço público de fábrica. Após conferir e aplicar o registro do próprio aparelho, o rádio ligou em BR/EDR. O Wi-Fi permaneceu ativo. A primeira busca em espera terminou sem detectar o receptor de áudio. A persistência da configuração é desconhecida. Não reutilize dados de outro aparelho.
 
 ## Verificações locais
 
@@ -48,4 +49,23 @@ python3 -B components/ld36/tv_control_test.py
 python3 -B components/ld36/audio_pcm.py
 ```
 
-Faltam recuperação após retirada do cabo, uso prolongado, pareamento, reprodução via A2DP e integração permanente.
+## Vídeo e áudio do navegador no aparelho
+
+Duas interrupções coincidiram com erro de alinhamento no controlador USB. No kernel V9, o FunctionFS usa buffers dispersos acima de uma página. Limitar as escritas a 4096 bytes preservou a resolução de 720p. A sessão seguinte ultrapassou 16 minutos e terminou pelo botão. A taxa de envio ficou próxima de 6 fps. O teste não mede os quadros exibidos pela TV.
+
+Com o vídeo ativo, o Nubia encontrou o receptor. O usuário ouviu primeiro um tom e depois o som do Chromium na TV. A [prévia de áudio](chromium_audio.md) usa PulseAudio isolado e BlueALSA com A2DP SBC. A saída de vídeo e o áudio foram ativados separadamente neste ensaio.
+
+## Controle combinado em avaliação
+
+O botão inferior **TV + som** solicita espelhamento e áudio de todas as abas. O botão superior continua disponível para compartilhar apenas a tela. Feche conteúdo privado e use uma TV de confiança. A nova variante inclui [controle](tv_combined.py), [reconexão ao receptor selecionado](audio_reconnect.py) e [captura adaptativa](screen_adaptive.py). A captura limita o envio a 4 fps após duas amostras consecutivas com CPU ocupada em pelo menos 90% e volta ao limite de 6 fps após três amostras de até 78%. A resolução continua em 720p.
+
+Em Linux, os três testes do áudio e os sete testes adicionais do controle, seleção de receptor e cadência passaram em simulação. Eles não exigem um aparelho.
+
+```sh
+python3 -B components/ld36/chromium_audio_test.py
+python3 -B components/ld36/combined_test.py
+```
+
+O botão TV + som e o ajuste automático entre 4 e 6 fps estão em teste no Nubia. O vídeo iniciou e o transporte A2DP voltou a ficar ativo. A economia de CPU ainda precisa de medição comparável.
+
+Os fontes documentam o experimento. O pacote público não inclui a identidade do receptor, o perfil do navegador, os lançadores privados ou a configuração de boot. Faltam medir sincronismo, comparar CPU com o mesmo vídeo, verificar a recuperação após retirada do cabo e validar persistência.
