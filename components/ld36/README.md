@@ -27,3 +27,25 @@ O teste com barras completou 30 quadros após habilitar a leitura simultânea do
 - **bars_trial.py** depende de uma amostra sintética local não distribuída.
 - **screen_source.py** captura a tela inteira. **screen_link.py** transmite o conteúdo visível. Use apenas com consentimento e em uma TV de confiança. A cópia pública exige LD36_DESKTOP_UID fornecido pelo administrador em lugar da conta local do ensaio. Essa adaptação não foi testada no aparelho.
 - O material documenta um protótipo em RAM. O lançador e o temporizador não estão incluídos. Faltam controle de início e parada, uso prolongado, áudio e integração permanente.
+## Prévia física no NX591J em 15/12/2026
+
+Em RAM, um perfil USB temporário com FunctionFS completou a negociação. A TV mostrou barras de teste e depois o Desktop em movimento. A rotação de 90° colocou a barra de tarefas embaixo. O usuário conseguiu iniciar e parar pelo botão flutuante e percebeu letras mais nítidas com redução bilinear para 720p. O emissor enviou 663 quadros em 113,78 s (5,83 fps). A taxa mede o envio, sem medir a latência na TV. A comparação com 1080p ocorreu apenas no codificador local.
+
+O botão [tv_control.py](tv_control.py) compartilha a tela inteira quando ligado ao serviço experimental. Feche conteúdo privado antes de transmitir. Esta seleção pública inclui o cliente X11 e dois testes com serviço simulado, ambos aprovados. O serviço privilegiado, o emissor e a configuração USB ficam fora desta seleção. O cliente isolado indica indisponibilidade. O cartão do Control Center ainda precisa de validação física.
+
+## Áudio e Bluetooth
+
+O ensaio [audio_pcm.py](audio_pcm.py) em processo separado no Nubia verificou 1.920 bytes sintéticos em um pipe ALSA privado (480 quadros estéreo S16_LE a 48 kHz). Não houve captura de aplicativos ou reprodução na TV. O ALSA não enumerou placa física nessa sessão.
+
+Com módulos V9 e BlueZ temporários, o controlador pediu o endereço público de fábrica. Após conferir e aplicar o registro do próprio aparelho, o rádio ligou em BR/EDR. O Wi-Fi permaneceu ativo. A busca terminou sem detectar o receptor de áudio. A persistência da configuração é desconhecida. Não reutilize dados de outro aparelho.
+
+## Verificações locais
+
+Em Linux com Python 3.10 ou superior, execute cada comando em processo separado a partir da raiz do repositório. O segundo requer libasound e configura o ALSA apenas dentro do processo.
+
+```sh
+python3 -B components/ld36/tv_control_test.py
+python3 -B components/ld36/audio_pcm.py
+```
+
+Faltam recuperação após retirada do cabo, uso prolongado, pareamento, reprodução via A2DP e integração permanente.
