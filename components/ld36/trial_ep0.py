@@ -12,6 +12,7 @@ import time
 from stream_ep0 import EVENT, SETUP, ControlLab, descriptors
 from stream import Stream
 from mirror import MAX_PACKET
+import auth as ld36_auth
 
 root = Path('/sys/kernel/config/usb_gadget')
 base = root / 'nura_usb/UDC'
@@ -315,8 +316,15 @@ def mirror(lab, fd):
         # FUNCTIONFS_ENDPOINT_DESC, packed usb_endpoint_descriptor.
         ep_in, ep_out = [fcntl.ioctl(p, 0x80096782, bytes(9))[2] for p in (tx, rx)]
         print('enabled', ep_in, ep_out, flush=True)
+        # A7 policy: required enforces the paired receiver, compat is
+        # the explicit legacy flow with a warning, off is lab-only.
+        mode, authenticator, warning = ld36_auth.policy()
+        print('LD36_AUTH', mode, flush=True)
+        if warning:
+            print('AVISO', warning, flush=True)
         session = Stream(lab.reenumerate(0x18d1, 0x2d00, configuration=1,
-                                         bulk_in=ep_in, bulk_out=ep_out))
+                                         bulk_in=ep_in, bulk_out=ep_out),
+                         authenticator=authenticator)
         def expired(*_):
             raise TimeoutError('bulk deadline')
         signal.signal(signal.SIGALRM, expired)

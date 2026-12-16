@@ -16,6 +16,8 @@ from tv_combined import Combined
 import audio_reconnect as audio
 import screen_link
 import trial_ep0
+import auth as ld36_auth
+from mirror import Mirror, ProtocolError
 
 
 class CombinedTest(unittest.TestCase):
@@ -402,6 +404,84 @@ class PerformanceTest(unittest.TestCase):
         c = Cadence(max_fps=4, temp_reader=lambda: 30000)
         self.assertEqual(c.fps, 4)
 
+
+
+class AuthTest(unittest.TestCase):
+    """A7: paired receiver accepted, unpaired/replay refused, compat explicit."""
+    PING = bytes(4)
+    SYNC = bytes.fromhex("19000000 434e5953 3412a5a5 00000000 0200 0410 042d d118 00")
+    ACK = bytes.fromhex("18000000 5f505041 3412a5a5 00000000 04000000 03810000")
+    STAR = bytes.fromhex("20000000 5252494d 3412a5a5 00000000 52415453 0005 d002 00127a00 1e00 0000")
+    SECRET = bytes(range(32))
+
+    def session(self, secret=SECRET, nonce=b'N'*16):
+        auth = ld36_auth.Authenticator('ld36-tv', secret, nonce=nonce)
+        m = Mirror(0x2DBA4BA6, lambda: 0, authenticator=auth)
+        m.receive(self.PING); m.receive(self.SYNC)
+        out = m.receive(self.ACK)
+        self.assertEqual(m.phase, 'auth')
+        self.assertEqual(out[0][4:8], b'AUTH')          # challenge issued
+        self.assertIn(nonce, out[0])                  # with the nonce
+        return m
+
+    def answer_packet(self, secret=SECRET, nonce=b'N'*16, magic=0x2DBA4BA6):
+        payload = ld36_auth.answer(secret, 'ld36-tv', nonce, magic)
+        return struct.pack('<I4sII', 16+len(payload), b'AUTH', 0xA5A51234, 0) + payload
+
+    def test_paired_receiver_reaches_streaming(self):
+        m = self.session()
+        with self.assertRaises(ProtocolError):
+            m.receive(self.STAR)                        # STAR before AUTH
+        self.assertEqual(m.receive(self.answer_packet()), [])
+        self.assertTrue(m.authenticated)
+        m.receive(self.STAR)
+        self.assertEqual(m.phase, 'streaming')
+
+    def test_unpaired_receiver_refused(self):
+        m = self.session()
+        with self.assertRaises(ProtocolError):
+            m.receive(self.answer_packet(secret=b'X'*32))
+        self.assertEqual(m.phase, 'closed')
+        self.assertFalse(m.authenticated)
+
+    def test_replay_refused(self):
+        captured = self.answer_packet()
+        m = self.session()
+        m.receive(captured)
+        with self.assertRaises(ProtocolError):          # same session again
+            m.receive(captured)
+        m2 = self.session(nonce=b'M'*16)                # new session/nonce
+        with self.assertRaises(ProtocolError):
+            m2.receive(captured)
+
+    def test_compat_is_explicit_and_warns(self):
+        mode, auth, warning = ld36_auth.policy({'LD36_AUTH': 'compat'})
+        self.assertEqual((mode, auth), ('compat', None))
+        self.assertIn('NAO autenticado', warning)
+        m = Mirror(0x2DBA4BA6, lambda: 0)               # legacy flow intact
+        m.receive(self.PING); m.receive(self.SYNC)
+        self.assertEqual(m.receive(self.ACK), [])
+        m.receive(self.STAR)
+        self.assertEqual(m.phase, 'streaming')
+        with self.assertRaises(ld36_auth.AuthError):
+            ld36_auth.policy({'LD36_AUTH': 'required',
+                              'LD36_PAIRING_FILE': '/nonexistent/pairing.json'})
+
+    def test_pairing_store_rotate_revoke(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / 'pairing.json'
+            ld36_auth.pair('ld36-tv', path, secret=self.SECRET)
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(ld36_auth.load(path), ('ld36-tv', self.SECRET))
+            mode, auth, _ = ld36_auth.policy(
+                {'LD36_AUTH': 'required', 'LD36_PAIRING_FILE': str(path)})
+            self.assertEqual(mode, 'required')
+            self.assertIsNotNone(auth)
+            ld36_auth.rotate(path)
+            self.assertNotEqual(ld36_auth.load(path)[1], self.SECRET)
+            self.assertTrue(ld36_auth.revoke(path))
+            with self.assertRaises(ld36_auth.AuthError):
+                ld36_auth.load(path)
 
 if __name__=='__main__':
     unittest.main()

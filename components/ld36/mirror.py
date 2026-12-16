@@ -25,9 +25,13 @@ class ProtocolError(ValueError):
 
 class Mirror:
     """One session per attachment. Serialize all calls and outgoing packets."""
-    def __init__(self, magic=None, clock=time.monotonic):
+    def __init__(self, magic=None, clock=time.monotonic, authenticator=None):
         self.magic = secrets.randbits(32) if magic is None else magic
         self.clock = clock
+        # A7: when set, STAR/streaming require a paired receiver to
+        # answer the AUTH challenge; None keeps the legacy flow.
+        self.authenticator = authenticator
+        self.authenticated = authenticator is None
         self.phase = "ping"
         self.mode = None
         self.last_rx = clock()
@@ -84,6 +88,21 @@ class Mirror:
             # Kit ACK counts type + payload; observed MSG_SYNC counts payload.
             if n != size - 20 or length not in (n - 1, n - 2) or msg != 0x81:
                 raise ProtocolError("invalid MSG_SYNC ack")
+            if self.authenticator is not None:
+                self.phase = "auth"
+                out = [self._packet(b"AUTH",
+                                    self.authenticator.challenge_payload())]
+            else:
+                self.phase, out = "star", []
+        elif self.phase == "auth" and channel == b"AUTH":
+            # Raises AuthError (a ValueError) on unpaired/replayed
+            # answers; the session is discarded by the caller.
+            try:
+                self.authenticator.verify(raw[16:], self.magic)
+            except ValueError as exc:
+                self.phase = "closed"
+                raise ProtocolError(str(exc)) from exc
+            self.authenticated = True
             self.phase, out = "star", []
         elif self.phase == "star" and channel == b"RRIM" and size == 32 and raw[16:20] == b"RATS":
             w, h, bitrate, fps, _ = struct.unpack_from("<HHIHH", raw, 20)
