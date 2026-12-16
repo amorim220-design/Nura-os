@@ -246,6 +246,13 @@ class Window(Widget):
                     self.w = max(self.min_w, self.w + dx)
                     self.h = max(self.min_h, self.h + dy)
                 return True
+        elif ev.type == "cancel":
+            # SYN_DROPPED (M23): encerra arrasto/resize sem ativar
+            # o botao fechar nem virar clique.
+            self._close_pressed = False
+            self.dragging = False
+            self.resizing = None
+            return self.app.on_touch(ev)
         elif ev.type == "up":
             if getattr(self, "_close_pressed", False):
                 self._close_pressed = False

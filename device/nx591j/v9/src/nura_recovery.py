@@ -171,9 +171,17 @@ def _have_systemd():
 
 
 def _systemctl(*args):
+    # M12: caminho absoluto de lista fixa, nunca pelo PATH (este
+    # modulo roda como root via nura-recovery/ExecStopPost).
+    systemctl = None
+    for cand in ("/usr/bin/systemctl", "/bin/systemctl"):
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            systemctl = cand
+            break
+    if systemctl is None:
+        return 1
     try:
-        import subprocess
-        return subprocess.call(["systemctl"] + list(args),
+        return subprocess.call([systemctl] + list(args),
                                stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL)
     except Exception:
