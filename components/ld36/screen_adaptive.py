@@ -63,13 +63,52 @@ class SharedCapture:
         self.unmap(self.seg.addr)
 
 
+def star_caps(env):
+    """STAR profile ceilings from the caller; never raise local limits."""
+    def cap(name, local):
+        try:
+            value = int(env.get(name, ''))
+        except ValueError:
+            return local
+        return min(local, value) if value > 0 else local
+    return cap('LD36_STAR_FPS', 6), cap('LD36_STAR_BITRATE', 6_000_000)
+
+
+def _peak_temp_mc():
+    try:
+        import glob
+        values = []
+        for path in glob.glob('/sys/class/thermal/thermal_zone*/temp'):
+            with open(path) as f:
+                values.append(int(f.read()))
+        return max(values) if values else None
+    except (OSError, ValueError):
+        return None
+
+
 class Cadence:
-    """Two consecutive busy samples slow capture, three quiet samples restore it."""
-    def __init__(self):
-        self.fps = 6
+    """Step capture 6->4->2 fps under CPU load, cap by temperature.
+
+    Two consecutive busy samples step down one level; three quiet
+    samples step back up. Temperature caps fps continuously with 3 C
+    hysteresis (>=55 C: 4, >=60 C: 2, >=65 C: 1) instead of a single
+    cutoff. A /proc/stat read error keeps the current rate: failing
+    open to full speed is what saturated the CPU in the first place.
+    """
+    STEPS = (6, 4, 2)
+
+    def __init__(self, max_fps=6, temp_reader=_peak_temp_mc):
+        self.max_fps = max(1, min(6, max_fps))
+        self.temp_reader = temp_reader
+        self.level = 0
+        self.thermal_cap = self.max_fps
         self.next_sample = 0
         self.last = None
         self.hot = self.cool = 0
+
+    @property
+    def fps(self):
+        return min(self.STEPS[self.level], self.max_fps, self.thermal_cap)
 
     def update(self, values):
         prev, self.last = self.last, values
@@ -82,14 +121,32 @@ class Cadence:
         busy = 1 - idle/total
         self.hot = self.hot + 1 if busy >= .90 else 0
         self.cool = self.cool + 1 if busy <= .78 else 0
-        if self.hot >= 2:
-            self.fps = 4
-        elif self.cool >= 3:
-            self.fps = 6
+        if self.hot >= 2 and self.level < len(self.STEPS) - 1:
+            self.level += 1
+            self.hot = 0
+        elif self.cool >= 3 and self.level > 0:
+            self.level -= 1
+            self.cool = 0
+
+    def _thermal(self):
+        peak = self.temp_reader() if self.temp_reader else None
+        if peak is None:
+            return
+        # Hysteresis: a cap engages at its limit and only releases
+        # 3 C below it, so the rate does not flap around a threshold.
+        if peak >= 65000 or (self.thermal_cap <= 1 and peak >= 62000):
+            self.thermal_cap = 1
+        elif peak >= 60000 or (self.thermal_cap <= 2 and peak >= 57000):
+            self.thermal_cap = 2
+        elif peak >= 55000 or (self.thermal_cap <= 4 and peak >= 52000):
+            self.thermal_cap = 4
+        else:
+            self.thermal_cap = self.max_fps
 
     def interval(self, now):
         if now >= self.next_sample:
             self.next_sample = now + 2
+            self._thermal()
             try:
                 with open('/proc/stat') as f:
                     t = list(map(int, f.readline().split()[1:9]))
@@ -97,8 +154,61 @@ class Cadence:
             except (OSError, ValueError, IndexError):
                 self.last = None
                 self.hot = self.cool = 0
-                self.fps = 6
         return 1/self.fps
+
+
+def fingerprint(data, stride=None, rows=32):
+    """Cheap sampled hash of a frame: 32 rows x 8 chunks, no full scan.
+
+    Accepts bytes/memoryview of the whole frame. Sampling can miss a
+    tiny change between sample points; FrameGate's periodic refresh
+    bounds how long such a change stays off the TV.
+    """
+    view = memoryview(data)
+    if stride is None:
+        stride = len(view)
+    height = len(view) // stride if stride else 0
+    if not height:
+        return hash(bytes(view))
+    chunks = []
+    for r in range(rows):
+        base = (height * r // rows) * stride
+        for k in range(8):
+            start = base + stride * k // 8
+            chunks.append(bytes(view[start:start + 64]))
+    return hash(b''.join(chunks))
+
+
+def fingerprint_at(addr, stride, height, rows=32):
+    """Same sampling as fingerprint(), reading only chunks via ctypes."""
+    chunks = []
+    for r in range(rows):
+        base = addr + (height * r // rows) * stride
+        for k in range(8):
+            chunks.append(c.string_at(base + stride * k // 8, 64))
+    return hash(b''.join(chunks))
+
+
+class FrameGate:
+    """Skip scale/encode/send while the sampled frame is unchanged.
+
+    A refresh frame is still sent every `refresh` seconds so the
+    adapter/TV recovers from any missed change and the GOP cadence
+    does not stall indefinitely on a static desktop.
+    """
+    def __init__(self, refresh=2.0):
+        self.refresh = refresh
+        self.last = None
+        self.sent_at = None
+        self.skipped = 0
+
+    def should_send(self, print_, now):
+        if (print_ != self.last or self.sent_at is None
+                or now - self.sent_at >= self.refresh):
+            self.last, self.sent_at = print_, now
+            return True
+        self.skipped += 1
+        return False
 
 
 def run(count, pipe):
@@ -127,9 +237,10 @@ def run(count, pipe):
     # Full resolution is for local measurements until the peer requests it.
     native = not pipe and os.environ.get('LD36_NATIVE') == '1'
     ow, oh = (w, h) if native else (1280, 720)
+    max_fps, bitrate = star_caps(os.environ)
     graph = ('appsrc name=src is-live=true format=time do-timestamp=true '
              f'caps=video/x-raw,format=I420,width={ow},height={oh},framerate=6/1 '
-             '! openh264enc complexity=low multi-thread=1 bitrate=6000000 qp-max=22 gop-size=18 '
+             f'! openh264enc complexity=low multi-thread=1 bitrate={bitrate} qp-max=22 gop-size=18 '
              '! appsink name=sink sync=false max-buffers=2').encode('ascii')
     pipeline = bind(g, 'gst_parse_launch', P, S, P)(graph, c.byref(error))
     if not pipeline or error.value:
@@ -155,8 +266,10 @@ def run(count, pipe):
     start, cpu = time.monotonic(), time.process_time()
     total = 0
     samples = [0., 0., 0.]
+    sent = 0
+    gate = FrameGate()
     try:
-        cadence = Cadence()
+        cadence = Cadence(max_fps=max_fps)
         next_frame = start
         for i in (itertools.count() if continuous else range(count)):
             time.sleep(max(0, next_frame - time.monotonic()))
@@ -177,6 +290,9 @@ def run(count, pipe):
                 if (m.width, m.height, m.bpp, m.order, m.red, m.green, m.blue) != (
                         w, h, 32, 0, 0xff0000, 0xff00, 0xff) or m.stride < w * 4:
                     raise RuntimeError('pixel format')
+                if continuous and not gate.should_send(
+                        fingerprint_at(m.data, m.stride, h), now):
+                    continue  # static: skip scale/convert/encode/send
                 rgb_ptr, stride = m.data, m.stride
                 if not native:
                     # Bilinear filtering instead of dropping every third source pixel.
@@ -211,6 +327,7 @@ def run(count, pipe):
                 if units[0] or not types or (i == 0 and not {7, 8, 5}.issubset(types)):
                     raise RuntimeError('no initial keyframe')
                 total += n
+                sent += 1
                 if pipe:
                     sys.stdout.buffer.write(struct.pack('<I', n) + data.raw)
                     sys.stdout.buffer.flush()
@@ -222,8 +339,10 @@ def run(count, pipe):
             shared.close(d)
             destroy(shared.im)
         bind(x, 'XCloseDisplay', I, P)(d)
-    print('capture/scale/encode ms', [round(t*1000/count, 1) for t in samples], file=sys.stderr)
-    print('frames', count, 'bytes', total, 'elapsed', round(time.monotonic()-start, 2),
+    print('capture/scale/encode ms',
+          [round(t*1000/max(sent, 1), 1) for t in samples], file=sys.stderr)
+    print('frames', sent, 'skipped_static', gate.skipped, 'bytes', total,
+          'elapsed', round(time.monotonic()-start, 2),
           'cpu_seconds', round(time.process_time()-cpu, 2), file=sys.stderr)
 
 

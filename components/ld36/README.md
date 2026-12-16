@@ -57,7 +57,7 @@ Com o vídeo ativo, o Nubia encontrou o receptor. O usuário ouviu primeiro um t
 
 ## Controle combinado em avaliação
 
-O botão inferior **TV + som** solicita espelhamento e áudio de todas as abas. O botão superior continua disponível para compartilhar apenas a tela. Feche conteúdo privado e use uma TV de confiança. A nova variante inclui [controle](tv_combined.py), [reconexão ao receptor selecionado](audio_reconnect.py) e [captura adaptativa](screen_adaptive.py). A captura limita o envio a 4 fps após duas amostras consecutivas com CPU ocupada em pelo menos 90% e volta ao limite de 6 fps após três amostras de até 78%. A resolução continua em 720p.
+O botão inferior **TV + som** solicita espelhamento e áudio de todas as abas. O botão superior continua disponível para compartilhar apenas a tela. Feche conteúdo privado e use uma TV de confiança. A nova variante inclui [controle](tv_combined.py), [reconexão ao receptor selecionado](audio_reconnect.py) e [captura adaptativa](screen_adaptive.py). A captura desce em degraus 6→4→2 fps sob CPU ocupada em pelo menos 90% e volta um degrau após três amostras de até 78%; a temperatura limita continuamente (≥55 °C: 4 fps, ≥60 °C: 2 fps, ≥65 °C: 1 fps, com histerese de 3 °C). No modo contínuo, quadro estático por hash amostrado pula escala/conversão/encode, com quadro de atualização a cada 2 s. O perfil STAR limita fps/bitrate quando o chamador informa `LD36_STAR_FPS`/`LD36_STAR_BITRATE`, sem elevar os tetos locais. A resolução continua em 720p. Ganho real de CPU/temperatura só o aparelho valida.
 
 Em Linux, os três testes do áudio e os sete testes adicionais do controle, seleção de receptor e cadência passaram em simulação. Eles não exigem um aparelho.
 

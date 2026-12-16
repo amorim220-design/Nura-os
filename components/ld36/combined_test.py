@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from queue import Queue
 from unittest.mock import patch, Mock
-from screen_adaptive import Cadence
+from screen_adaptive import Cadence, FrameGate, fingerprint, star_caps
 from tv_combined import Combined
 import audio_reconnect as audio
 import screen_link
@@ -323,6 +323,84 @@ class RobustnessTest(unittest.TestCase):
             self.assertFalse(cfg.exists())
             self.assertFalse(fn.exists())
             self.assertFalse(mount.exists())
+
+
+class PerformanceTest(unittest.TestCase):
+    """A10: static-frame skip, thermal steps and STAR caps (simulation)."""
+
+    def test_static_frames_skip_encode_work(self):
+        gate = FrameGate(refresh=2.0)
+        frame = bytes(range(256)) * 64
+        sent = sum(gate.should_send(fingerprint(frame), now=i / 6)
+                   for i in range(60))          # 10 s of static screen
+        # First frame plus periodic refresh only: most encodes skipped.
+        self.assertLessEqual(sent, 6)
+        self.assertEqual(gate.skipped, 60 - sent)
+
+    def test_changed_frames_always_send(self):
+        gate = FrameGate()
+        sent = 0
+        for i in range(30):
+            frame = bytearray(1920 * 4 * 1080)
+            band = slice(i * 36 * 1920 * 4, (i * 36 + 36) * 1920 * 4)
+            frame[band] = b'\xff' * (36 * 1920 * 4)  # moving window band
+            sent += gate.should_send(
+                fingerprint(bytes(frame), stride=1920 * 4), now=i / 6)
+        self.assertEqual(sent, 30)
+        self.assertEqual(gate.skipped, 0)
+
+    def test_fingerprint_detects_sampled_change(self):
+        a = bytearray(1920 * 4 * 1080)
+        b = bytearray(a)
+        b[(540 * 1920 + 960) * 4] = 255         # centre pixel
+        self.assertNotEqual(fingerprint(bytes(a), stride=1920 * 4),
+                            fingerprint(bytes(b), stride=1920 * 4))
+        self.assertEqual(fingerprint(bytes(a), stride=1920 * 4),
+                         fingerprint(bytes(a), stride=1920 * 4))
+
+    def test_cpu_steps_down_to_two_and_recovers(self):
+        c = Cadence()
+        busy = [(0, 0), (100, 5), (200, 10), (300, 15), (400, 20)]
+        for sample in busy:
+            c.update(sample)
+        self.assertEqual(c.fps, 2)              # 6 -> 4 -> 2 under load
+        quiet = [(500, 110), (600, 200), (700, 290), (800, 380),
+                 (900, 470), (1000, 560)]
+        for sample in quiet:
+            c.update(sample)
+        self.assertEqual(c.fps, 6)
+
+    def test_thermal_cap_steps_and_hysteresis(self):
+        temps = iter([45000, 56000, 61000, 66000, 63000, 52000, 44000])
+        c = Cadence(temp_reader=lambda: next(temps))
+        caps = []
+        for i in range(7):
+            c.interval(i * 10)
+            caps.append(c.fps)
+        self.assertEqual(caps, [6, 4, 2, 1, 1, 4, 6])
+
+    def test_stat_error_keeps_reduced_fps(self):
+        c = Cadence(temp_reader=lambda: None)
+        for sample in [(0, 0), (100, 5), (200, 10)]:
+            c.update(sample)
+        self.assertEqual(c.fps, 4)
+        with patch('builtins.open', side_effect=OSError):
+            c.interval(100)
+        self.assertEqual(c.fps, 4)              # not back to 6 on error
+
+    def test_star_caps_never_raise_local_limits(self):
+        self.assertEqual(star_caps({}), (6, 6_000_000))
+        self.assertEqual(star_caps({'LD36_STAR_FPS': '30',
+                                    'LD36_STAR_BITRATE': '8000000'}),
+                         (6, 6_000_000))
+        self.assertEqual(star_caps({'LD36_STAR_FPS': '4',
+                                    'LD36_STAR_BITRATE': '2000000'}),
+                         (4, 2_000_000))
+        self.assertEqual(star_caps({'LD36_STAR_FPS': 'lixo',
+                                    'LD36_STAR_BITRATE': '-1'}),
+                         (6, 6_000_000))
+        c = Cadence(max_fps=4, temp_reader=lambda: 30000)
+        self.assertEqual(c.fps, 4)
 
 
 if __name__=='__main__':
