@@ -15,3 +15,19 @@ Após dez minutos sem atividade detectada no toque ou nos botões físicos, o pr
 5. Conferir o repouso por inatividade durante dez minutos e repetir a verificação após reiniciar.
 
 A prévia em RAM registrou redução do brilho de 2048 para 1 e restauração para 2048, com o painel ativo. O usuário confirmou o despertar na prévia. O teste por comando não distingue qual botão ou gesto foi usado no teste manual.
+
+## Correcao 16/12/2026 (tela nao acordava)
+
+Causas encontradas no codigo: nada lancava o `wake.py` (sem servico nem
+hook no desktop, entao o blank vinha do DPMS padrao); o drop de
+privilegios removia os grupos `input`/`video`; qualquer excecao
+(permissao de brilho, input desconectado, leitura parcial) matava o
+processo com a tela escura, sem supervisor para reiniciar.
+
+Agora o desktop lanca e supervisiona o processo (`NURA_WAKE=off`
+desliga), existe `nura-wake.service` com `Restart=always` como
+alternativa, o brilho cai para o helper `nura-brightness` sem
+permissao direta, qualquer evento de entrada acorda, e erros sao
+logados e retentados em vez de derrubar o processo. Validacao no
+aparelho continua necessaria: toque/volume/power apos o blank de
+10 minutos e brilho restaurado.

@@ -80,6 +80,12 @@ for g in video input audio; do
     addgroup dev "$g" 2>/dev/null || true
 done
 cp -r "$SRC/src" "$DEST/"
+# wake (blank/acordar): o desktop supervisiona o processo; a unidade
+# systemd e alternativa para quem sobe o shell por servico.
+if [ -d "$SRC/v9/desktop/wake" ]; then
+    mkdir -p "$DEST/desktop/wake"
+    cp "$SRC/v9/desktop/wake/wake.py" "$SRC/v9/desktop/wake/README.md" "$DEST/desktop/wake/"
+fi
 [ -d "$SRC/assets" ] && cp -r "$SRC/assets" "$DEST/"
 [ -d "$SRC/docs" ] && cp -r "$SRC/docs" "$DEST/"
 mkdir -p "$DEST/assets/splash"
@@ -89,6 +95,7 @@ chmod 0755 "$DEST/src/"*.py
 say "=== 4/5  instalcando o servico ==="
 if [ -d /run/systemd/system ]; then
     cp "$SRC/packaging/nura-shell.service" /etc/systemd/system/
+    cp "$SRC/packaging/nura-wake.service" /etc/systemd/system/
     systemctl daemon-reload
     say "systemd: unidade instalada (NAO habilitada)"
 else
