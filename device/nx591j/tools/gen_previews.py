@@ -4,9 +4,14 @@
 import os
 import subprocess
 import sys
+import tempfile
 
-BASE = "/mnt/c/Users/Intel i5/Documents/Projeto Padrão/mainline/nura"
-OUT = os.path.join(BASE, "docs", "previews")
+# B13: caminho relativo ao repo (sem caminho pessoal absoluto).
+# tools/ -> device/nx591j/ (mesma semantica do caminho antigo).
+BASE = os.path.abspath(os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), ".."))
+OUT = os.environ.get("NURA_PREVIEWS_OUT",
+                     os.path.join(BASE, "docs", "previews"))
 os.makedirs(OUT, exist_ok=True)
 
 W = 1920
@@ -16,8 +21,9 @@ H = 1080
 def novo_shell():
     sys.path.insert(0, os.path.join(BASE, "src"))
     from nura_shell import NuraShell
-    mock = "/tmp/nura-prev-%d.mock" % os.getpid()
-    with open(mock, "wb") as f:
+    # B12: nome imprevisivel, O_EXCL, 0600 (tempfile.mkstemp).
+    fd, mock = tempfile.mkstemp(prefix="nura-prev-", suffix=".mock")
+    with os.fdopen(fd, "wb") as f:
         f.truncate(4352 * 1920)
     return NuraShell(mock=mock)
 

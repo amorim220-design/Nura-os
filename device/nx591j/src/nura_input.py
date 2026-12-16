@@ -406,7 +406,8 @@ class GestureDetector(object):
 def find_touch_device(preferred="/dev/input/event3"):
     """Descobre o dispositivo de touchscreen lendo /proc/bus/input/devices."""
     try:
-        txt = open("/proc/bus/input/devices").read()
+        with open("/proc/bus/input/devices") as f:
+            txt = f.read()
     except Exception:
         return preferred
     bloco = ""

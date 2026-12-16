@@ -622,8 +622,11 @@ class ShellSession(object):
                 self._proc.terminate()
                 self._proc.wait(timeout=0.5)
             except Exception:
+                # B14: kill sem wait() deixava zumbi ate o processo
+                # pai morrer.
                 try:
                     self._proc.kill()
+                    self._proc.wait(timeout=0.5)
                 except Exception:
                     pass
         elif self._pid:
@@ -1254,7 +1257,13 @@ class TerminalApp(App):
                 self._notify("Copiado.")
                 return True
             except Exception:
-                pass
+                # B14: timeout do xclip/xsel sem kill+wait vazava o
+                # processo (e o pipe) a cada copia travada.
+                try:
+                    proc.kill()
+                    proc.wait(timeout=0.5)
+                except Exception:
+                    pass
         self._notify("Copiado para a area interna do terminal.")
         return False
 

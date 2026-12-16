@@ -6,20 +6,27 @@ uso: python3 preview_apps.py
 
 import os
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                 "..", "src"))
 
 from nura_shell import NuraShell  # noqa: E402
 
-MOCK = "/tmp/nura-preview-apps.mock"
-OUT = "/tmp"
+# B12: saida em diretorio privado 0700 (gen_previews.sh passa
+# NURA_PREVIEW_DIR; sozinho, cria o seu proprio mkdtemp 0700).
+# mkdtemp ja cria 0700; diretorio vindo do ambiente e
+# responsabilidade de quem chamou (gen_previews.sh usa mktemp -d).
+OUT = os.environ.get("NURA_PREVIEW_DIR") or tempfile.mkdtemp(
+    prefix="nura-previews-")
 
 
 def novo():
-    with open(MOCK, "wb") as f:
+    fd, mock = tempfile.mkstemp(prefix="nura-preview-apps-",
+                                 suffix=".mock")
+    with os.fdopen(fd, "wb") as f:
         f.truncate(4352 * 1920)
-    return NuraShell(mock=MOCK)
+    return NuraShell(mock=mock)
 
 
 def main():
