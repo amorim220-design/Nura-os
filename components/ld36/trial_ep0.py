@@ -11,6 +11,7 @@ import time
 
 from stream_ep0 import EVENT, SETUP, ControlLab, descriptors
 from stream import Stream
+from mirror import MAX_PACKET
 
 root = Path('/sys/kernel/config/usb_gadget')
 base = root / 'nura_usb/UDC'
@@ -27,38 +28,165 @@ def bound(p):
     return p.read_text().strip()
 
 
-def restore():
-    if udc.exists() and bound(udc) == controller:
-        udc.write_text('\n')
-    if not bound(base):
-        base.write_text(controller)
-    if bound(base) != controller:
-        raise RuntimeError('base UDC')
+def _read_exact(fd, size, deadline):
+    """Read exactly size bytes from a nonblocking fd before deadline."""
+    data = bytearray()
+    while len(data) < size:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError('EP0 read deadline')
+        if not select.select([fd], [], [], remaining)[0]:
+            raise TimeoutError('EP0 read deadline')
+        try:
+            chunk = os.read(fd, size - len(data))
+        except (BlockingIOError, InterruptedError):
+            continue
+        if not chunk:
+            raise IOError('EP0 short read')
+        data += chunk
+    return bytes(data)
+
+
+def _write_exact(fd, data, deadline):
+    """Write all of data to a nonblocking fd before deadline.
+
+    Each os.write keeps the caller's chunking: bulk writes stay capped by
+    the caller (4096 bytes on FunctionFS), descriptors go in one packet.
+    """
+    view = memoryview(data)
+    while view:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError('EP0 write deadline')
+        if not select.select([], [fd], [], remaining)[0]:
+            raise TimeoutError('EP0 write deadline')
+        try:
+            n = os.write(fd, view)
+        except (BlockingIOError, InterruptedError):
+            continue
+        if n <= 0:
+            raise IOError('EP0 short write')
+        view = view[n:]
+    return len(data)
+
+
+def _status_stage(fd, deadline):
+    """Complete an EP0 status stage with a zero-byte read, with deadline."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError('EP0 status deadline')
+        ready = select.select([fd], [fd], [], remaining)
+        if not (ready[0] or ready[1]):
+            raise TimeoutError('EP0 status deadline')
+        # Python may optimize a zero-byte read away. EP0 needs the syscall.
+        if libc.read(fd, None, 0) == 0:
+            return
+        err = ctypes.get_errno()
+        if err not in (11, 4):  # EAGAIN, EINTR: retry until deadline
+            raise OSError(err, 'EP0 status')
+
+
+def _restore_udc():
+    """Unbind the trial gadget and rebind the base UDC. Idempotent."""
+    errors = []
+    try:
+        if udc.exists() and bound(udc) == controller:
+            udc.write_text('\n')
+    except OSError as e:
+        errors.append(e)
+    try:
+        if base.exists() and not bound(base):
+            base.write_text(controller)
+        if not base.exists() or bound(base) != controller:
+            raise RuntimeError('base UDC')
+    except (OSError, RuntimeError) as e:
+        errors.append(e)
+    if errors:
+        raise RuntimeError('restore UDC: %r' % (errors,))
     print('base restored', flush=True)
 
 
+def restore():
+    """Full restore: base UDC back and trial gadget/mount removed.
+
+    Every step is attempted even if another fails, so a stuck adapter or
+    a busy mount never leaves the gadget bound without a way back.
+    """
+    errors = []
+    for step in (_restore_udc, cleanup):
+        try:
+            step()
+        except Exception as e:  # keep restoring the remaining resources
+            errors.append(e)
+    if errors:
+        raise RuntimeError('restore incomplete: %r' % (errors,))
+
+
 def cleanup():
+    """Remove link, mount and gadget dirs; each step independent."""
+    errors = []
+    def attempt(fn):
+        try:
+            fn()
+        except (OSError, subprocess.SubprocessError) as e:
+            errors.append(e)
     if link.is_symlink():
-        link.unlink()
+        attempt(link.unlink)
     if mount.is_mount():
-        subprocess.run(['umount', str(mount)], check=True)
+        attempt(lambda: subprocess.run(['umount', str(mount)], check=True,
+                                       timeout=10))
     for directory in (mount, fn, cfg, g):
         if directory.exists():
-            directory.rmdir()
+            attempt(directory.rmdir)
+    if errors:
+        raise RuntimeError('cleanup incomplete: %r' % (errors,))
 
 
 def build():
-    for p in (g, cfg, fn, mount):
-        p.mkdir()
-    for key in ('idVendor', 'idProduct'):
-        (g / key).write_text((base.parent / key).read_text())
-    subprocess.run(['mount', '-t', 'functionfs', 'ld36trial', str(mount)], check=True)
-    fd = os.open(mount / 'ep0', os.O_RDWR)
-    for packet in (descriptors(), bytes.fromhex('02000000 10000000 00000000 00000000')):
-        if os.write(fd, packet) != len(packet):
-            raise IOError('descriptors')
-    link.symlink_to(fn)
-    return fd
+    created = []
+    fd = None
+    mounted = False
+    try:
+        for p in (g, cfg, fn, mount):
+            p.mkdir()
+            created.append(p)
+        for key in ('idVendor', 'idProduct'):
+            (g / key).write_text((base.parent / key).read_text())
+        subprocess.run(['mount', '-t', 'functionfs', 'ld36trial', str(mount)],
+                       check=True, timeout=10)
+        mounted = True
+        fd = os.open(mount / 'ep0', os.O_RDWR | os.O_NONBLOCK)
+        deadline = time.monotonic() + 5
+        for packet in (descriptors(),
+                       bytes.fromhex('02000000 10000000 00000000 00000000')):
+            _write_exact(fd, packet, deadline)
+        link.symlink_to(fn)
+        return fd
+    except BaseException:
+        # Roll back whatever was created; never leak the EP0 fd or a mount.
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            if link.is_symlink():
+                link.unlink()
+        except OSError:
+            pass
+        if mounted:
+            try:
+                subprocess.run(['umount', str(mount)], check=False, timeout=10)
+            except (OSError, subprocess.SubprocessError):
+                pass
+        for directory in reversed(created):
+            try:
+                directory.rmdir()
+            except OSError:
+                pass
+        raise
 
 
 def negotiate(fd):
@@ -67,7 +195,7 @@ def negotiate(fd):
     while time.monotonic() < end:
         if not select.select([fd], [], [], 0.5)[0]:
             continue
-        event = os.read(fd, EVENT.size)
+        event = _read_exact(fd, EVENT.size, end)
         raw, kind = EVENT.unpack(event)
         if kind != 4:
             print('event', kind, flush=True)
@@ -75,9 +203,7 @@ def negotiate(fd):
         direction, req, value, idx, size = SETUP.unpack(raw)
         print('request', req, idx, size, flush=True)
         if (direction, req, value) == (0x40, 52, 0) and idx <= 5 and 1 <= size <= 256:
-            data = os.read(fd, size)
-            if len(data) != size:
-                raise IOError('short string')
+            data = _read_exact(fd, size, end)
             # Physical LD36 may omit the terminator. Keep the strict model
             # and all identity checks, normalizing only the local event.
             if b'\0' not in data and size < 256:
@@ -90,20 +216,77 @@ def negotiate(fd):
             continue
         op, arg = lab.setup(event)
         if op == 'write':
-            lab.complete(os.write(fd, arg))
+            _write_exact(fd, arg, end)
+            lab.complete(len(arg))
         elif arg:
-            lab.complete(os.read(fd, arg))
+            lab.complete(_read_exact(fd, arg, end))
         else:
-            # Python may optimize a zero-byte read away. EP0 needs the syscall.
-            libc = ctypes.CDLL(None, use_errno=True)
-            if libc.read(fd, None, 0) != 0:
-                raise OSError(ctypes.get_errno(), 'EP0 status')
+            _status_stage(fd, end)
             lab.complete(b'')
         print('accepted', req, flush=True)
         if req == 53:
             time.sleep(0.3)
             return lab
     raise TimeoutError('no START')
+
+
+class _Handshake:
+    """Frame bulk bytes into packets, whatever the USB read boundaries.
+
+    The physical adapter may fragment or coalesce SYNC/_PPA/STAR, so the
+    deviations below run per framed packet, never per os.read chunk.
+    Everything else goes to Stream.feed(), which already reassembles.
+    """
+    def __init__(self, session):
+        self.session = session
+        self.buf = bytearray()
+        self.early_star = None
+
+    def feed(self, chunk, answer):
+        self.buf += chunk
+        while len(self.buf) >= 4:
+            n = int.from_bytes(self.buf[:4], 'little')
+            if n and not 16 <= n <= MAX_PACKET:
+                raise IOError('bad packet length')
+            size = n or 4  # PING
+            if len(self.buf) < size:
+                break
+            packet = bytes(self.buf[:size])
+            del self.buf[:size]
+            self._packet(packet, answer)
+
+    def _packet(self, packet, answer):
+        session = self.session
+        phase = session.session.phase
+        if phase == 'sync' and len(packet) == 25 and packet[:8] == b'\x19\0\0\0CNYS':
+            version = int.from_bytes(packet[16:18], 'little')
+            print('SYNC version and meta length', version, packet[24], flush=True)
+            if version == 3 and packet[24] == 0:
+                packet = packet[:16] + b'\x02\0' + packet[18:]
+        if len(packet) >= 22 and packet[4:8] == b'_PPA':
+            print('APP message', packet[20], packet[21], flush=True)
+            if (phase == 'ack' and len(packet) == 32
+                    and packet[:8] == b'\x20\0\0\0_PPA'
+                    and packet[16:22] == bytes.fromhex('0c000000 0a01')):
+                # Respond to the peer's own sync using only local fields.
+                reply = bytearray(session.session._sync_control())
+                reply[21] = 0x81
+                answer(bytes(reply))
+                print('peer sync answered', flush=True)
+                return
+        if (phase == 'ack' and len(packet) == 32
+                and packet[:8] == b'\x20\0\0\0RRIM' and packet[16:20] == b'RATS'
+                and self.early_star is None):
+            print('STAR before ACK', flush=True)
+            self.early_star = packet
+            return
+        if len(packet) >= 16:
+            print('channel', {b'RRIM': 'mirror', b'_PPA': 'app', b'CNYS': 'sync'}.get(
+                packet[4:8], 'other'), flush=True)
+        session.feed(packet)
+        if self.early_star and session.session.phase == 'star':
+            session.feed(self.early_star)
+            self.early_star = None
 
 
 def mirror(lab, fd):
@@ -116,14 +299,18 @@ def mirror(lab, fd):
     while time.monotonic() < end:
         if not select.select([fd], [], [], 0.3)[0]:
             continue
-        _, kind = EVENT.unpack(os.read(fd, EVENT.size))
+        _, kind = EVENT.unpack(_read_exact(fd, EVENT.size, end))
         print('accessory event', kind, flush=True)
         if kind == 2:
             break
     else:
         raise TimeoutError('no accessory ENABLE')
     tx = os.open(mount / 'ep1', os.O_WRONLY)
-    rx = os.open(mount / 'ep2', os.O_RDONLY)
+    try:
+        rx = os.open(mount / 'ep2', os.O_RDONLY)
+    except BaseException:
+        os.close(tx)
+        raise
     try:
         # FUNCTIONFS_ENDPOINT_DESC, packed usb_endpoint_descriptor.
         ep_in, ep_out = [fcntl.ioctl(p, 0x80096782, bytes(9))[2] for p in (tx, rx)]
@@ -134,43 +321,15 @@ def mirror(lab, fd):
             raise TimeoutError('bulk deadline')
         signal.signal(signal.SIGALRM, expired)
         signal.alarm(4)
-        early_star = None
-        for _ in range(24):
+        handshake = _Handshake(session)
+        while True:
             chunk = os.read(rx, 4096)
             print('received', len(chunk), flush=True)
             if not chunk:
                 break
-            if (session.session.phase == 'sync' and not session.rx and len(chunk) == 25
-                    and chunk[:8] == b'\x19\0\0\0CNYS'):
-                version = int.from_bytes(chunk[16:18], 'little')
-                print('SYNC version and meta length', version, chunk[24], flush=True)
-                if version == 3 and chunk[24] == 0:
-                    chunk = chunk[:16] + b'\x02\0' + chunk[18:]
-            if len(chunk) >= 22 and chunk[4:8] == b'_PPA':
-                print('APP message', chunk[20], chunk[21], flush=True)
-                if (session.session.phase == 'ack' and not session.rx and len(chunk) == 32
-                        and chunk[:8] == b'\x20\0\0\0_PPA'
-                        and chunk[16:22] == bytes.fromhex('0c000000 0a01')):
-                    # Respond to the peer's own sync using only local fields.
-                    reply = bytearray(session.session._sync_control())
-                    reply[21] = 0x81
-                    if os.write(tx, reply) != len(reply):
-                        raise IOError('short SYNC response')
-                    print('peer sync answered', flush=True)
-                    continue
-            if (session.session.phase == 'ack' and session.rx == b'' and len(chunk) == 32
-                    and chunk[:8] == b'\x20\0\0\0RRIM' and chunk[16:20] == b'RATS'
-                    and early_star is None):
-                print('STAR before ACK', flush=True)
-                early_star = chunk
-                continue
-            if len(chunk) >= 16:
-                print('channel', {b'RRIM':'mirror', b'_PPA':'app', b'CNYS':'sync'}.get(
-                    chunk[4:8], 'other'), flush=True)
-            session.feed(chunk)
-            if early_star and session.session.phase == 'star':
-                session.feed(early_star)
-                early_star = None
+            signal.alarm(4)  # inactivity deadline, not a total budget
+            handshake.feed(chunk, lambda reply: _write_exact(
+                tx, reply, time.monotonic() + 4))
             while session.pending:
                 if not session.write_once(lambda data: os.write(tx, data)):
                     raise IOError('bulk stalled')
@@ -187,29 +346,51 @@ def mirror(lab, fd):
         raise IOError('no Mirror mode')
     finally:
         signal.alarm(0)
-        os.close(rx)
-        os.close(tx)
+        for p in (rx, tx):
+            try:
+                os.close(p)
+            except OSError:
+                pass
+
+
+class _Terminated(Exception):
+    pass
 
 
 def run(live):
     if bound(base) != controller or g.exists() or mount.exists():
         raise RuntimeError('unexpected initial state')
+    def terminate(*_):
+        raise _Terminated('SIGTERM')
+    previous = signal.signal(signal.SIGTERM, terminate)
     fd = None
     try:
         fd = build()
         print('ready', flush=True)
         if live:
             subprocess.run(['systemctl', 'is-active', '--quiet',
-                            'nura-ep0-back' + os.environ['LD36_RUN'] + '.timer'], check=True)
+                            'nura-ep0-back' + os.environ['LD36_RUN'] + '.timer'],
+                           check=True, timeout=5)
             base.write_text('\n')
             time.sleep(0.45)
             udc.write_text(controller)
             mirror(negotiate(fd), fd)
     finally:
-        restore()
+        # Each step runs even if another fails: a stuck restore must not
+        # skip closing EP0 or removing the gadget, and vice versa.
+        errors = []
+        steps = [_restore_udc]
         if fd is not None:
-            os.close(fd)
-        cleanup()
+            steps.append(lambda: os.close(fd))
+        steps.append(cleanup)
+        for step in steps:
+            try:
+                step()
+            except Exception as e:
+                errors.append(e)
+        signal.signal(signal.SIGTERM, previous)
+        if errors:
+            print('teardown errors', errors, flush=True)
 
 
 if __name__ == '__main__':
