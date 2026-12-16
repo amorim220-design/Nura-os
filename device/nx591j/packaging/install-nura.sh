@@ -81,7 +81,9 @@ run() {
 # Origem conferida antes de qualquer alteracao (e tambem no dry-run,
 # que so le): instalar de uma arvore incompleta deixaria o aparelho
 # com servico apontando para arquivo inexistente.
-for f in src/nura_shell.py src/nura_terminal.py src/nura_recovery.py \
+# M24: fonte unica v9/src (legado arquivado, ver archive/README.md);
+# o destino no aparelho continua $DEST/src, runtime intacto.
+for f in v9/src/nura_shell.py v9/src/nura_terminal.py v9/src/nura_recovery.py \
          packaging/nura-recovery packaging/nura-test \
          packaging/nura-brightness packaging/nura-brightness-sudoers \
          packaging/nura-update packaging/nura-update-sudoers \
@@ -103,7 +105,7 @@ if [ "$DRY" = "1" ]; then
     run apk add python3 py3-cairo
     run mkdir -p "$DEST" "$CONF" "$STATE/backup"
     say "(dry-run) backup da instalacao anterior em $STATE/backup (se houver)"
-    run cp -r "$SRC/src" "$DEST/"
+    run cp -r "$SRC/v9/src" "$DEST/"
     if [ -d "$SRC/v9/desktop/wake" ]; then
         run cp "$SRC/v9/desktop/wake/wake.py" "$DEST/desktop/wake/"
     fi
@@ -202,7 +204,7 @@ if [ -d "$DEST/src" ]; then
     chown -R dev:dev "$BACKUP" 2>/dev/null || true
     say "backup da instalacao anterior em $BACKUP"
 fi
-cp -r "$SRC/src" "$DEST/"
+cp -r "$SRC/v9/src" "$DEST/"
 # wake (blank/acordar): o desktop supervisiona o processo; a unidade
 # systemd e alternativa para quem sobe o shell por servico.
 if [ -d "$SRC/v9/desktop/wake" ]; then
