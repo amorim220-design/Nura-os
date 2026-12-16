@@ -84,6 +84,7 @@ run() {
 for f in src/nura_shell.py src/nura_terminal.py src/nura_recovery.py \
          packaging/nura-recovery packaging/nura-test \
          packaging/nura-brightness packaging/nura-brightness-sudoers \
+         packaging/nura-update packaging/nura-update-sudoers \
          packaging/nura-shell.service packaging/nura-wake.service \
          packaging/nura-shell.initd; do
     if [ ! -f "$SRC/$f" ]; then
@@ -111,6 +112,8 @@ if [ "$DRY" = "1" ]; then
     run install -o root -g root -m 0755 "$SRC/packaging/nura-test" /usr/bin/nura-test
     run install -o root -g root -m 0755 "$SRC/packaging/nura-brightness" /usr/bin/nura-brightness
     run install -o root -g root -m 0440 "$SRC/packaging/nura-brightness-sudoers" /etc/sudoers.d/nura-brightness
+    run install -o root -g root -m 0755 "$SRC/packaging/nura-update" /usr/bin/nura-update
+    run install -o root -g root -m 0440 "$SRC/packaging/nura-update-sudoers" /etc/sudoers.d/nura-update
     say "(dry-run) log da instalacao real: $LOG"
     say ""
     say "dry-run: nenhuma alteracao foi feita."
@@ -175,7 +178,8 @@ if [ -d "$DEST/src" ]; then
              /etc/systemd/system/nura-shell.service \
              /etc/systemd/system/nura-wake.service \
              /etc/init.d/nura-shell \
-             /etc/sudoers.d/nura-brightness; do
+             /etc/sudoers.d/nura-brightness \
+             /usr/bin/nura-update /etc/sudoers.d/nura-update; do
         if [ -f "$f" ]; then
             cp -a "$f" "$BACKUP/" 2>/dev/null || true
         fi
@@ -221,11 +225,14 @@ fi
 install -o root -g root -m 0755 "$SRC/packaging/nura-recovery" /usr/bin/nura-recovery
 install -o root -g root -m 0755 "$SRC/packaging/nura-test" /usr/bin/nura-test
 install -o root -g root -m 0755 "$SRC/packaging/nura-brightness" /usr/bin/nura-brightness
+install -o root -g root -m 0755 "$SRC/packaging/nura-update" /usr/bin/nura-update
 if [ -d /etc/sudoers.d ] && command -v sudo >/dev/null 2>&1; then
     if command -v visudo >/dev/null 2>&1; then
         visudo -cf "$SRC/packaging/nura-brightness-sudoers"
+        visudo -cf "$SRC/packaging/nura-update-sudoers"
         install -o root -g root -m 0440 "$SRC/packaging/nura-brightness-sudoers" /etc/sudoers.d/nura-brightness
-        say "sudoers: helper de brilho liberado para dev (allowlist)"
+        install -o root -g root -m 0440 "$SRC/packaging/nura-update-sudoers" /etc/sudoers.d/nura-update
+        say "sudoers: brilho e nura-update (sem argumentos) liberados para dev (allowlist)"
     else
         say "AVISO: visudo nao encontrado; sudoers de brilho NAO instalado (o helper foi instalado, mas o sudo nao o liberara)"
     fi
@@ -237,7 +244,7 @@ say "=== 5/5  verificando a instalacao ==="
 FALHAS=0
 for f in "$DEST/src/nura_shell.py" "$DEST/src/nura_terminal.py" \
          /usr/bin/nura-recovery /usr/bin/nura-test \
-         /usr/bin/nura-brightness; do
+         /usr/bin/nura-brightness /usr/bin/nura-update; do
     if [ ! -e "$f" ]; then
         say "FALTA: $f"
         FALHAS=1

@@ -1,0 +1,116 @@
+# Administração local do NURA OS — desenho
+
+Estado: desenho + primeira etapa implementada (2026-12-16). Sem merge
+automático de nada: cada etapa depende de validação no aparelho.
+
+## 1. Diagnóstico (evidência, 2026-12-16, Nubia NX591J)
+
+Fatos verificados por foto do terminal, build anterior às correções:
+
+- Sessão do desktop roda como `dev` (uid 10000, grupos `input`/`video`),
+  Xorg como root, desktop a partir de `/run/nura/x11_desktop.py`.
+- `sudo -l` do `dev`: só `NOPASSWD` para `/usr/bin/nura-brightness`,
+  `nura-power reboot|poweroff` e `nura-charge-control tomada|desligar`.
+  Sudo geral é recusado ("I'm sorry dev...").
+- `su` falha com `authentication service cannot retrieve authentication
+  info` — erro de PAM, não de senha digitada.
+- `/usr/share/nura` e `/run/nura` não são graváveis pelo `dev`.
+- Overlay com upper em `/run` (tmpfs): a camada gravável é RAM;
+  reiniciar restaura a build original.
+- O instalador oficial (`device/nx591j/packaging/install-nura.sh`)
+  exige root. Resultado prático: **o dono do aparelho não tem caminho
+  de administração local** — não consegue instalar a própria atualização.
+
+### Achado de auditoria: su/PAM (novo, 2026-12-16)
+
+- Evidência: mensagem acima, reproduzida no terminal do aparelho;
+  sudo estreito funciona (helpers respondem), logo sudo+PAM de sessão
+  não estão totalmente mortos.
+- Hipótese (não fechada): a mesma falha de PAM pode explicar o sshd
+  recusar a chave pública em `/home/dev/.ssh/authorized_keys` com
+  dono/permissões corretos — por exemplo conta sem entrada válida em
+  `/etc/shadow`, PAM de `su`/`sshd` apontando módulo ausente, ou
+  configuração gerada do sshd (`/run/nura/ssh/sshd_config`) com outro
+  `AuthorizedKeysFile`. Não mexer em PAM/sshd sem evidência.
+- Coleta necessária (somente leitura, como `dev`, retorno por foto):
+  `ls -l /etc/shadow /etc/passwd; grep -E '^(root|dev):' /etc/passwd;
+  ls /etc/pam.d/; cat /etc/pam.d/su; ls -ld /home/dev/.ssh;
+  ls -l /home/dev/.ssh`. Conteúdo de `/etc/shadow` NÃO coletar.
+
+## 2. Princípios
+
+1. O dono administra o próprio aparelho sem PC e sem digitar comando
+   longo: baixar, conferir, aplicar, com retorno visual.
+2. Mínimo privilégio: o desktop continua `dev`, sem root geral e sem
+   sudo geral. Cada capacidade privilegiada é um comando fixo, sem
+   argumentos livres, auditável.
+3. Honestidade de fronteira: quem fornece o código que será instalado
+   como root tem, na prática, poder de root sobre o userspace. O
+   desenho não finge o contrário; ele controla *qual* código entra
+   (origem fixa + integridade + confirmação), não cria uma fronteira
+   imaginária entre `dev` e o código que ele mesmo instala.
+4. Reversível: backup antes, log, e rollback por reboot enquanto o
+   overlay for RAM.
+5. Uma variável por vez: atualizar userspace não toca kernel,
+   partições, bootloader nem habilita boot.
+
+## 3. Opções comparadas
+
+| Opção | Prós | Contras | Veredito |
+|---|---|---|---|
+| Sudo geral para `dev` | simples | desktop comprometido = root; desfaz C1 | recusada |
+| Grupo `admin`/`wheel` com senha | padrão Linux | depende de PAM/senha funcionando (hoje quebrado); senha no tecladinho | depois, se PAM for corrigido |
+| polkit | granular, diálogo gráfico | exige daemon+agente no desktop; superfície nova | futuro, para ações de UI |
+| Sudoers estreito para wrapper de atualização sem argumentos | reusa o padrão já provado dos helpers; auditável; funciona sem PAM de senha | código instalado continua sendo poder de root (ver princípio 3) | **etapa 1 (implementada)** |
+| Serviço de atualização dedicado que baixa de origem fixa e verifica assinatura | dono não fornece código arbitrário; chave pública pinada | exige chave de assinatura, infra de release, rede | **etapa 2 (recomendada)** |
+| Console root só local (tty) | recuperação total | hoje sem teclado físico validado; PAM quebrado | recuperação, não rotina |
+
+## 4. Recomendação e plano em etapas
+
+**Etapa 1 — wrapper `nura-update` (este PR).**
+`/usr/bin/nura-update`, dono root, sem argumentos (recusa qualquer um),
+liberado ao `dev` por sudoers estreito
+(`dev ALL=(root) NOPASSWD: /usr/bin/nura-update ""`). Ele só instala a
+partir do staging fixo `/var/lib/nura/update/incoming/device/nx591j`,
+confere `docs/SHA256SUMS` da árvore baixada antes de instalar
+(integridade contra download corrompido/adulterado em trânsito),
+exige o instalador oficial dentro do staging e o executa; o
+instalador já faz backup, log e verificação como `dev`. Não reinicia
+sessão nem aparelho, não habilita boot.
+Limite honesto: SHA256SUMS dentro do próprio pacote prova
+consistência, não autenticidade — quem monta o staging monta os
+hashes. Por isso a etapa 2.
+
+**Etapa 2 — assinatura.** Publicar tarball de release assinado
+(minisign ou signify, chave pública pinada em `/etc/nura/` pelo
+instalador) e o wrapper passar a exigir assinatura válida antes do
+SHA. Aí o staging pode vir de qualquer transporte (link curto, USB,
+rede local) sem virar vetor.
+
+**Etapa 3 — corrigir PAM e dar senha ao dono.** Com a coleta da
+seção 1, corrigir `su`/login local e, se fizer sentido, grupo admin
+com senha para manutenção manual. SSH continua só chave, e a causa da
+recusa da chave deve ser documentada no repo.
+
+**Etapa 4 — polkit na UI** para ações pontuais do desktop
+(atualizar, reiniciar serviço), se a UX pedir.
+
+## 5. Riscos e rollback
+
+- Staging adulterado na etapa 1: mitigado por SHA + origem combinada
+  com o dono; risco residual assumido e documentado até a assinatura.
+- Instalação parcial: instalador tem trap, log `0600` e backup em
+  `/var/lib/nura/backup/pre-install-<data>`.
+- Desktop novo não sobe: restaurar backup ou, enquanto o overlay for
+  RAM, reiniciar o aparelho volta à build original intacta. Quando a
+  persistência sair da RAM, rollback passa a exigir slot/backup
+  testado antes de habilitar boot — não pular essa ordem.
+- Wrapper virar atalho de root: sem argumentos, caminho fixo, ambiente
+  limpo (`env -i` com PATH fixo), staging recusado se for symlink.
+
+## 6. O que depende do aparelho
+
+Coleta PAM da seção 1; validar que o sudoers novo é aceito pelo
+`visudo` da build; rodar `sudo nura-update` com staging real e
+confirmar backup/log; só depois reiniciar a sessão do desktop, com o
+dono presente e foto de retorno.
