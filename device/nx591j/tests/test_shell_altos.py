@@ -29,8 +29,7 @@ import time
 from types import SimpleNamespace as NS
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-TREES = [("src", os.path.join(HERE, "..", "src")),
-         ("v9/src", os.path.join(HERE, "..", "v9", "src"))]
+TREES = [("v9/src", os.path.join(HERE, "..", "v9", "src"))]  # M24: legado arquivado
 
 falhas = []
 

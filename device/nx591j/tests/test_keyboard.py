@@ -13,7 +13,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                "..", "src"))
+                                "..", "v9", "src"))
 
 import nura_theme as T  # noqa: E402
 import nura_keyboard as K  # noqa: E402
