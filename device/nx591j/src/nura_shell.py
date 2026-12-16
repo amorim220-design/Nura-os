@@ -62,6 +62,11 @@ class NuraShell(object):
         self.t0 = time.time()
         self.last_frame = time.time()
         self.frames = 0
+        # recuperacao (C4): sucesso apos o 1o quadro, falha em
+        # excecao do laco; ver _note_frame_ok/_note_frame_failure
+        self._recovery_module = nura_recovery
+        self._recovery_success_recorded = False
+        self._frame_failures = 0
         self.fps = 0.0
         self.dirty = True
 
@@ -845,39 +850,113 @@ class NuraShell(object):
             self._pump_input()
         self.render()
         self.fb.present(self.surface, rotation=90)
+        self._frame_failures = 0
+        if self.frames == 1:
+            self._note_frame_ok()
 
     def _pump_input(self):
-        raw = self.reader.poll()
-        if not raw:
-            return
-        for ev in raw:
-            if ev.type == "up":
-                ev = ev
+        for ev in self.reader.poll() or []:
             self._dispatch(ev)
-        # toque prolongado (precisa de tick mesmo sem eventos)
-        for g in self.gesture.tick(time.time()):
-            self._dispatch(g)
+        # Toque prolongado: o tick precisa rodar mesmo sem eventos
+        # novos (dedo parado nao gera evento) e o gesto reconhecido
+        # vai direto para a UI -- devolve-lo ao feed() o descartaria,
+        # porque o feed() so entende down/move/up brutos.
+        gesture = getattr(self, "gesture", None)
+        if gesture is not None:
+            for g in gesture.tick(time.time()):
+                self.on_touch(g)
 
     def _dispatch(self, ev):
         gestures = self.gesture.feed(ev)
         for g in gestures:
             self.on_touch(g)
+        # O "down" bruto precisa chegar a UI: e ele que arma o
+        # arrastar/redimensionar da janela, o estado pressionado da
+        # barra de tarefas e o do teclado (o feed() nao gera gesto
+        # para down, entao nao ha duplicacao).
+        if ev.type == "down":
+            self.on_touch(ev)
         # Um tap ja representa o ciclo down+up. Reenviar o "up" bruto
         # poderia acionar a mesma tecla duas vezes. Arrastos ainda precisam
         # do "up" bruto para encerrar o movimento da janela.
-        if ev.type == "up" and not any(g.type == "tap" for g in gestures):
+        elif ev.type == "up" and not any(g.type == "tap" for g in gestures):
             self.on_touch(ev)
+
+
+    # ==================================================================
+    # recuperacao (C4): alimenta o fail-safe de nura_recovery
+    # ==================================================================
+
+    def _recovery(self):
+        # getattr/globals: instancias montadas sem __init__ (testes que
+        # extraem a classe) nao tem o atributo; sem modulo, e no-op.
+        mod = getattr(self, "_recovery_module", None)
+        if mod is None:
+            mod = globals().get("nura_recovery")
+        return mod
+
+    def _note_frame_ok(self):
+        """Primeiro quadro apresentado: a sessao grafica subiu bem."""
+        if getattr(self, "_recovery_success_recorded", False):
+            return
+        self._recovery_success_recorded = True
+        mod = self._recovery()
+        if mod is not None:
+            try:
+                mod.record_success()
+            except Exception:
+                pass
+
+    def _note_frame_failure(self, exc):
+        """Excecao num quadro: registra e devolve falhas seguidas."""
+        self._frame_failures = getattr(self, "_frame_failures", 0) + 1
+        mod = self._recovery()
+        if mod is not None:
+            try:
+                mod.record_failure("quadro: %s" % (exc,))
+            except Exception:
+                pass
+        return self._frame_failures
+
+    def _close_resources(self):
+        # reader e fb podem ser o mesmo objeto (backend X11 do
+        # desktop v9); fechar uma vez so, e tolerar quem nao tem
+        # close() (o backend X11 nao tem).
+        vistos = set()
+        for recurso in (getattr(self, "reader", None),
+                        getattr(self, "fb", None)):
+            if recurso is None or id(recurso) in vistos:
+                continue
+            vistos.add(id(recurso))
+            fechar = getattr(recurso, "close", None)
+            if fechar is not None:
+                try:
+                    fechar()
+                except Exception:
+                    pass
 
     def run(self, fps=20, frames=None):
         dt = 1.0 / fps
         n = 0
-        while frames is None or n < frames:
-            t0 = time.time()
-            self.tick()
-            n += 1
-            rest = dt - (time.time() - t0)
-            if rest > 0:
-                time.sleep(rest)
+        try:
+            while frames is None or n < frames:
+                t0 = time.time()
+                try:
+                    self.tick()
+                except Exception as e:
+                    self.dirty = True   # tenta de novo no proximo tick
+                    # Um quadro quebrado nao derruba o desktop de
+                    # imediato, mas alimenta o fail-safe: apos 3
+                    # falhas seguidas o laco desiste (e o servico de
+                    # inicializacao mantem o console na proxima vez).
+                    if self._note_frame_failure(e) >= 3:
+                        raise
+                n += 1
+                rest = dt - (time.time() - t0)
+                if rest > 0:
+                    time.sleep(rest)
+        finally:
+            self._close_resources()
 
 
 class _SimpleKey(object):
