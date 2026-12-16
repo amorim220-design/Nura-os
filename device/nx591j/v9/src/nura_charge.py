@@ -6,6 +6,15 @@ import time
 HELPER = "/usr/bin/nura-charge-control"
 STATE = "/run/nura-wall/state"
 
+# Estados que o daemon de carga publica. Qualquer outro valor -- ou
+# arquivo ausente/ilegivel -- e desconhecido e o padrao seguro e
+# nunca oferecer "tomada" (A12): num caminho que comanda hardware,
+# so se liga a partir de estado conhecido.
+KNOWN_STATES = ("ativo", "iniciando", "interrompido",
+                "restauracao_pendente", "tempo_encerrado", "desligado")
+# Estados conhecidos a partir dos quais ligar de novo faz sentido.
+STARTABLE_STATES = ("desligado", "tempo_encerrado", "interrompido")
+
 
 def session(helper=HELPER, path=STATE, now=None):
     available = os.path.isfile(helper) and os.access(helper, os.X_OK)
@@ -16,7 +25,9 @@ def session(helper=HELPER, path=STATE, now=None):
             data = dict(line.strip().split("=", 1) for line in stream if "=" in line)
     except (OSError, ValueError, UnicodeError):
         data = {}
-    state = data.get("state", "desligado")
+    state = data.get("state")
+    if state not in KNOWN_STATES:
+        state = None
     if now is None:
         now = time.clock_gettime(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC))
     try:
@@ -34,7 +45,7 @@ def session(helper=HELPER, path=STATE, now=None):
     if uncertain:
         value = "Estado incerto: desligue e verifique"
     return {"active": active, "value": value,
-            "request": "desligar" if active or uncertain or state == "restauracao_pendente" else "tomada"}
+            "request": "tomada" if state in STARTABLE_STATES else "desligar"}
 
 
 def request(action):
