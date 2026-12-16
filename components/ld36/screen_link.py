@@ -10,6 +10,8 @@ import time
 from pathlib import Path
 from queue import Queue, Full
 
+from usb_write import writer as usb_writer
+
 
 def heartbeats(fd, pending):
     """Forward every bulk byte to the session, whatever the read size.
@@ -50,6 +52,21 @@ def heartbeats(fd, pending):
             pass
 
 
+def read_frame_header(stream):
+    """Exact 4-byte frame size from the capture pipe; EOF is IOError.
+
+    A short read used to reach struct.unpack and surface as a bare
+    struct.error, hiding that the capture process had died (M17).
+    """
+    header = stream.read(4)
+    if len(header) != 4:
+        raise IOError('capture pipe EOF')
+    n, = struct.unpack('<I', header)
+    if not 5 <= n <= 1048500:
+        raise ValueError('bad size')
+    return n
+
+
 def send(session, tx, rx):
     angle = int(os.environ.get('LD36_ANGLE', '90'))
     if angle not in (0, 90, 180, 270):
@@ -74,10 +91,11 @@ def send(session, tx, rx):
                                    user=account.pw_uid, group=account.pw_gid, extra_groups=[])
     try:
         start = time.monotonic()
+        def drain_rx():
+            while not pending.empty():
+                session.feed(pending.get_nowait())
         for i in range(count):
-            n, = struct.unpack('<I', process.stdout.read(4))
-            if not 5 <= n <= 1048500:
-                raise ValueError('bad size')
+            n = read_frame_header(process.stdout)
             frame = process.stdout.read(n)
             if len(frame) != n:
                 raise IOError('truncated')
@@ -90,13 +108,17 @@ def send(session, tx, rx):
                 target.append(b'\0\0\0\1' + nal)
             # The offline adapter expires a session after 4 s without input.
             # Use confirmed incoming heartbeat traffic to track liveness.
-            while not pending.empty():
-                session.feed(pending.get_nowait())
+            drain_rx()
             for batch in (config, picture):
                 if batch:
                     session.video(b''.join(batch), int(time.time()*1000), angle)
+                    # Capped chunks, per-frame deadline, heartbeat drain
+                    # between chunks: a slow adapter cannot block the
+                    # session tick past its 4 s liveness window (M14).
+                    write = usb_writer(tx, deadline=time.monotonic() + 3,
+                                       between=drain_rx)
                     while session.pending:
-                        if not session.write_once(lambda data: os.write(tx, data[:4096])):
+                        if not session.write_once(write):
                             raise IOError('bulk stalled')
             if i == 0 or i % 30 == 29:
                 temperatures = [int(p.read_text()) for p in Path('/sys/class/thermal').glob('thermal_zone*/temp')]

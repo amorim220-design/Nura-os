@@ -13,6 +13,7 @@ from stream_ep0 import EVENT, SETUP, ControlLab, descriptors
 from stream import Stream
 from mirror import MAX_PACKET
 import auth as ld36_auth
+from usb_write import writer as usb_writer, write_all as usb_write_all
 
 root = Path('/sys/kernel/config/usb_gadget')
 base = root / 'nura_usb/UDC'
@@ -336,10 +337,11 @@ def mirror(lab, fd):
             if not chunk:
                 break
             signal.alarm(4)  # inactivity deadline, not a total budget
-            handshake.feed(chunk, lambda reply: _write_exact(
-                tx, reply, time.monotonic() + 4))
+            handshake.feed(chunk, lambda reply: usb_write_all(
+                tx, reply, deadline=time.monotonic() + 4))
+            write = usb_writer(tx, deadline=time.monotonic() + 4)
             while session.pending:
-                if not session.write_once(lambda data: os.write(tx, data)):
+                if not session.write_once(write):
                     raise IOError('bulk stalled')
             print('phase', session.session.phase, flush=True)
             if session.session.mode:

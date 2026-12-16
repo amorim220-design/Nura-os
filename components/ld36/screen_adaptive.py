@@ -29,39 +29,144 @@ class Segment(c.Structure):
 
 
 class SharedCapture:
-    """One private, auto-removed SysV segment shared with the local X server."""
+    """One private, auto-removed SysV segment shared with the local X server.
+
+    Construction rolls back in reverse order on any failure and
+    close() is idempotent and partial-safe: the old code leaked the
+    image/segment/attachment when a middle step failed and a second
+    close() detached/unmapped again (M17).
+    """
     def __init__(self, x, d, screen, w, h):
-        ext = c.CDLL('libXext.so.6')
-        libc = c.CDLL(None)
-        if not bind(ext, 'XShmQueryExtension', I, P)(d):
-            raise RuntimeError('no MIT-SHM')
-        visual = bind(x, 'XDefaultVisual', P, P, I)(d, screen)
-        depth = bind(x, 'XDefaultDepth', I, P, I)(d, screen)
+        self.im = None
         self.seg = Segment()
-        self.im = bind(ext, 'XShmCreateImage', c.POINTER(Image), P, P, I, I, P, P, I, I)(
-            d, visual, depth, 2, None, c.byref(self.seg), w, h)
-        if not self.im or not w*4 <= self.im.contents.stride <= w*8:
-            raise RuntimeError('shared image layout')
-        sid = bind(libc, 'shmget', I, I, L, I)(0, self.im.contents.stride*h, 0o1600)
-        if sid < 0:
-            raise RuntimeError('no shared memory')
-        self.seg.sid = sid
-        self.seg.addr = bind(libc, 'shmat', P, I, P, I)(sid, None, 0)
-        # Linux permits Xorg to attach after IPC_RMID while this process is attached.
-        if bind(libc, 'shmctl', I, I, I, P)(sid, 0, None) or self.seg.addr == P(-1).value:
-            raise RuntimeError('shared memory attach')
-        self.im.contents.data = self.seg.addr
-        if not bind(ext, 'XShmAttach', I, P, P)(d, c.byref(self.seg)):
-            raise RuntimeError('XShmAttach')
-        bind(x, 'XSync', I, P, I)(d, 0)
-        self.read = bind(ext, 'XShmGetImage', I, P, L, P, I, I, L)
-        self.detach = bind(ext, 'XShmDetach', I, P, P)
-        self.unmap = bind(libc, 'shmdt', I, P)
+        self.read = self.detach = self.unmap = self.destroy = None
+        self._shmctl = None
+        self._sid = None
+        self._attached = self._mapped = self._removed = False
+        try:
+            ext = c.CDLL('libXext.so.6')
+            libc = c.CDLL(None)
+            if not bind(ext, 'XShmQueryExtension', I, P)(d):
+                raise RuntimeError('no MIT-SHM')
+            visual = bind(x, 'XDefaultVisual', P, P, I)(d, screen)
+            depth = bind(x, 'XDefaultDepth', I, P, I)(d, screen)
+            self.destroy = bind(x, 'XDestroyImage', I, P)
+            self.detach = bind(ext, 'XShmDetach', I, P, P)
+            self.unmap = bind(libc, 'shmdt', I, P)
+            self._shmctl = bind(libc, 'shmctl', I, I, I, P)
+            self.im = bind(ext, 'XShmCreateImage', c.POINTER(Image),
+                           P, P, I, I, P, P, I, I)(
+                d, visual, depth, 2, None, c.byref(self.seg), w, h)
+            if not self.im or not w*4 <= self.im.contents.stride <= w*8:
+                raise RuntimeError('shared image layout')
+            sid = bind(libc, 'shmget', I, I, L, I)(
+                0, self.im.contents.stride*h, 0o1600)
+            if sid < 0:
+                raise RuntimeError('no shared memory')
+            self._sid = self.seg.sid = sid
+            self.seg.addr = bind(libc, 'shmat', P, I, P, I)(sid, None, 0)
+            self._mapped = self.seg.addr not in (None, P(-1).value)
+            # Linux permits Xorg to attach after IPC_RMID while this
+            # process is attached.
+            if self._shmctl(sid, 0, None) == 0:
+                self._removed = True
+            if not self._mapped or not self._removed:
+                raise RuntimeError('shared memory attach')
+            self.im.contents.data = self.seg.addr
+            if not bind(ext, 'XShmAttach', I, P, P)(d, c.byref(self.seg)):
+                raise RuntimeError('XShmAttach')
+            self._attached = True
+            bind(x, 'XSync', I, P, I)(d, 0)
+            self.read = bind(ext, 'XShmGetImage', I, P, L, P, I, I, L)
+        except BaseException:
+            self.close(d)
+            raise
 
     def close(self, d):
-        self.detach(d, c.byref(self.seg))
-        self.unmap(self.seg.addr)
+        if self._attached:
+            self._attached = False
+            if self.detach:
+                self.detach(d, c.byref(self.seg))
+        if self._mapped:
+            self._mapped = False
+            if self.unmap:
+                self.unmap(self.seg.addr)
+            self.seg.addr = None
+        if self._sid is not None and not self._removed:
+            self._removed = True
+            if self._shmctl:
+                self._shmctl(self._sid, 0, None)  # IPC_RMID
+        if self.im:
+            im, self.im = self.im, None
+            if self.destroy:
+                self.destroy(im)
 
+
+def nal_types(data):
+    """Annex-B NAL types; empty/trailing units are framing errors.
+
+    Indexing an empty unit used to raise a bare IndexError (M17).
+    """
+    units = re.split(b'\x00\x00\x00?\x01', data)
+    if units[0] or len(units) < 2 or not all(units[1:]):
+        raise RuntimeError('NAL framing')
+    return [unit[0] & 31 for unit in units[1:]]
+
+
+class _GError(c.Structure):
+    _fields_ = [('domain', c.c_uint32), ('code', I), ('message', S)]
+
+
+def _gst_error_text(glib, error_ptr):
+    """Copy a GError message out and free the GError (M17)."""
+    if not error_ptr:
+        return ''
+    err = c.cast(error_ptr, c.POINTER(_GError)).contents
+    text = err.message.decode('utf-8', 'replace') if err.message else ''
+    bind(glib, 'g_error_free', None, P)(error_ptr)
+    return text
+
+
+def _drain_bus(g, glib, bus):
+    """Pop pending GStreamer ERROR messages; return the first text.
+
+    Bus errors were never read, so encoder failures surfaced only as
+    an unexplained pull timeout; messages are unreffed here (M17).
+    """
+    if not bus:
+        return None
+    pop = bind(g, 'gst_bus_pop_filtered', P, P, I)
+    parse = bind(g, 'gst_message_parse_error', None, P, P, P)
+    unref = bind(g, 'gst_mini_object_unref', None, P)
+    found = None
+    while True:
+        msg = pop(bus, 2)  # GST_MESSAGE_ERROR
+        if not msg:
+            return found
+        try:
+            err, debug = P(), P()
+            parse(msg, c.byref(err), c.byref(debug))
+            text = _gst_error_text(glib, err.value)
+            if debug.value:
+                bind(glib, 'g_free', None, P)(debug.value)
+            if found is None and text:
+                found = text
+        finally:
+            unref(msg)
+
+
+def _teardown_gst(g, pipeline, src, sink, bus):
+    """NULL the pipeline and drop every owned reference (M17).
+
+    gst_bin_get_by_name/gst_element_get_bus return new references;
+    none of src/sink/bus/pipeline was ever unreffed.
+    """
+    if pipeline:
+        bind(g, 'gst_element_set_state', I, P, I)(pipeline, 1)  # NULL
+    unref = bind(g, 'gst_object_unref', None, P)
+    for obj in (src, sink, bus, pipeline):
+        if obj:
+            unref(obj)
 
 def star_caps(env):
     """STAR profile ceilings from the caller; never raise local limits."""
@@ -227,6 +332,7 @@ def run(count, pipe):
     screen = bind(x, 'XDefaultScreen', I, P)(d)
     w, h = [bind(x, 'XDisplay' + n, I, P, I)(d, screen) for n in ('Width', 'Height')]
     if (w, h) != (1920, 1080):
+        bind(x, 'XCloseDisplay', I, P)(d)
         raise RuntimeError('unexpected dimensions')
     get = bind(x, 'XGetImage', c.POINTER(Image), P, L, I, I, I, I, L, I)
     destroy = bind(x, 'XDestroyImage', I, P)
@@ -242,9 +348,15 @@ def run(count, pipe):
              f'caps=video/x-raw,format=I420,width={ow},height={oh},framerate=6/1 '
              f'! openh264enc complexity=low multi-thread=1 bitrate={bitrate} qp-max=22 gop-size=18 '
              '! appsink name=sink sync=false max-buffers=2').encode('ascii')
+    glib = c.CDLL('libglib-2.0.so.0')
     pipeline = bind(g, 'gst_parse_launch', P, S, P)(graph, c.byref(error))
     if not pipeline or error.value:
-        raise RuntimeError('pipeline creation failed')
+        text = _gst_error_text(glib, error.value)
+        if pipeline:
+            _teardown_gst(g, pipeline, None, None, None)
+        bind(x, 'XCloseDisplay', I, P)(d)
+        raise RuntimeError('pipeline creation failed: ' + text)
+    bus = bind(g, 'gst_element_get_bus', P, P)(pipeline)
     find = bind(g, 'gst_bin_get_by_name', P, P, S)
     src, sink = find(pipeline, b'src'), find(pipeline, b'sink')
     state = bind(g, 'gst_element_set_state', I, P, I)
@@ -257,12 +369,21 @@ def run(count, pipe):
     buffer = bind(g, 'gst_sample_get_buffer', P, P)
     release = bind(g, 'gst_sample_unref', None, P)
     if not src or not sink or not state(pipeline, 4):
-        raise RuntimeError('pipeline start')
+        text = _drain_bus(g, glib, bus)
+        _teardown_gst(g, pipeline, src, sink, bus)
+        bind(x, 'XCloseDisplay', I, P)(d)
+        raise RuntimeError('pipeline start: ' + (text or 'no bus error'))
     plane = ow * oh
     rgb = None if native else c.create_string_buffer(plane * 4)
     pixels = c.create_string_buffer(plane * 3 // 2)
     addr = c.addressof(pixels)
-    shared = SharedCapture(x, d, screen, w, h) if os.getenv('LD36_SHM') == '1' else None
+    try:
+        shared = (SharedCapture(x, d, screen, w, h)
+                  if os.getenv('LD36_SHM') == '1' else None)
+    except BaseException:
+        _teardown_gst(g, pipeline, src, sink, bus)
+        bind(x, 'XCloseDisplay', I, P)(d)
+        raise
     start, cpu = time.monotonic(), time.process_time()
     total = 0
     samples = [0., 0., 0.]
@@ -307,13 +428,21 @@ def run(count, pipe):
                     destroy(im)
             t2 = time.monotonic()
             b = alloc(None, len(pixels), None)
-            if not b or fill(b, 0, pixels, len(pixels)) != len(pixels) or push(src, b):
+            if not b:
+                raise RuntimeError('push failed')
+            if fill(b, 0, pixels, len(pixels)) != len(pixels):
+                # Not pushed yet: ownership is still ours to drop.
+                bind(g, 'gst_mini_object_unref', None, P)(b)
+                raise RuntimeError('push failed')
+            if push(src, b):  # push takes ownership even on error
                 raise RuntimeError('push failed')
             sample = pull(sink, 2000000000)
             for j, delta in enumerate((t1-t0, t2-t1, time.monotonic()-t2)):
                 samples[j] += delta
             if not sample:
-                raise RuntimeError('encoder timeout')
+                text = _drain_bus(g, glib, bus)
+                raise RuntimeError('encoder timeout: '
+                                   + (text or 'no bus error'))
             try:
                 encoded = buffer(sample)
                 n = size(encoded)
@@ -322,9 +451,8 @@ def run(count, pipe):
                 data = c.create_string_buffer(n)
                 if extract(encoded, 0, data, n) != n:
                     raise RuntimeError('short frame')
-                units = re.split(b'\x00\x00\x00?\x01', data.raw)
-                types = [u[0] & 31 for u in units[1:]]
-                if units[0] or not types or (i == 0 and not {7, 8, 5}.issubset(types)):
+                types = nal_types(data.raw)
+                if i == 0 and not {7, 8, 5}.issubset(types):
                     raise RuntimeError('no initial keyframe')
                 total += n
                 sent += 1
@@ -334,10 +462,12 @@ def run(count, pipe):
             finally:
                 release(sample)
     finally:
-        state(pipeline, 1)
+        text = _drain_bus(g, glib, bus)
+        if text:
+            print('gst bus error', text, file=sys.stderr)
+        _teardown_gst(g, pipeline, src, sink, bus)
         if shared:
             shared.close(d)
-            destroy(shared.im)
         bind(x, 'XCloseDisplay', I, P)(d)
     print('capture/scale/encode ms',
           [round(t*1000/max(sent, 1), 1) for t in samples], file=sys.stderr)
