@@ -14,8 +14,11 @@ Sem cairo e sem aparelho: extrai as classes das arvores `src/` e
 """
 
 import ast
+import contextlib
 import importlib.util
+import io
 import os
+import struct
 import sys
 import time
 from types import SimpleNamespace as NS
@@ -222,6 +225,146 @@ def test_recuperacao_e_fechamento(rotulo, tree_dir):
     check("sem sucesso registrado sem quadro bom", recovery.sucessos == 0)
 
 
+def test_on_tick_log_uma_vez(rotulo, tree_dir):
+    print("\n=== %s: on_tick que falha loga uma vez por app (M21) ===" % rotulo)
+    sh, win, app, inp, _ = novo_shell(tree_dir)
+    sh.reader = None
+    sh.render = lambda: None
+    sh.dirty = False
+    sh._monitor_at = time.time()
+    sh.last_frame = time.time()
+
+    def quebrado(dt):
+        raise RuntimeError("tick quebrado")
+
+    app.on_tick = quebrado
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        for _ in range(3):
+            sh.tick()
+    check("3 ticks falhando = 1 log", buf.getvalue().count("on_tick:Teste") == 1,
+          buf.getvalue())
+    app.on_tick = lambda dt: False
+    with contextlib.redirect_stdout(io.StringIO()):
+        sh.tick()
+    app.on_tick = quebrado
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        sh.tick()
+    check("falha apos recuperar loga de novo",
+          buf.getvalue().count("on_tick:Teste") == 1, buf.getvalue())
+
+
+def _pipe_reader(inp):
+    reader = inp.InputReader("/dev/null")
+    r, w = os.pipe()
+    os.set_blocking(r, False)
+    reader.fd = r
+    return reader, r, w
+
+
+def _escreve(w, eventos):
+    os.write(w, b"".join(
+        struct.pack("llHHi", int(ts), int((ts % 1) * 1e6), et, code, val)
+        for et, code, val, ts in eventos))
+
+
+def test_input_m23(rotulo, tree_dir):
+    print("\n=== %s: dreno, SYN_DROPPED e pinca (M23) ===" % rotulo)
+    inp = load_module("nura_input_m23", os.path.join(tree_dir, "nura_input.py"))
+    EV_SYN, EV_KEY, EV_ABS = 0, 1, 3
+    SLOT, TRACK, PX, PY, BTN = 0x2F, 0x39, 0x35, 0x36, 0x14A
+    SYN_REPORT, SYN_DROPPED = 0, 3
+
+    # dreno: rajada >> 4096 B sai num poll so
+    reader, r, w = _pipe_reader(inp)
+    eventos = [(EV_KEY, BTN, 1, 100.0), (EV_ABS, SLOT, 0, 100.0),
+               (EV_ABS, TRACK, 1, 100.0)]
+    for i in range(200):
+        eventos += [(EV_ABS, PX, 200 + i, 100.0 + i * 0.01),
+                    (EV_ABS, PY, 500, 100.0 + i * 0.01),
+                    (EV_SYN, SYN_REPORT, 0, 100.0 + i * 0.01)]
+    _escreve(w, eventos)
+    out = reader.poll()
+    check("poll drena a rajada inteira (%d eventos)" % len(out),
+          len(out) >= 199)
+    os.close(r)
+    os.close(w)
+
+    # SYN_DROPPED: cancela, limpa slots, nao vira up/tap
+    reader, r, w = _pipe_reader(inp)
+    _escreve(w, [(EV_KEY, BTN, 1, 200.0), (EV_ABS, SLOT, 0, 200.0),
+                 (EV_ABS, TRACK, 1, 200.0), (EV_ABS, PX, 300, 200.0),
+                 (EV_ABS, PY, 600, 200.0), (EV_SYN, SYN_REPORT, 0, 200.0)])
+    out = reader.poll()
+    check("down antes do SYN_DROPPED", [e.type for e in out] == ["down"],
+          str(out))
+    _escreve(w, [(EV_SYN, SYN_DROPPED, 0, 200.1),
+                 (EV_SYN, SYN_REPORT, 0, 200.1)])
+    out = reader.poll()
+    check("SYN_DROPPED emite cancel e limpa slots",
+          [e.type for e in out] == ["cancel"] and not reader.slots
+          and not reader.touching, str(out))
+    os.close(r)
+    os.close(w)
+
+    gd = inp.GestureDetector()
+    gestos = []
+    for ev in [inp.TouchEvent("down", 500, 500, time=0.0),
+               inp.TouchEvent("cancel", 500, 500, time=0.1),
+               inp.TouchEvent("up", 500, 500, time=0.2)]:
+        gestos += gd.feed(ev)
+    check("cancel nao vira tap", gestos == [], str(gestos))
+
+    # pinca: distancia cruzando +-8% emite pinch com scale
+    gd = inp.GestureDetector()
+    gestos = []
+    for ev in [inp.TouchEvent("down", 500, 500, time=0.0),
+               inp.TouchEvent("move", 500, 500, time=0.1, slots=2,
+                              distance=200),
+               inp.TouchEvent("move", 500, 500, time=0.2, slots=2,
+                              distance=210),
+               inp.TouchEvent("move", 500, 500, time=0.3, slots=2,
+                              distance=230),
+               inp.TouchEvent("move", 500, 500, time=0.4, slots=2,
+                              distance=200),
+               inp.TouchEvent("up", 500, 500, time=0.5)]:
+        gestos += gd.feed(ev)
+    pinches = [g for g in gestos if g.type == "pinch"]
+    check("pinca emite zoom in e out", len(pinches) == 2
+          and pinches[0].scale > 1.08 and pinches[1].scale < 0.92,
+          str([(g.type, round(g.scale, 3)) for g in gestos]))
+    check("pinca nao vira tap/scroll no up",
+          not any(g.type in ("tap", "scroll") for g in gestos))
+
+    # distancia real vinda dos slots do evdev
+    reader, r, w = _pipe_reader(inp)
+    _escreve(w, [(EV_KEY, BTN, 1, 300.0),
+                 (EV_ABS, SLOT, 0, 300.0), (EV_ABS, TRACK, 1, 300.0),
+                 (EV_ABS, PX, 200, 300.0), (EV_ABS, PY, 400, 300.0),
+                 (EV_ABS, SLOT, 1, 300.0), (EV_ABS, TRACK, 2, 300.0),
+                 (EV_ABS, PX, 200, 300.0), (EV_ABS, PY, 600, 300.0),
+                 (EV_SYN, SYN_REPORT, 0, 300.0),
+                 (EV_ABS, PY, 800, 300.1), (EV_SYN, SYN_REPORT, 0, 300.1)])
+    out = reader.poll()
+    dists = [round(e.distance) for e in out if e.slots == 2]
+    check("reader entrega distancia dos 2 dedos", dists == [200, 400],
+          str(dists))
+    os.close(r)
+    os.close(w)
+
+    # cancel encerra arrasto da janela sem tap
+    sh, win, app, inp2, _ = novo_shell(tree_dir)
+    t0 = time.time()
+    sh._dispatch(inp2.TouchEvent("down", win.x + 40, win.y + 10, time=t0))
+    check("down arma arrasto (pre-cancel)", win.dragging is True)
+    sh._dispatch(inp2.TouchEvent("cancel", win.x + 40, win.y + 10,
+                                 time=t0 + 0.1))
+    check("cancel encerra arrasto sem tap",
+          win.dragging is False and "tap" not in app.eventos
+          and "cancel" in app.eventos, str(app.eventos))
+
+
 if __name__ == "__main__":
     print("NURA OS — regressao C2/C3/C4 (entrada e recuperacao do shell)")
     for rotulo, tree_dir in TREES:
@@ -229,6 +372,8 @@ if __name__ == "__main__":
         test_tap_sem_duplicar(rotulo, tree_dir)
         test_longpress_parado(rotulo, tree_dir)
         test_recuperacao_e_fechamento(rotulo, tree_dir)
+        test_on_tick_log_uma_vez(rotulo, tree_dir)
+        test_input_m23(rotulo, tree_dir)
     print("\n%s" % ("TODOS OS TESTES PASSARAM" if not falhas
                     else "FALHAS (%d): %s" % (len(falhas), falhas)))
     sys.exit(1 if falhas else 0)

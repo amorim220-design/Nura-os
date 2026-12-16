@@ -142,6 +142,126 @@ ctl, st = make(cover_ok=False)
 ctl.tick(601)
 check("sem capa nao escurece", not ctl.dark and st["brightness"] == 1500)
 
+# M20: falha ao escurecer nao consome o idle inteiro (retry em 30 s)
+ctl.tick(620)
+check("sem retry imediato apos falha de capa", ctl.cover.enabled == 1)
+ctl.tick(632)
+check("retry da capa em ~30 s, nao em 600 s", ctl.cover.enabled == 2)
+ctl.cover.ok = True
+ctl.tick(663)
+check("capa que volta escurece no retry", ctl.dark)
+
+# M20: restaurar brilho com backoff (sem martelar helper a cada tick)
+ctl, st = make(set_ok=False)
+ctl.tick(601)
+ctl.tick(700, ctl.handle_event("touch", 1, 330, 1, 700))
+writes = len(st["writes"])
+ctl.tick(700.25)
+ctl.tick(700.5)
+check("restore nao retenta antes do backoff", len(st["writes"]) == writes)
+ctl.set_b = lambda v: True
+ctl.tick(701)
+check("restore retenta apos o backoff", not ctl.dark
+      and not ctl.restore_pending)
+
+# M20: abrir a capa X retenta (X ainda subindo) e desiste com erro
+tentativas = []
+
+
+def fabrica_instavel():
+    tentativas.append(1)
+    if len(tentativas) < 3:
+        raise RuntimeError("sem display ainda")
+    return "capa"
+
+
+check("open_cover retenta ate o X responder",
+      wake.open_cover(factory=fabrica_instavel, sleep=lambda s: None)
+      == "capa" and len(tentativas) == 3)
+try:
+    wake.open_cover(factory=lambda: (_ for _ in ()).throw(
+        RuntimeError("sem X")), tries=2, sleep=lambda s: None)
+    desistiu = False
+except RuntimeError:
+    desistiu = True
+check("open_cover desiste apos as tentativas", desistiu)
+
+
+# M19: capa captura teclado+ponteiro, recebe foco, restaura o foco
+class FakeXLib:
+    """libX11 falsa: registra chamadas, simula foco/grabs."""
+
+    def __init__(self, grab_kbd_rc=0, grab_ptr_rc=0):
+        self.calls = []
+        self.grab_kbd_rc = grab_kbd_rc
+        self.grab_ptr_rc = grab_ptr_rc
+        self.override = None
+
+    def _rec(self, nome, rc=0):
+        def f(*args):
+            self.calls.append((nome, args))
+            return rc
+        return f
+
+    def __getattr__(self, nome):
+        if nome == "XOpenDisplay":
+            return lambda _n: 111
+        if nome == "XDefaultRootWindow":
+            return lambda _d: 1
+        if nome == "XCreateSimpleWindow":
+            return lambda *a: 42
+        if nome == "XChangeWindowAttributes":
+            def muda(_d, _w, mask, attrs):
+                self.override = (mask, attrs._obj.override_redirect)
+                self.calls.append(("XChangeWindowAttributes", (mask,)))
+                return 0
+            return muda
+        if nome == "XGetInputFocus":
+            def foco(_d, win, revert):
+                win._obj.value = 999
+                revert._obj.value = 2
+                self.calls.append(("XGetInputFocus", ()))
+                return 0
+            return foco
+        if nome == "XGrabKeyboard":
+            return self._rec(nome, self.grab_kbd_rc)
+        if nome == "XGrabPointer":
+            return self._rec(nome, self.grab_ptr_rc)
+        if nome == "XSetErrorHandler":
+            return lambda h: None
+        return self._rec(nome)
+
+    def nomes(self):
+        return [n for n, _ in self.calls]
+
+
+lib = FakeXLib()
+cover = wake.Cover(lib=lib)
+check("capa e override_redirect", lib.override == (1 << 9, 1),
+      str(lib.override))
+check("enable da capa ok", cover.enable() is True)
+check("enable captura teclado e ponteiro",
+      "XGrabKeyboard" in lib.nomes() and "XGrabPointer" in lib.nomes())
+focos = [a[1] for n, a in lib.calls if n == "XSetInputFocus"]
+check("foco vai para a capa", focos == [42], str(focos))
+cover.disable()
+focos = [a[1] for n, a in lib.calls if n == "XSetInputFocus"]
+check("disable solta grabs e restaura foco anterior",
+      "XUngrabKeyboard" in lib.nomes()
+      and "XUngrabPointer" in lib.nomes() and focos == [42, 999],
+      str(focos))
+cover.disable()
+focos = [a[1] for n, a in lib.calls if n == "XSetInputFocus"]
+check("disable repetido nao restaura foco de novo", focos == [42, 999])
+
+lib = FakeXLib(grab_kbd_rc=1)  # AlreadyGrabbed
+cover = wake.Cover(lib=lib)
+check("grab de teclado recusado nao escurece", cover.enable() is False)
+focos = [a[1] for n, a in lib.calls if n == "XSetInputFocus"]
+check("rollback solta ponteiro, esconde e restaura foco",
+      "XUngrabPointer" in lib.nomes() and "XUnmapWindow" in lib.nomes()
+      and focos == [42, 999], str(lib.nomes()))
+
 # desktop lanca e supervisiona o wake
 desktop = load("nura_desktop_wake", DESKTOP)
 check("find_wake_script acha o wake.py do repo",
