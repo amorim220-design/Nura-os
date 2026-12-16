@@ -471,6 +471,8 @@ NURA_APPS = [
               "CPU, memoria e temperatura"),
     _nura_app("games", "NURA Game Hub", "gamepad",
               "Biblioteca de jogos"),
+    _nura_app("assistant", "Jarvis", "cpu",
+              "Assistente pessoal do NURA OS (texto e voz)"),
     _nura_app("start", "NURA Start", "grid",
               "Menu iniciar do NURA OS"),
 ]

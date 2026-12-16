@@ -323,7 +323,7 @@ def test_busca():
 
 def test_nura_apps():
     print("\n=== NURA_APPS (apps internos) ===")
-    check("NURA_APPS: 6 aplicativos", len(NURA_APPS) == 6,
+    check("NURA_APPS: 7 aplicativos", len(NURA_APPS) == 7,
           repr([a.name for a in NURA_APPS]))
     esperado = {
         "terminal": ("NURA Terminal", "terminal"),
@@ -331,6 +331,7 @@ def test_nura_apps():
         "control": ("NURA Control Center", "cpu"),
         "performance": ("NURA Performance", "ram"),
         "games": ("NURA Game Hub", "gamepad"),
+        "assistant": ("Jarvis", "cpu"),
         "start": ("NURA Start", "grid"),
     }
     for key, (nome, icone) in esperado.items():

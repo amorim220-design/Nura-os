@@ -87,6 +87,8 @@ for f in src/nura_shell.py src/nura_terminal.py src/nura_recovery.py \
          packaging/nura-update packaging/nura-update-sudoers \
          packaging/nura-fix-su.sh packaging/nura-su.pam \
          packaging/nura-shell.service packaging/nura-wake.service \
+         packaging/nura-assistant packaging/assistant.json.exemplo \
+         src/nura_assistant.py \
          packaging/nura-shell.initd; do
     if [ ! -f "$SRC/$f" ]; then
         say "ERRO: origem incompleta: falta $SRC/$f"
@@ -115,6 +117,8 @@ if [ "$DRY" = "1" ]; then
     run install -o root -g root -m 0440 "$SRC/packaging/nura-brightness-sudoers" /etc/sudoers.d/nura-brightness
     run install -o root -g root -m 0755 "$SRC/packaging/nura-update" /usr/bin/nura-update
     run install -o root -g root -m 0440 "$SRC/packaging/nura-update-sudoers" /etc/sudoers.d/nura-update
+    run install -o root -g root -m 0755 "$SRC/packaging/nura-assistant" /usr/bin/nura-assistant
+    say "(dry-run) assistente: exemplo de config em $CONF/assistant.json.exemplo (chave real fica em ~/.config/nura/assistant.json 0600, fora do repo)"
     say "(dry-run) su local: instalar /etc/pam.d/su (base-*) e garantir setuid de /bin/su e /usr/bin/su, com backup"
     say "(dry-run) log da instalacao real: $LOG"
     say ""
@@ -229,6 +233,10 @@ install -o root -g root -m 0755 "$SRC/packaging/nura-recovery" /usr/bin/nura-rec
 install -o root -g root -m 0755 "$SRC/packaging/nura-test" /usr/bin/nura-test
 install -o root -g root -m 0755 "$SRC/packaging/nura-brightness" /usr/bin/nura-brightness
 install -o root -g root -m 0755 "$SRC/packaging/nura-update" /usr/bin/nura-update
+# Assistente pessoal: CLI + exemplo de config. A chave real NUNCA vem
+# do repositorio; fica em ~/.config/nura/assistant.json (0600).
+install -o root -g root -m 0755 "$SRC/packaging/nura-assistant" /usr/bin/nura-assistant
+install -o root -g root -m 0644 "$SRC/packaging/assistant.json.exemplo" "$CONF/assistant.json.exemplo"
 if [ -d /etc/sudoers.d ] && command -v sudo >/dev/null 2>&1; then
     if command -v visudo >/dev/null 2>&1; then
         visudo -cf "$SRC/packaging/nura-brightness-sudoers"
@@ -253,7 +261,8 @@ say "=== 5/5  verificando a instalacao ==="
 FALHAS=0
 for f in "$DEST/src/nura_shell.py" "$DEST/src/nura_terminal.py" \
          /usr/bin/nura-recovery /usr/bin/nura-test \
-         /usr/bin/nura-brightness /usr/bin/nura-update; do
+         /usr/bin/nura-brightness /usr/bin/nura-update \
+         /usr/bin/nura-assistant "$DEST/src/nura_assistant.py"; do
     if [ ! -e "$f" ]; then
         say "FALTA: $f"
         FALHAS=1
