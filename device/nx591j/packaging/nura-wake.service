@@ -1,0 +1,23 @@
+[Unit]
+Description=NURA OS tela: blank por inatividade e acordar por toque/botoes
+Documentation=file:/usr/share/nura/desktop/wake/README.md
+After=nura-shell.service
+PartOf=nura-shell.service
+
+[Service]
+Type=simple
+# Mesmo usuario/grupos do desktop: input (/dev/input/event*), video.
+# Brilho: escrita direta ou helper sudo nura-brightness (allowlist).
+User=dev
+SupplementaryGroups=input video
+Environment=DISPLAY=:0
+ExecStart=/usr/bin/python3 /usr/share/nura/desktop/wake/wake.py
+# Se cair com a tela escura, volta sozinho: nunca deixar o painel
+# apagado sem processo de wake.
+Restart=always
+RestartSec=2
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

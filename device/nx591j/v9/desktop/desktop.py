@@ -464,6 +464,63 @@ def patch_window_controls(nura_window, bar_h: int):
     W.on_touch = new_on_touch
 
 
+WAKE_CANDIDATES = (
+    "/usr/share/nura/desktop/wake/wake.py",
+    "/run/nura/desktop/wake/wake.py",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "wake", "wake.py"),
+)
+
+
+def find_wake_script(candidates=WAKE_CANDIDATES):
+    for path in candidates:
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def start_wake_supervisor(script=None, popen=None, environ=None):
+    """Lanca e supervisiona o wake.py junto com o desktop.
+
+    Antes nada lancava o wake.py (sem servico, sem hook): o blank de
+    10 min vinha do DPMS padrao e nao acordava. Agora o desktop sobe
+    o processo e o reinicia se ele cair, com backoff. NURA_WAKE=off
+    desliga. Retorna a thread supervisora ou None.
+    """
+    import threading
+    environ = os.environ if environ is None else environ
+    if environ.get("NURA_WAKE", "").lower() in ("off", "0", "no"):
+        print("nura-wake: desligado por NURA_WAKE", flush=True)
+        return None
+    script = script or find_wake_script()
+    if not script:
+        print("nura-wake: wake.py nao encontrado; blank sem wake", flush=True)
+        return None
+    popen = popen or subprocess.Popen
+
+    def supervise():
+        delay = 1.0
+        while True:
+            try:
+                proc = popen([sys.executable, script],
+                             stdout=subprocess.DEVNULL)
+            except OSError as exc:
+                print("nura-wake: nao subiu: %s" % exc, flush=True)
+                time.sleep(delay)
+                delay = min(delay * 2, 30.0)
+                continue
+            print("nura-wake: iniciado pid=%s" % proc.pid, flush=True)
+            rc = proc.wait()
+            print("nura-wake: saiu rc=%s; reiniciando em %.0fs" % (rc, delay),
+                  flush=True)
+            time.sleep(delay)
+            delay = min(delay * 2, 30.0)
+
+    thread = threading.Thread(target=supervise, name="nura-wake",
+                              daemon=True)
+    thread.start()
+    return thread
+
+
 def _install_nura_hooks(nura_shell):
     # 1. Control Center Wi-Fi status
     try:
@@ -994,6 +1051,7 @@ def main():
                     win.draw(p)
 
     sh = UnifiedWindowsShell(theme="neon")
+    start_wake_supervisor()
     print(f"NURA_X11_CANDL62_READY bar_h={bar_h} fps=45", flush=True)
     try:
         sh.run(fps=45)
