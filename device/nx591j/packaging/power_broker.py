@@ -84,7 +84,7 @@ def peer_uid(conn):
 class Broker:
     def __init__(self, sysfs_root=SYSFS_ROOT, state_path=STATE_PATH,
                  runner=subprocess.run, clock=time.monotonic,
-                 wall=time.clock_gettime):
+                 wall=time.clock_gettime, dev_uid=None):
         self.sysfs_root = sysfs_root
         self.state_path = state_path
         self.runner = runner
@@ -94,6 +94,9 @@ class Broker:
         self.deadline = None
         self._lock = threading.Lock()
         self._stop = threading.Event()
+        # None = resolve o uid do dev no sistema (producao); testes
+        # injetam o uid do processo para exercitar o peercred real.
+        self.dev_uid = dev_uid
 
     # -- carga ----------------------------------------------------
     def _control(self):
@@ -221,7 +224,7 @@ class Broker:
     # -- protocolo ------------------------------------------------
     def handle(self, line, uid):
         parts = line.strip().split()
-        dev = _dev_uid()
+        dev = self.dev_uid if self.dev_uid is not None else _dev_uid()
         if uid not in (0, dev):
             return "erro nao autorizado"
         if parts == ["status"]:

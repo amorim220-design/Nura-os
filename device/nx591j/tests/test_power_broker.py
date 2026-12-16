@@ -85,7 +85,8 @@ ok(broker.handle("power poweroff", 0) == "ok poweroff", "poweroff via broker")
 
 # socket real + peercred do processo de teste
 sock_path = os.path.join(tmp, "power.sock")
-broker3 = pb.Broker(sysfs_root=sysfs, state_path=os.path.join(tmp, "wall3/state"))
+broker3 = pb.Broker(sysfs_root=sysfs, state_path=os.path.join(tmp, "wall3/state"),
+                    dev_uid=os.getuid())
 t = threading.Thread(target=broker3.serve, args=(sock_path,), daemon=True)
 t.start()
 for _ in range(50):
