@@ -12,7 +12,9 @@
   Menu Iniciar (Reiniciar/Desligar) e leitura real de armazenamento da p48 (/run/nura/lower).
 """
 import ctypes
+import importlib.util
 import os
+import signal
 from pathlib import Path
 import shutil
 import socket
@@ -22,9 +24,49 @@ import sys
 import tempfile
 import time
 
+# M3: /run/nura NAO entra no sys.path. Ele e gravavel em runtime e um
+# nura_*.py plantado la sombrearia /usr/share/nura/src (injecao de
+# modulo no desktop). O unico modulo vindo de la, o painel Wi-Fi, e
+# carregado por caminho explicito com validacao de dono/modo
+# (_load_wifi_panel). Remove tambem entradas herdadas do ambiente.
+sys.path[:] = [p for p in sys.path if p != "/run/nura"]
 sys.path.insert(0, "/usr/share/nura/src")
-if "/run/nura" not in sys.path:
-    sys.path.insert(0, "/run/nura")
+
+
+def _load_wifi_panel(path="/run/nura/nura_wifi_panel.py",
+                     owners=None):
+    """Carrega o painel Wi-Fi de /run/nura sem poluir o sys.path.
+
+    So aceita arquivo regular (sem symlink), dono root ou o proprio
+    usuario e sem escrita para grupo/outros. Qualquer desvio: None e
+    o desktop sobe sem o painel (nunca executa codigo nao validado).
+    """
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None
+    if not stat.S_ISREG(st.st_mode):
+        print("NURA-X11: wifi panel recusado (nao e arquivo regular)",
+              flush=True)
+        return None
+    if owners is None:
+        owners = (0, os.getuid())
+    dono_ok = st.st_uid in owners
+    if not dono_ok or st.st_mode & 0o022:
+        print("NURA-X11: wifi panel recusado (dono/modo inseguros)",
+              flush=True)
+        return None
+    try:
+        spec = importlib.util.spec_from_file_location(
+            "nura_wifi_panel", path)
+        if spec is None or spec.loader is None:
+            return None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+    except Exception as exc:
+        print("NURA-X11: wifi panel hook:", exc, flush=True)
+        return None
 
 DESK_W, DESK_H = 1920, 1080
 
@@ -90,6 +132,7 @@ class Clients:
         x.XGetGeometry.argtypes = [P,U,P,P,P,P,P,P,P]
         x.XMoveResizeWindow.argtypes = [P,U,I,I,ctypes.c_uint,ctypes.c_uint]
         x.XUnmapWindow.argtypes = [P,U]
+        x.XMapRaised.argtypes = [P,U]
         x.XGetInputFocus.argtypes = [P,P,P]
         x.XSetInputFocus.argtypes = [P,U,I,U]
         x.XSync.argtypes = [P,I]
@@ -172,6 +215,29 @@ class Clients:
                 candidates.append((bool(owner),rect[2]*rect[3],wid))
         return max(candidates)[2] if candidates else None
 
+    def group_windows(self, ids, pid, main_wid):
+        """Janelas top-level do mesmo app (M4): dialogos, popups e o
+        seletor de arquivos do Chromium. Pertence ao grupo quem tem o
+        mesmo _NET_WM_PID do processo ou e transient da janela
+        principal -- sem PID nem transient, nao adota janela alheia."""
+        grupo = set()
+        for wid in ids:
+            if wid == main_wid:
+                continue
+            owner = self.prop(wid, b'_NET_WM_PID')
+            if owner is not None and pid is not None and owner == pid:
+                grupo.add(wid)
+            elif main_wid and self.prop(wid, b'WM_TRANSIENT_FOR') == main_wid:
+                grupo.add(wid)
+        return grupo
+
+    def show(self, wid):
+        """Remapeia uma janela do grupo ocultada por nos (M4)."""
+        self.bad.discard(wid)
+        self.x.XMapRaised(self.d, wid)
+        self.x.XSync(self.d, 0)
+        return wid not in self.bad
+
     def place(self, wid, rect, visible):
         self.bad.discard(wid)
         if visible:
@@ -198,6 +264,22 @@ class Clients:
 
 
 class X11Backend:
+    # M6: o shell pode passar retangulos de dano ao present(); sem
+    # dano conhecido, apresenta desktop e barra integrais.
+    supports_damage = True
+
+    @property
+    def repaint(self):
+        """Compatibilidade: True = redesenho integral pendente."""
+        return bool(getattr(self, "_repaint_full", False)
+                    or getattr(self, "expose_damage", None))
+
+    @repaint.setter
+    def repaint(self, valor):
+        self._repaint_full = bool(valor)
+        if not valor:
+            self.expose_damage = []
+
     def __init__(self, bar_h: int = 64):
         self.bar_h = bar_h
         self.desk_h = DESK_H - bar_h
@@ -245,6 +327,7 @@ class X11Backend:
         self._ev_buf = (ctypes.c_char * 192)()
         self._last_bar_raise = 0.0
         self._finger_down = False
+        self.expose_damage = []
         self.repaint = True
         self.clients = Clients(self)
 
@@ -277,30 +360,60 @@ class X11Backend:
         x.XNextEvent.argtypes = [c_vp, c_vp]
         x.XFlush.argtypes = [c_vp]
 
-    def present(self, src_surface, rotation=90, timings=None):
+    def _put_region(self, win, gc, ptr, altura, rects, stride):
+        """XPutImage so dos retangulos de dano da regiao (M6)."""
+        if not rects:
+            return
+        img = self.x11.XCreateImage(
+            self.dpy, self.visual, self.depth, 2, 0, ptr, DESK_W,
+            altura, 32, stride)
+        if not img:
+            return
+        for x, y, w, h in rects:
+            self.x11.XPutImage(self.dpy, win, gc, img, x, y, x, y, w, h)
+        img.contents.data = None
+        self.libc.free(img)
+
+    def present(self, src_surface, rotation=90, timings=None,
+                damage=None):
+        """Apresenta so o dano (M6): desktop e barra separados.
+
+        damage=None: integral (compatibilidade). damage=[]: nada a
+        copiar. Lista de (x, y, w, h) em coordenadas da superficie
+        1920x1080: cada retangulo e recortado para a janela do
+        desktop e/ou da barra -- o relogio de minuto copia ~0,1 MB em
+        vez dos ~8,3 MB integrais. Sem MIT-SHM: sem validacao no
+        aparelho, o dano ja corta a copia; SHM fica como residuo.
+        """
         src_surface.flush()
         raw = src_surface.get_data()
         stride = src_surface.get_stride()
         buf_ptr = ctypes.addressof(ctypes.c_char.from_buffer(raw))
 
-        if self.repaint:
-            img_d = self.x11.XCreateImage(
-                self.dpy, self.visual, self.depth, 2, 0, buf_ptr, DESK_W, self.desk_h, 32, stride
-            )
-            if img_d:
-                self.x11.XPutImage(self.dpy, self.desktop_win, self.gc_desk, img_d, 0, 0, 0, 0, DESK_W, self.desk_h)
-                img_d.contents.data = None
-                self.libc.free(img_d)
-                self.repaint = False
-
-        bar_ptr = buf_ptr + (self.desk_h * stride)
-        img_b = self.x11.XCreateImage(
-            self.dpy, self.visual, self.depth, 2, 0, bar_ptr, DESK_W, self.bar_h, 32, stride
-        )
-        if img_b:
-            self.x11.XPutImage(self.dpy, self.taskbar_win, self.gc_bar, img_b, 0, 0, 0, 0, DESK_W, self.bar_h)
-            img_b.contents.data = None
-            self.libc.free(img_b)
+        if damage is None or len(damage) > 32:
+            desk_rects = [(0, 0, DESK_W, self.desk_h)]
+            bar_rects = [(0, 0, DESK_W, self.bar_h)]
+        else:
+            desk_rects, bar_rects = [], []
+            for x, y, w, h in damage:
+                x0, y0 = max(0, int(x)), max(0, int(y))
+                x1 = min(DESK_W, int(x) + int(w))
+                y1 = min(DESK_H, int(y) + int(h))
+                if x1 <= x0 or y1 <= y0:
+                    continue
+                if y0 < self.desk_h:
+                    desk_rects.append(
+                        (x0, y0, x1 - x0, min(y1, self.desk_h) - y0))
+                if y1 > self.desk_h:
+                    by0 = max(y0, self.desk_h)
+                    bar_rects.append(
+                        (x0, by0 - self.desk_h, x1 - x0, y1 - by0))
+        self._put_region(self.desktop_win, self.gc_desk, buf_ptr,
+                         self.desk_h, desk_rects, stride)
+        self._put_region(self.taskbar_win, self.gc_bar,
+                         buf_ptr + self.desk_h * stride, self.bar_h,
+                         bar_rects, stride)
+        self.repaint = False
 
         now = time.monotonic()
         if now - self._last_bar_raise > 1.0:
@@ -315,8 +428,25 @@ class X11Backend:
         while self.x11.XPending(self.dpy) > 0:
             self.x11.XNextEvent(self.dpy, self._ev_buf)
             ev_type = ctypes.c_int.from_buffer(self._ev_buf, 0).value
-            if ev_type == 12:  # Expose
-                self.repaint = True
+            if ev_type == 12:  # Expose: dano = retangulo exposto
+                win = ctypes.c_ulong.from_buffer(self._ev_buf, 32).value
+                ex = ctypes.c_int.from_buffer(self._ev_buf, 40).value
+                ey = ctypes.c_int.from_buffer(self._ev_buf, 44).value
+                ew = ctypes.c_int.from_buffer(self._ev_buf, 48).value
+                eh = ctypes.c_int.from_buffer(self._ev_buf, 52).value
+                if ew > 0 and eh > 0 and win in (self.desktop_win,
+                                                  self.taskbar_win):
+                    if win == self.taskbar_win:
+                        ey += self.desk_h
+                    dano = getattr(self, "expose_damage", None)
+                    if dano is None:
+                        dano = self.expose_damage = []
+                    if len(dano) < 32:
+                        dano.append((ex, ey, ew, eh))
+                    else:
+                        self.repaint = True
+                else:
+                    self.repaint = True
             if ev_type in (4, 5, 6):
                 win = ctypes.c_ulong.from_buffer(self._ev_buf, 32).value
                 ex = ctypes.c_int.from_buffer(self._ev_buf, 64).value
@@ -464,6 +594,84 @@ def patch_window_controls(nura_window, bar_h: int):
     W.on_touch = new_on_touch
 
 
+# --- Encerramento de filhos com prazo (M5) ---------------------------
+# terminate() sozinho nao basta: um Chromium travado ignorando SIGTERM
+# ficava orfao segurando perfil/RAM e colidia com a reabertura. Cada
+# filho sobe em sessao propria (start_new_session) e entra em
+# `closing` como (proc, prazo); vencido o prazo, kill() no grupo.
+
+def _kill_group(proc, killpg=None):
+    try:
+        (killpg or os.killpg)(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError, OSError):
+        try:
+            proc.kill()
+        except (ProcessLookupError, OSError):
+            pass
+
+
+def _terminate_later(proc, closing, grace=3.0, now=None):
+    """SIGTERM agora, SIGKILL no grupo se nao morrer em `grace` s."""
+    if proc is None or proc.poll() is not None:
+        return
+    if now is None:
+        now = time.monotonic()
+    closing.append((proc, now + grace))
+    try:
+        proc.terminate()
+    except (ProcessLookupError, OSError):
+        pass
+
+
+def _reap_closing(closing, now=None, killpg=None):
+    """Colhe mortos de `closing` e mata quem passou do prazo."""
+    if now is None:
+        now = time.monotonic()
+    vivos = []
+    for entrada in closing:
+        proc, prazo = entrada if isinstance(entrada, tuple) \
+            else (entrada, None)
+        if proc.poll() is not None:
+            continue
+        if prazo is not None and now >= prazo:
+            _kill_group(proc, killpg)
+            if proc.poll() is not None:
+                continue
+        vivos.append((proc, prazo))
+    closing[:] = vivos
+
+
+def _shutdown_procs(procs, grace=3.0, monotonic=None, sleep=None,
+                    killpg=None):
+    """Limpeza do finally (M5): terminate em todos, espera o prazo,
+    kill no grupo dos sobreviventes e colhe (sem travar para sempre)."""
+    monotonic = monotonic or time.monotonic
+    sleep = sleep or time.sleep
+    unicos, vistos = [], set()
+    for proc in procs:
+        if proc is not None and id(proc) not in vistos:
+            vistos.add(id(proc))
+            unicos.append(proc)
+    for proc in unicos:
+        if proc.poll() is None:
+            try:
+                proc.terminate()
+            except (ProcessLookupError, OSError):
+                pass
+    prazo = monotonic() + grace
+    while monotonic() < prazo and \
+            any(p.poll() is None for p in unicos):
+        sleep(0.05)
+    for proc in unicos:
+        if proc.poll() is None:
+            _kill_group(proc, killpg)
+    for proc in unicos:
+        try:
+            proc.wait(timeout=1.0)
+        except Exception:
+            pass
+
+
 WAKE_CANDIDATES = (
     "/usr/share/nura/desktop/wake/wake.py",
     "/run/nura/desktop/wake/wake.py",
@@ -478,7 +686,8 @@ def find_wake_script(candidates=WAKE_CANDIDATES):
     return None
 
 
-def start_wake_supervisor(script=None, popen=None, environ=None):
+def start_wake_supervisor(script=None, popen=None, environ=None,
+                          registry=None):
     """Lanca e supervisiona o wake.py junto com o desktop.
 
     Antes nada lancava o wake.py (sem servico, sem hook): o blank de
@@ -502,7 +711,10 @@ def start_wake_supervisor(script=None, popen=None, environ=None):
         while True:
             try:
                 proc = popen([sys.executable, script],
-                             stdout=subprocess.DEVNULL)
+                             stdout=subprocess.DEVNULL,
+                             start_new_session=True)
+                if registry is not None:
+                    registry[:] = [proc]
             except OSError as exc:
                 print("nura-wake: nao subiu: %s" % exc, flush=True)
                 time.sleep(delay)
@@ -549,11 +761,12 @@ def _install_nura_hooks(nura_shell):
 
     # 2. Wi-Fi panel app
     if Path("/run/nura/wifi-enable").is_file():
-        try:
-            from nura_wifi_panel import install_wifi_panel
-            install_wifi_panel(nura_shell)
-        except Exception as exc:
-            print("NURA-X11: wifi panel hook:", exc, flush=True)
+        painel = _load_wifi_panel()
+        if painel is not None:
+            try:
+                painel.install_wifi_panel(nura_shell)
+            except Exception as exc:
+                print("NURA-X11: wifi panel hook:", exc, flush=True)
 
     # 3. Start Menu power broker (Reiniciar / Desligar)
     try:
@@ -763,6 +976,8 @@ def main():
             self.kb_before = set()
             self.want_kb = False
             self.wid = None
+            self.extra_wids = set()      # dialogos/popups (M4)
+            self._hidden_extras = set()  # ocultados por nos (M4)
             self._next_focus = 0
             self.kb_requested = None
             self._retry = 0
@@ -787,7 +1002,7 @@ def main():
             rect = self.window.content_rect() if self.window else (160, 110, 1600, 830)
             self.proc = subprocess.Popen(
                 _chromium_args(self._profile, rect, sandbox),
-                env=env,
+                env=env, start_new_session=True,
             )
 
             self.embedded = True
@@ -803,6 +1018,7 @@ def main():
             args = [kb_bin] + (["-xid"] if self.embedded else []) + ["-o", "landscape"]
             try:
                 self.kb_proc = subprocess.Popen(args, env=self._env,
+                    start_new_session=True,
                     stdout=subprocess.PIPE if self.embedded else subprocess.DEVNULL)
                 if self.embedded:
                     os.set_blocking(self.kb_proc.stdout.fileno(),False)
@@ -856,13 +1072,41 @@ def main():
                     next((w for w in reversed(self.shell.windows) if not w.minimized), None)
                     is self.window)
 
+        def _sync_extras(self, visible, ids=None):
+            """Oculta/mostra dialogos e popups junto (M4).
+
+            Ao ocultar, varre as janelas na hora (um dialogo aberto
+            desde a ultima varredura nao fica orfao visivel). Ao
+            mostrar, remapeia so o que nos ocultamos e ainda existe.
+            """
+            c = backend.clients
+            if ids is None:
+                ids = c.children()
+            grupo = c.group_windows(ids, self.proc.pid if self.proc
+                                    else None, self.wid)
+            if not isinstance(grupo, (set, list, tuple)):
+                grupo = set()
+            self.extra_wids = set(grupo) - {self.kb_wid}
+            ok = True
+            if visible:
+                for wid in sorted(self._hidden_extras & set(ids)):
+                    if c.show(wid):
+                        self._hidden_extras.discard(wid)
+                    else:
+                        ok = False
+                self._hidden_extras &= set(ids)
+            else:
+                for wid in sorted(self.extra_wids):
+                    if wid in self._hidden_extras:
+                        continue
+                    if c.place(wid, None, False):
+                        self._hidden_extras.add(wid)
+                    else:
+                        ok = False
+            return ok
+
         def _stop_keyboard(self):
-            if self.kb_proc and self.kb_proc.poll() is None:
-                try:
-                    closing.append(self.kb_proc)
-                    self.kb_proc.terminate()
-                except ProcessLookupError:
-                    pass
+            _terminate_later(self.kb_proc, closing)
             self.kb_proc = self.kb_wid = None
             self.want_kb = False
             self._last_sync = None
@@ -880,6 +1124,10 @@ def main():
                 if self.wid not in ids:
                     self.wid = c.find(ids - self.before, self.proc.pid)
                     self._last_sync = None
+                if self.wid:
+                    grupo = c.group_windows(ids, self.proc.pid, self.wid)
+                    if isinstance(grupo, (set, list, tuple)):
+                        self.extra_wids = set(grupo) - {self.kb_wid}
                 if self.kb_proc and self.kb_wid not in ids:
                     self.kb_wid = self._keyboard_id(ids)
                     if self.kb_wid:
@@ -904,7 +1152,8 @@ def main():
             if show:
                 h = min(h,top-y)
             rect = (int(x),int(y),int(w),int(h))
-            state = (self.wid,rect,visible,self.kb_wid,show)
+            state = (self.wid,rect,visible,self.kb_wid,
+                     tuple(sorted(getattr(self, 'extra_wids', ()))),show)
             if state != self._last_sync:
                 if self._failed_state != state:
                     self._retry = self._failures = 0
@@ -912,6 +1161,10 @@ def main():
                 if now < self._retry:
                     return False
                 ok = c.place(self.wid,rect,visible)
+                # M4: dialogos/popups acompanham (varredura fresca
+                # ao ocultar, para nenhum ficar visivel orfao)
+                if not self._sync_extras(visible):
+                    ok = False
                 if self.kb_wid:
                     kb_ok = c.place(self.kb_wid,(0,top,DESK_W,340),show)
                     if not kb_ok and self.embedded and self._failures >= 2:
@@ -950,13 +1203,9 @@ def main():
         def on_close(self):
             self._stop_keyboard()
             if self.wid:
+                self._sync_extras(False)
                 backend.clients.place(self.wid,None,False)
-            if self.proc and self.proc.poll() is None:
-                try:
-                    closing.append(self.proc)
-                    self.proc.terminate()
-                except ProcessLookupError:
-                    pass
+            _terminate_later(self.proc, closing)
             # perfil descartavel: apaga quando o processo morrer
             perfil = getattr(self, "_profile", None)
             if perfil:
@@ -989,7 +1238,7 @@ def main():
 
         def _pump_input(self):
             if closing:
-                closing[:] = [p for p in closing if p.poll() is None]
+                _reap_closing(closing)
             if closing_profiles:
                 vivos = []
                 for proc, perfil in closing_profiles:
@@ -998,7 +1247,14 @@ def main():
                     else:
                         shutil.rmtree(perfil, ignore_errors=True)
                 closing_profiles[:] = vivos
-            super()._pump_input()
+            if super()._pump_input():
+                # toque pode mudar qualquer area: dano integral
+                self._mark_damage()
+            # M6: Expose vira dano por retangulo, nao redesenho total
+            for rect in getattr(backend, "expose_damage", None) or []:
+                self._mark_damage(rect)
+            if getattr(backend, "expose_damage", None):
+                backend.expose_damage = []
             if backend.repaint:
                 self.dirty = True
             # Changes made during input must be visible in this frame.
@@ -1051,11 +1307,24 @@ def main():
                     win.draw(p)
 
     sh = UnifiedWindowsShell(theme="neon")
-    start_wake_supervisor()
+    wake_procs = []
+    start_wake_supervisor(registry=wake_procs)
     print(f"NURA_X11_CANDL62_READY bar_h={bar_h} fps=45", flush=True)
     try:
-        sh.run(fps=45)
+        # M7: 45 fps interagindo; o laco cai para idle_fps ocioso
+        sh.run(fps=45, idle_fps=8)
     finally:
+        # M5: nenhum filho orfao (Chromium, teclado, wake, closing)
+        filhos = [entrada[0] if isinstance(entrada, tuple) else entrada
+                  for entrada in closing]
+        filhos += wake_procs
+        for win in list(getattr(sh, "windows", [])):
+            app = getattr(win, "app", None)
+            filhos += [getattr(app, "proc", None),
+                       getattr(app, "kb_proc", None)]
+        _shutdown_procs(filhos)
+        for _proc, perfil in closing_profiles:
+            shutil.rmtree(perfil, ignore_errors=True)
         backend.x11.XSetErrorHandler(backend.clients.previous)
 
 

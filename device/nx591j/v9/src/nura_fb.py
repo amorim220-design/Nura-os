@@ -114,8 +114,13 @@ class Framebuffer(object):
         self.green_off = 1
         self.blue_off = 0
         self.alpha_off = 3
-        self._open()
-        self._setup_surfaces()
+        try:
+            self._open()
+            self._setup_surfaces()
+        except Exception:
+            # M22: ioctl/mmap/setup que falha nao vaza o fd aberto.
+            self.close()
+            raise
 
     # ------------------------------------------------------------------
     # abertura
@@ -193,6 +198,8 @@ class Framebuffer(object):
         self.stage_ctx = cairo.Context(self.stage)
 
     def close(self):
+        """Idempotente (M22): zera fd/map antes de fechar, para um
+        segundo close() nao fechar um fd ja reutilizado por outro."""
         self.stage = None
         self.stage_ctx = None
         try:
@@ -207,13 +214,18 @@ class Framebuffer(object):
             except Exception:
                 pass
             self._mv = None
-        if self.map:
+        mapa, self.map = getattr(self, "map", None), None
+        if mapa:
             try:
-                self.map.close()
+                mapa.close()
             except Exception as e:
                 print("[nura-fb] aviso ao fechar: %s" % e)
-        if self.fd >= 0:
-            os.close(self.fd)
+        fd, self.fd = getattr(self, "fd", -1), -1
+        if fd is not None and fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
 
     # ------------------------------------------------------------------
     # geometria
@@ -248,8 +260,13 @@ class Framebuffer(object):
     # apresentacao
     # ------------------------------------------------------------------
 
+    def _ensure_open(self):
+        if getattr(self, "map", None) is None or getattr(self, "fd", -1) < 0:
+            raise FramebufferError("framebuffer ja fechado")
+
     def present(self, src_surface, rotation=90, timings=None):
         """Desenha a superficie (paisagem) no painel, ja rotacionada."""
+        self._ensure_open()
         if timings is not None:
             start = perf_counter()
         if not self._present_native(src_surface, rotation):
@@ -325,6 +342,7 @@ class Framebuffer(object):
 
     def blit(self, src, src_w, src_h):
         """Escreve sem rotacionar (modo retrato)."""
+        self._ensure_open()
         surf = cairo.ImageSurface.create_for_data(
             bytearray(src), cairo.FORMAT_ARGB32, src_w, src_h, src_w * 4)
         self.stage_ctx.set_source_surface(surf, 0, 0)
