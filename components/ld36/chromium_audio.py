@@ -25,6 +25,50 @@ def _unregister(proc):
     if proc in _LIVE_CHILDREN:
         _LIVE_CHILDREN.remove(proc)
 
+# B6: the ALSA sink must not inherit the service environment or keep
+# more privilege than it needs. Only the variables the BlueALSA/ALSA
+# stack actually reads are forwarded; LD_PRELOAD, SSH_AUTH_SOCK and
+# friends never reach parec/the sink/the linking child.
+_CHILD_ENV_ALLOW = ('ALSA_CONFIG_PATH', 'ALSA_CONFIG_DIR',
+                    'DBUS_SYSTEM_BUS_ADDRESS', 'LD36_SESSION_DIR',
+                    'LD36_ALLOW_FIRST_PAIR')
+
+
+def _child_env(home, environ=None):
+    environ = os.environ if environ is None else environ
+    env = dict(HOME=str(home), PATH='/usr/bin:/bin', LANG='C.UTF-8')
+    for key in _CHILD_ENV_ALLOW:
+        if environ.get(key):
+            env[key] = environ[key]
+    return env
+
+
+def _sink_identity(environ=None, euid=None):
+    """Optional dedicated sink user/group (B6), off unless configured.
+
+    LD36_SINK_UID/LD36_SINK_GID must be set together, be non-root
+    ints, and be reachable from the current euid (root may drop to
+    any uid; an unprivileged service may only re-assert its own).
+    Misconfiguration raises instead of silently running privileged:
+    ALSA/BlueALSA device permissions for the dedicated user are a
+    deployment decision, so this stays opt-in.
+    """
+    environ = os.environ if environ is None else environ
+    uid, gid = environ.get('LD36_SINK_UID'), environ.get('LD36_SINK_GID')
+    if uid is None and gid is None:
+        return {}
+    try:
+        uid, gid = int(uid), int(gid)
+    except (TypeError, ValueError):
+        raise ValueError('LD36_SINK_UID/GID must both be ints')
+    if uid <= 0 or gid < 0:
+        raise ValueError('LD36_SINK_UID must be non-root')
+    if euid is None:
+        euid = os.geteuid()
+    if euid != 0 and uid != euid:
+        raise ValueError('cannot drop sink to another uid unprivileged')
+    return dict(user=uid, group=gid, extra_groups=[])
+
 
 def fresh(root, now):
     try:
@@ -97,7 +141,8 @@ def relay(app, uid, gid):
     try:
         sink = _register(sp.Popen(
             [sys.executable,'-IB',__file__,'play'], stdin=source.stdout,
-            stderr=sp.DEVNULL))
+            cwd=c, env=_child_env(c), stderr=sp.DEVNULL,
+            **_sink_identity()))
     except BaseException:
         source.kill()
         source.wait()
@@ -111,7 +156,12 @@ def relay(app, uid, gid):
 def stop(children):
     """Kill and reap children; never raise into the server loop (M16)."""
     for p in children:
-        _unregister(p)
+        if p is None:
+            continue
+        try:
+            _unregister(p)
+        except Exception:
+            pass
         try:
             if p.poll() is None:
                 p.kill()

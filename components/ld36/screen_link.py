@@ -81,7 +81,12 @@ def send(session, tx, rx):
     signal.alarm(46)
     pending = Queue(8)
     threading.Thread(target=heartbeats, args=(os.dup(rx), pending), daemon=True).start()
-    env = dict(HOME=account.pw_dir, PATH='/usr/sbin:/usr/bin:/bin', DISPLAY=':0',
+    display = os.environ.get('LD36_DISPLAY', ':0')
+    if not (display.startswith(':')
+            and display[1:].replace('.', '', 1).isdigit()):
+        raise ValueError('LD36_DISPLAY must be a local display like :0')
+    env = dict(HOME=account.pw_dir, PATH='/usr/sbin:/usr/bin:/bin', DISPLAY=display,
+               LD36_DISPLAY=display,
                GST_REGISTRY_UPDATE='no', GST_REGISTRY_FORK='no', LD36_SHM='1',
                LD36_STAR_FPS=str(mode.fps), LD36_STAR_BITRATE=str(mode.bitrate))
     count = 180

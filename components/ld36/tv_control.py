@@ -1,5 +1,7 @@
 """LD36 Control Center extension and optional temporary X11 button."""
+import os
 import socket
+import sys
 
 LABELS = {
     'idle': ('Transmitir para TV', 'Iniciar'),
@@ -12,11 +14,14 @@ LABELS = {
 }
 
 
-def request(cmd='status'):
+DEFAULT_SOCKET = '/run/nura/ld36-live.sock'
+
+
+def request(cmd='status', path=DEFAULT_SOCKET):
     try:
         with socket.socket(socket.AF_UNIX) as s:
             s.settimeout(0.15)
-            s.connect('/run/nura/ld36-live.sock')
+            s.connect(path)
             s.sendall(cmd.encode('ascii'))
             value = s.recv(32).decode('ascii')
             return value if value in LABELS else 'offline'
@@ -63,81 +68,20 @@ def install(module):
     module._tv_added = True
 
 
-def floating():
-    import ctypes as c
-    import time
-    from select import select
-    P, I, U, D = c.c_void_p, c.c_int, c.c_ulong, c.c_double
-    x, ca = c.CDLL('libX11.so.6'), c.CDLL('libcairo.so.2')
-    def call(lib, key, result, types, *args):
-        f = getattr(lib, key)
-        f.argtypes, f.restype = types, result
-        return f(*args)
-    def X(key, result, types, *args):
-        return call(x, 'X'+key, result, types, *args)
-    display = X('OpenDisplay', P, [c.c_char_p], b':0')
-    if not display:
-        raise RuntimeError('display')
-    root = X('DefaultRootWindow', U, [P], display)
-    visual = X('DefaultVisual', P, [P,I], display, 0)
-    w,h = 282,82
-    win = X('CreateSimpleWindow', U, [P,U,I,I,I,I,I,U,U], display,root,1615,96,w,h,0,0,0x102638)
-    class Attr(c.Structure):
-        _fields_ = [('pix',U),('bg',U),('bpix',U),('border',U),('bit',I),('win',I),
-                    ('back',I),('planes',U),('pixel',U),('save',I),('events',U),
-                    ('noevents',U),('override',I),('colormap',U),('cursor',U)]
-    attr = Attr(override=1)
-    X('ChangeWindowAttributes', I,[P,U,U,P],display,win,1<<9,c.byref(attr))
-    X('SelectInput',I,[P,U,U],display,win,(1<<15)|(1<<2)|(1<<3))
-    X('MapRaised',I,[P,U],display,win)
-    surf = call(ca,'cairo_xlib_surface_create',P,[P,U,P,I,I],display,win,visual,w,h)
-    cr = call(ca,'cairo_create',P,[P],surf)
-    def draw(key, types=(), *args):
-        call(ca,'cairo_'+key,None,[P,*types],cr,*args)
-    def paint(state):
-        active = state in ('live','starting')
-        draw('set_source_rgb',[D,D,D],.05,.12,.19)
-        draw('paint')
-        draw('set_source_rgb',[D,D,D],*((1,.42,.3) if active else (.1,.87,1)))
-        draw('rectangle',[D]*4,0,0,6,h)
-        draw('fill')
-        draw('select_font_face',[c.c_char_p,I,I],b'sans',0,1)
-        title, label = LABELS[state]
-        for y, size, text in ((33,22,('Parar · '+title) if active else title),
-                              (62,16,'LD36  •  Tela inteira' if state != 'error' else 'Toque para tentar novamente')):
-            draw('set_font_size',[D],size)
-            draw('move_to',[D,D],17,y)
-            draw('show_text',[c.c_char_p],text.encode())
-            draw('set_source_rgb',[D,D,D],.84,.91,.98)
-        call(ca,'cairo_surface_flush',None,[P],surf)
-        X('Flush',I,[P],display)
-    class Button(c.Structure):
-        _fields_ = [('kind',I),('serial',U),('sent',I),('d',P),('win',U),
-                    ('root',U),('sub',U),('time',U),('x',I),('y',I),('xr',I),
-                    ('yr',I),('mask',I),('button',I)]
-    fd = X('ConnectionNumber',I,[P],display)
-    ev = (U*24)()
-    last, pressed, allow = None, None, 0
-    while True:
-        state = request()
-        if state != last:
-            paint(state)
-            last = state
-        while X('Pending',I,[P],display):
-            X('NextEvent',I,[P,P],display,c.byref(ev))
-            e = Button.from_buffer(ev)
-            if e.kind == 12:
-                paint(state)
-            if e.kind in (4,5) and e.button == 1 and not e.sent:
-                if e.kind == 4:
-                    pressed = action_for(state)
-                elif pressed:
-                    if (0 <= e.x < w and 0 <= e.y < h and time.monotonic() >= allow
-                            and pressed == action_for(state)):
-                        request(pressed)
-                        allow = time.monotonic()+0.8
-                    pressed = None
-        select([fd],[],[],0.45)
+
+def floating(path=DEFAULT_SOCKET, display=':0'):
+    # Lazy sibling import: install()/request() stay usable when this
+    # module is loaded by the desktop without its directory on sys.path.
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from x11_button import floating_button
+    floating_button(
+        labels=LABELS, get_state=lambda: request(path=path),
+        action_for=action_for, on_action=lambda cmd: request(cmd, path),
+        title_for=lambda state, title: ('Parar · ' + title)
+        if state in ('live', 'starting') else title,
+        subtitle_for=lambda state: 'LD36  •  Tela inteira'
+        if state != 'error' else 'Toque para tentar novamente',
+        x=1615, y=96, display=display)
 
 
 if __name__ == '__main__':

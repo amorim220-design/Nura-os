@@ -58,7 +58,9 @@ class EndToEnd(unittest.TestCase):
         self.assertFalse(s.pending)
 
     def test_lengths_and_pressure(self):
-        for raw in [PING*129,struct.pack('<I',MAX_PACKET+1),b'\x04\0\0\0']:
+        # PING floods no longer error here: replies are rate-limited
+        # and coalesced without killing the session (B9, combined_test).
+        for raw in [struct.pack('<I',MAX_PACKET+1),b'\x04\0\0\0']:
             s=Stream(new())
             with self.assertRaises(ProtocolError):
                 s.feed(raw)

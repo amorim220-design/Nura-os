@@ -83,6 +83,8 @@ class AOA:
 
 def simulate_start(device):
     """Synthetic host requests, stopping before re-enumeration."""
+    if not isinstance(device, AOA):
+        raise Stall("simulate_start requires an AOA instance")
     if device.control(bytes.fromhex("c0 33 0000 0000 0200")) != b"\x01\x00":
         raise Stall("AOA version mismatch")
     for index, text in EXPECTED.items():
