@@ -1,9 +1,21 @@
 """No device, network, display or capture needed."""
+import io
+import os
+import socket
+import struct
+import subprocess
+import tempfile
+import threading
+import time
 import unittest
+from pathlib import Path
+from queue import Queue
 from unittest.mock import patch, Mock
 from screen_adaptive import Cadence
 from tv_combined import Combined
 import audio_reconnect as audio
+import screen_link
+import trial_ep0
 
 
 class CombinedTest(unittest.TestCase):
@@ -77,6 +89,240 @@ class CombinedTest(unittest.TestCase):
         for call in cmd.call_args_list:
             self.assertNotIn('pair',call.args)
             self.assertNotIn('connect',call.args)
+
+
+class RobustnessTest(unittest.TestCase):
+    def test_ep0_exact_read_short_and_deadline(self):
+        r, w = os.pipe()
+        os.set_blocking(r, False)
+        os.write(w, b'ab')
+        with self.assertRaises((IOError, TimeoutError)):
+            trial_ep0._read_exact(r, 4, time.monotonic() + 0.2)
+        os.close(w)
+        with self.assertRaises(IOError):
+            trial_ep0._read_exact(r, 4, time.monotonic() + 1)
+        os.close(r)
+
+    def test_ep0_exact_write_deadline(self):
+        r, w = os.pipe()
+        os.set_blocking(w, False)
+        # Fill the pipe so the next write cannot progress.
+        try:
+            while True:
+                os.write(w, b'x' * 65536)
+        except BlockingIOError:
+            pass
+        with self.assertRaises(TimeoutError):
+            trial_ep0._write_exact(w, b'y', time.monotonic() + 0.2)
+        os.close(r); os.close(w)
+
+    def test_heartbeats_fragmented_coalesced_and_many(self):
+        r, w = os.pipe()
+        pending = Queue(512)
+        t = threading.Thread(target=screen_link.heartbeats, args=(r, pending), daemon=True)
+        t.start()
+        os.write(w, b'\0\0')          # fragmented PING
+        os.write(w, b'\0\0')
+        os.write(w, bytes(8))           # coalesced PINGs
+        for _ in range(200):            # beyond the old 128-read limit
+            os.write(w, bytes(4))
+        os.close(w)
+        t.join(5)
+        self.assertFalse(t.is_alive())
+        got = b''
+        while not pending.empty():
+            got += pending.get_nowait()
+        self.assertEqual(got, bytes(4 * 203))
+
+    def test_heartbeats_full_queue_coalesces_pings(self):
+        r, w = os.pipe()
+        pending = Queue(1)
+        pending.put_nowait(bytes(4))
+        t = threading.Thread(target=screen_link.heartbeats, args=(r, pending), daemon=True)
+        t.start()
+        for _ in range(20):
+            os.write(w, bytes(4))
+        os.close(w)
+        t.join(5)
+        self.assertFalse(t.is_alive())  # did not die on Full
+
+    def test_restore_cleanup_idempotent_and_complete(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            g, cfg, fn, mount = root/'g', root/'g/cfg', root/'g/fn', root/'ffs'
+            link = cfg/'ffs.ld36trial'
+            base, udc = root/'base', root/'udc'
+            for d in (g, cfg, fn, mount):
+                d.mkdir(parents=True, exist_ok=True)
+            link.symlink_to(fn)
+            base.write_text('')
+            udc.write_text(trial_ep0.controller)
+            with patch.multiple(trial_ep0, g=g, cfg=cfg, fn=fn, mount=mount,
+                                link=link, base=base, udc=udc):
+                trial_ep0.restore()
+                trial_ep0.restore()  # idempotent
+            self.assertEqual(base.read_text().strip(), trial_ep0.controller)
+            # g itself stays only because the fake fs keeps idVendor/
+            # idProduct as real files; configfs attributes do not block.
+            self.assertFalse(cfg.exists())
+            self.assertFalse(fn.exists())
+            self.assertFalse(mount.exists())
+
+    def test_cleanup_continues_after_failure(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            g, cfg, fn, mount = root/'g', root/'g/cfg', root/'g/fn', root/'ffs'
+            link = cfg/'ffs.ld36trial'
+            for d in (g, cfg, fn, mount):
+                d.mkdir(parents=True, exist_ok=True)
+            (fn/'stuck').write_text('x')  # rmdir(fn) fails
+            link.symlink_to(fn)
+            with patch.multiple(trial_ep0, g=g, cfg=cfg, fn=fn, mount=mount, link=link):
+                with self.assertRaises(Exception):
+                    trial_ep0.cleanup()
+            self.assertFalse(link.is_symlink())   # earlier steps still ran
+            self.assertFalse(mount.exists())      # later steps still ran
+
+    def test_audio_stop_never_raises(self):
+        p = Mock()
+        p.poll.return_value = None
+        p.wait.side_effect = [subprocess.TimeoutExpired('x', 2), 0]
+        self.assertEqual(audio.stop([p]), ())
+        self.assertGreaterEqual(p.kill.call_count, 1)
+
+    def test_stale_socket_removal(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td)/'toggle'
+            path.write_text('alien')
+            with self.assertRaises(Exception):
+                audio._remove_stale_socket(path)
+            self.assertTrue(path.exists())  # never delete a regular file
+            path.unlink()
+            s = socket.socket(socket.AF_UNIX)
+            s.bind(str(path)); s.close()    # dead socket left behind
+            audio._remove_stale_socket(path)
+            self.assertFalse(path.exists())
+            live = socket.socket(socket.AF_UNIX)
+            live.bind(str(path)); live.listen(1)
+            try:
+                with self.assertRaises(Exception):
+                    audio._remove_stale_socket(path)
+                self.assertTrue(path.exists())
+            finally:
+                live.close()
+
+    def _fake_lib(self, writei_results):
+        lib = Mock()
+        lib.snd_pcm_open.return_value = 0
+        lib.snd_pcm_set_params.return_value = 0
+        lib.snd_pcm_format_value.return_value = 2
+        lib.snd_pcm_writei.side_effect = writei_results
+        lib.snd_pcm_recover.return_value = 0
+        return lib
+
+    def test_audio_live_only_after_pcm_and_recover(self):
+        with tempfile.TemporaryDirectory() as td:
+            live = Path(td)/'live'
+            lib = self._fake_lib([-32, 960])  # xrun, recover, then write
+            stdin = Mock()
+            stdin.buffer = io.BytesIO(bytes(3840))
+            with patch.object(audio.C, 'CDLL', return_value=lib), \
+                 patch.object(audio.sys, 'stdin', stdin):
+                audio.stream(live)
+            lib.snd_pcm_recover.assert_called()
+            self.assertTrue(live.exists())
+
+    def test_audio_recover_bounded_and_no_live(self):
+        with tempfile.TemporaryDirectory() as td:
+            live = Path(td)/'live'
+            lib = self._fake_lib([-32] * 100)
+            stdin = Mock()
+            stdin.buffer = io.BytesIO(bytes(3840))
+            with patch.object(audio.C, 'CDLL', return_value=lib), \
+                 patch.object(audio.sys, 'stdin', stdin):
+                with self.assertRaises(RuntimeError):
+                    audio.stream(live)
+            self.assertLessEqual(lib.snd_pcm_recover.call_count, 10)
+            self.assertFalse(live.exists())
+
+    def test_live_freshness(self):
+        with tempfile.TemporaryDirectory() as td:
+            live = Path(td)/'live'
+            now = time.monotonic()
+            self.assertFalse(audio._live_fresh(live, now - 10, now))
+            live.write_text(str(now - 10))       # stale stamp
+            self.assertFalse(audio._live_fresh(live, now - 20, now))
+            live.write_text(str(now))            # fresh but before relay start
+            self.assertFalse(audio._live_fresh(live, now + 1, now))
+            self.assertTrue(audio._live_fresh(live, now - 1, now))
+
+    def test_handshake_fragmented_and_coalesced(self):
+        fed, answered = [], []
+        inner = Mock(); inner.phase = 'ack'
+        inner._sync_control.return_value = bytes(32)
+        session = Mock(); session.session = inner
+        session.feed.side_effect = fed.append
+        hs = trial_ep0._Handshake(session)
+        peer = bytearray(32)
+        peer[:8] = b'\x20\0\0\0_PPA'
+        peer[16:22] = bytes.fromhex('0c000000 0a01')
+        chunk = bytes(peer) + bytes(4)          # coalesced _PPA + PING
+        hs.feed(chunk[:10], answered.append)    # fragmented across reads
+        hs.feed(chunk[10:], answered.append)
+        self.assertEqual(len(answered), 1)      # peer sync answered once
+        self.assertEqual(answered[0][21], 0x81)
+        self.assertEqual(fed, [bytes(4)])       # PING still delivered
+
+    def test_handshake_early_star_and_sync_v3(self):
+        fed = []
+        inner = Mock(); inner.phase = 'sync'
+        session = Mock(); session.session = inner
+        def feed(packet):
+            fed.append(packet)
+            if inner.phase == 'sync':
+                inner.phase = 'ack'
+            elif packet[4:8] == b'_PPA':
+                inner.phase = 'star'
+        session.feed.side_effect = feed
+        hs = trial_ep0._Handshake(session)
+        sync = bytearray(25)
+        sync[:8] = b'\x19\0\0\0CNYS'
+        sync[16:18] = (3).to_bytes(2, 'little')
+        hs.feed(bytes(sync[:7]), lambda r: None)
+        hs.feed(bytes(sync[7:]), lambda r: None)
+        self.assertEqual(int.from_bytes(fed[0][16:18], 'little'), 2)  # v3->v2
+        star = bytearray(32)
+        star[:8] = b'\x20\0\0\0RRIM'; star[16:20] = b'RATS'
+        hs.feed(bytes(star), lambda r: None)    # STAR before ACK: held
+        self.assertEqual(len(fed), 1)
+        ack = bytearray(32); ack[:8] = b'\x20\0\0\0_PPA'
+        hs.feed(bytes(ack), lambda r: None)
+        self.assertEqual(fed[1], bytes(ack))
+        self.assertEqual(fed[2], bytes(star))   # released after ACK
+
+    def test_build_failure_closes_fd_and_rolls_back(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            g, cfg, fn, mount = root/'g', root/'g/cfg', root/'g/fn', root/'ffs'
+            link = cfg/'ffs.ld36trial'
+            base = root/'base'; base.mkdir()
+            (base/'idVendor').write_text('0x1'); (base/'idProduct').write_text('0x2')
+            r, w = os.pipe()
+            with patch.multiple(trial_ep0, g=g, cfg=cfg, fn=fn, mount=mount,
+                                link=link, base=base/'UDC'), \
+                 patch.object(trial_ep0.subprocess, 'run', return_value=Mock()), \
+                 patch.object(trial_ep0.os, 'open', return_value=r), \
+                 patch.object(trial_ep0, 'descriptors', side_effect=IOError('boom')):
+                with self.assertRaises(IOError):
+                    trial_ep0.build()
+            with self.assertRaises(OSError):
+                os.fstat(r)                     # EP0 fd was closed
+            os.close(w)
+            # g itself stays only because the fake fs keeps idVendor/
+            # idProduct as real files; configfs attributes do not block.
+            self.assertFalse(cfg.exists())
+            self.assertFalse(fn.exists())
+            self.assertFalse(mount.exists())
 
 
 if __name__=='__main__':
