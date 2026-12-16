@@ -17,6 +17,8 @@ Sem X11, sem Wayland, sem mesa, sem GPU. Somente cairo + evdev.
 """
 
 import os
+import re
+import shlex
 import sys
 import time
 
@@ -49,6 +51,62 @@ try:
     from nura_keyboard import Keyboard
 except ImportError:
     Keyboard = None
+
+
+
+# --- lancamento de comandos (A11) ------------------------------------
+# launch() NAO usa shell: o comando (Exec= de .desktop, catalogo do
+# Game Hub, "abrir com" do Explorer) e quebrado com shlex e executado
+# como argv. Sintaxe de shell (pipe, redirect, ;, &&, $(...), $VAR)
+# e recusada explicitamente em vez de expandida sobre dado de arquivo;
+# nenhum comando legitimo dos catalogos atuais depende dela (o
+# emulador usa shlex.quote, o Exec ja vem sem codigos de campo). Quem
+# precisar de shell de verdade pode pedir "sh -c ..." no proprio Exec.
+_FIELD_CODE_RE = re.compile(r"%[fFuUdDnNickvm]")
+_SHELL_TOKENS = ("|", "||", "&&", ";", "&", ">", ">>", "<", "<<", "$",
+                 "2>", "2>>", "&>", ">&", "<&")
+_ENV_ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.S)
+_SHELL_EXPAND_RE = re.compile(r"\$\(|`|\$\{?[A-Za-z_]")
+
+
+def _parse_launch(cmd):
+    """Traduz um comando de catalogo em (argv, env_extra).
+
+    Remove codigos de campo do .desktop (%f/%F/%u/%U/%i/%c/%k/...;
+    %% vira %), aceita atribuicoes VAR=valor no inicio como ambiente
+    e levanta ValueError para vazio, aspas quebradas ou sintaxe de
+    shell.
+    """
+    if isinstance(cmd, (list, tuple)):
+        argv = [str(a) for a in cmd]
+    else:
+        # punctuation_chars separa operadores (; | & > ...) mesmo
+        # colados, respeitando aspas: 'a;b' continua argumento literal
+        lex = shlex.shlex(str(cmd or ""), posix=True,
+                          punctuation_chars=True)
+        lex.whitespace_split = True
+        argv = list(lex)
+    env = {}
+    while len(argv) > 1:
+        m = _ENV_ASSIGN_RE.match(argv[0])
+        if not m:
+            break
+        env[m.group(1)] = m.group(2)
+        argv = argv[1:]
+    limpo = []
+    for tok in argv:
+        if tok in _SHELL_TOKENS or _SHELL_EXPAND_RE.search(tok):
+            raise ValueError("sintaxe de shell nao suportada: %s" % tok)
+        if _FIELD_CODE_RE.search(tok):
+            sem = _FIELD_CODE_RE.sub("", tok)
+            if not sem or sem.endswith("="):
+                continue
+            tok = sem
+        limpo.append(tok.replace("%%", "%"))
+    if not limpo:
+        raise ValueError("comando vazio")
+    limpo[0] = os.path.expanduser(limpo[0])
+    return limpo, env
 
 
 class NuraShell(object):
@@ -108,6 +166,7 @@ class NuraShell(object):
         self._monitor_at = 0.0
         self.monitor = {}
         self.notices = []          # mensagens temporarias
+        self._children = []        # Popen de launch() (A11)
         self.pressed = {}          # botoes pressionados
         self.bg_surface = None     # cache do papel de parede + logo
 
@@ -277,16 +336,46 @@ class NuraShell(object):
         return x, y
 
     def launch(self, cmd):
-        """Executa um comando real (usado pelo Start e pelo Game Hub)."""
+        """Executa um comando real (usado pelo Start e pelo Game Hub).
+
+        Sem shell (A11): argv via _parse_launch, filho guardado em
+        _children e reapado no tick -- nada de zumbi nem de expansao
+        de metacaracteres vindos de .desktop/catalogo.
+        """
         try:
             import subprocess
-            subprocess.Popen(cmd, shell=True, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL)
-            self.notify("executado: %s" % cmd)
+            argv, extra = _parse_launch(cmd)
+            env = None
+            if extra:
+                env = dict(os.environ)
+                env.update(extra)
+            self._reap_children()
+            proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, env=env)
+            children = getattr(self, "_children", None)
+            if children is None:
+                children = self._children = []
+            children.append(proc)
+            self.notify("executado: %s" % " ".join(argv))
             return True
         except Exception as e:
             self.notify("falha ao executar: %s" % e, "err")
             return False
+
+    def _reap_children(self):
+        """Colhe filhos de launch() ja terminados (poll, sem bloquear)."""
+        children = getattr(self, "_children", None)
+        if not children:
+            return
+        vivos = []
+        for proc in children:
+            try:
+                if proc.poll() is None:
+                    vivos.append(proc)
+            except Exception:
+                pass
+        self._children = vivos
 
     # ==================================================================
     # desenho
@@ -827,6 +916,7 @@ class NuraShell(object):
 
     def tick(self):
         now = time.time()
+        self._reap_children()
         dt = now - self.last_frame
         self.last_frame = now
         self.frames += 1

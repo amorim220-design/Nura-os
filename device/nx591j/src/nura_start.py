@@ -167,6 +167,7 @@ class StartApp(App):
         self.fav_names = []
         self.recent_names = []
         self.recent_items = []
+        self._children = []
 
     # ---------------------------------------------------------
     # ciclo de vida
@@ -690,6 +691,9 @@ class StartApp(App):
         return None
 
     def on_tick(self, dt):
+        filhos = getattr(self, "_children", None)
+        if filhos:
+            self._children = [c for c in filhos if c.poll() is None]
         self._sync_keyboard()
         agora = time.time()
         if agora - self._last_refresh > 5.0:
@@ -948,7 +952,13 @@ class StartApp(App):
                 pass
         try:
             import subprocess
-            subprocess.Popen([cmd])
+            proc = subprocess.Popen([cmd], stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL)
+            filhos = getattr(self, "_children", None)
+            if filhos is None:
+                filhos = self._children = []
+            filhos.append(proc)
             return True
         except Exception:
             return False

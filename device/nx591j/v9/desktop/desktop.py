@@ -505,21 +505,30 @@ def _install_nura_hooks(nura_shell):
             if cmd not in ("reboot", "poweroff"):
                 self._notify("Acao de energia invalida")
                 return False
-            try:
-                s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-                s.settimeout(4.0)
-                s.connect("/run/nura/power.sock")
-                s.sendall((cmd + "\n").encode("ascii"))
-                rep = s.recv(128).decode("ascii", "replace").strip()
-                s.close()
-            except OSError as exc:
-                self._notify("Falha energia: %s" % exc)
-                return False
-            if not rep.startswith("OK "):
-                self._notify("Energia recusada: %s" % rep[:120])
-                return False
-            self._notify("Reinicio solicitado" if cmd == "reboot" else "Desligamento solicitado")
-            return True
+
+            def work():
+                # socket com timeout de 4 s: fora da thread de UI
+                # (A13), via _start_power_async do StartApp
+                try:
+                    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                    s.settimeout(4.0)
+                    s.connect("/run/nura/power.sock")
+                    s.sendall((cmd + "\n").encode("ascii"))
+                    rep = s.recv(128).decode("ascii", "replace").strip()
+                    s.close()
+                except OSError as exc:
+                    return "Falha energia: %s" % exc
+                if not rep.startswith("OK "):
+                    return "Energia recusada: %s" % rep[:120]
+                return ("Reinicio solicitado" if cmd == "reboot"
+                        else "Desligamento solicitado")
+
+            start = getattr(self, "_start_power_async", None)
+            if callable(start):
+                return start(work)
+            msg = work()
+            self._notify(msg)
+            return msg.endswith("solicitado")
         nura_start.StartApp._run_command = _broker_run_command
     except Exception as exc:
         print("NURA-X11: power broker hook:", exc, flush=True)

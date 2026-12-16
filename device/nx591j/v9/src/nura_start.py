@@ -27,6 +27,8 @@ import os
 import subprocess
 import sys
 import time
+from queue import Empty, SimpleQueue
+from threading import Thread
 import cairo
 from nura_ui import Painter
 
@@ -170,6 +172,8 @@ class StartApp(App):
         self.fav_names = []
         self.recent_names = []
         self.recent_items = []
+        self._power_result = SimpleQueue()
+        self._power_active = False
 
     # ---------------------------------------------------------
     # ciclo de vida
@@ -719,9 +723,9 @@ class StartApp(App):
         return None
 
     def on_tick(self, dt):
+        changed = self._drain_power()
         self._sync_keyboard()
         agora = time.time()
-        changed = False
         if agora - self._last_refresh > 5.0:
             self._last_refresh = agora
             self._reload_lists()
@@ -969,24 +973,68 @@ class StartApp(App):
             return False
         return self._run_command(cmd)
 
+    # Energia assincrona (A13): o helper/broker pode levar ate 4 s;
+    # rodar na thread de UI congela o menu. A thread so executa e
+    # enfileira a mensagem; quem avisa e o on_tick. O hook do
+    # desktop.py (broker por socket) usa o mesmo _start_power_async.
+    def _ensure_power_state(self):
+        if getattr(self, "_power_result", None) is None:
+            self._power_result = SimpleQueue()
+            self._power_active = False
+
+    def _start_power_async(self, work):
+        """Roda work() (devolve a mensagem) fora da thread de UI."""
+        self._ensure_power_state()
+        if self._power_active:
+            self._notify("Solicitacao de energia em andamento")
+            return False
+        self._power_active = True
+
+        def run():
+            try:
+                msg = work()
+            except Exception as exc:
+                msg = "Falha na solicitacao: %s" % exc
+            self._power_result.put(msg)
+
+        Thread(target=run, daemon=True).start()
+        return True
+
+    def _drain_power(self):
+        self._ensure_power_state()
+        changed = False
+        while True:
+            try:
+                msg = self._power_result.get_nowait()
+            except Empty:
+                break
+            self._power_active = False
+            if msg:
+                self._notify(msg)
+            changed = True
+        return changed
+
     def _run_command(self, cmd):
         # Power actions must verify the request result; generic launch hides errors.
         if cmd not in ("reboot", "poweroff"):
             self._notify("Acao de energia invalida")
             return False
-        try:
-            result = subprocess.run(
-                ["/usr/bin/sudo", "-n", "/usr/bin/nura-power", cmd],
-                capture_output=True, text=True, timeout=4)
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            self._notify("Falha na solicitacao: %s" % exc)
-            return False
-        if result.returncode:
-            error = result.stderr.strip() or result.stdout.strip() or "codigo %s" % result.returncode
-            self._notify("Falha ao solicitar %s: %s" % (cmd, error[:200]))
-            return False
-        self._notify("Reinicio solicitado" if cmd == "reboot" else "Desligamento solicitado")
-        return True
+
+        def work():
+            try:
+                result = subprocess.run(
+                    ["/usr/bin/sudo", "-n", "/usr/bin/nura-power", cmd],
+                    capture_output=True, text=True, timeout=4)
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                return "Falha na solicitacao: %s" % exc
+            if result.returncode:
+                error = (result.stderr.strip() or result.stdout.strip()
+                         or "codigo %s" % result.returncode)
+                return "Falha ao solicitar %s: %s" % (cmd, error[:200])
+            return ("Reinicio solicitado" if cmd == "reboot"
+                    else "Desligamento solicitado")
+
+        return self._start_power_async(work)
 
     # ---------------------------------------------------------
     # teclado na tela

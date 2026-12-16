@@ -19,6 +19,7 @@ Nada aqui altera o bootloader, o initramfs ou as particoes.
 
 import json
 import os
+import tempfile
 import shutil
 import subprocess
 import time
@@ -35,31 +36,82 @@ FALLBACK_LIMIT = 3          # falhas seguidas -> modo seguro
 MAX_BACKUPS = 5
 
 
-def _ensure_dirs():
+def _ensure_dirs(state_file=None):
     try:
-        os.makedirs(STATE_DIR, exist_ok=True)
-        os.makedirs(BACKUP_DIR, exist_ok=True)
+        alvo = state_file or STATE_FILE
+        os.makedirs(os.path.dirname(os.path.abspath(alvo)), exist_ok=True)
+        if state_file is None:
+            os.makedirs(BACKUP_DIR, exist_ok=True)
     except Exception:
         pass
 
 
-def _read_state():
+def _coerce_state(bruto):
+    """Normaliza o estado lido; qualquer lixo vira estado inicial seguro.
+
+    Este e o caminho a prova de falha (A14): JSON de tipo errado
+    (lista, string, failures texto/negativo/bool) nao pode levantar
+    excecao justamente quando a interface ja esta quebrando.
+    """
+    if not isinstance(bruto, dict):
+        return {}
+    st = dict(bruto)
+    falhas = st.get("failures", 0)
+    if isinstance(falhas, bool):
+        falhas = 0
     try:
-        with open(STATE_FILE) as f:
-            return json.load(f)
+        falhas = int(falhas)
+    except (TypeError, ValueError):
+        falhas = 0
+    st["failures"] = max(0, falhas)
+    if not isinstance(st.get("last_failure"), str):
+        st.pop("last_failure", None)
+    for chave in ("last_failure_at", "last_success_at",
+                  "autostart_disabled_at"):
+        valor = st.get(chave)
+        if valor is not None and not isinstance(valor, (int, float)):
+            st.pop(chave, None)
+    return st
+
+
+def _read_state(state_file=None):
+    try:
+        with open(state_file or STATE_FILE) as f:
+            return _coerce_state(json.load(f))
     except Exception:
         return {}
 
 
-def _write_state(st):
-    _ensure_dirs()
+def _write_state(st, state_file=None):
+    alvo = state_file or STATE_FILE
+    _ensure_dirs(state_file)
+    tmp = None
     try:
-        tmp = STATE_FILE + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump(st, f, indent=1)
-        os.replace(tmp, STATE_FILE)
+        fd, tmp = tempfile.mkstemp(
+            prefix=".state-", suffix=".tmp",
+            dir=os.path.dirname(os.path.abspath(alvo)))
+        with os.fdopen(fd, "w") as f:
+            json.dump(_coerce_state(st), f, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, alvo)
+        tmp = None
+        try:                       # fsync do diretorio (best effort)
+            dfd = os.open(os.path.dirname(os.path.abspath(alvo)),
+                          os.O_RDONLY)
+            try:
+                os.fsync(dfd)
+            finally:
+                os.close(dfd)
+        except OSError:
+            pass
         return True
     except Exception:
+        if tmp is not None:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
         return False
 
 
@@ -69,41 +121,45 @@ def _write_state(st):
 
 def record_failure(reason="desconhecido", state_file=None):
     """Registra uma falha da interface grafica."""
-    st = _read_state()
-    st["failures"] = int(st.get("failures", 0)) + 1
-    st["last_failure"] = reason
+    st = _read_state(state_file)
+    st["failures"] = st.get("failures", 0) + 1
+    st["last_failure"] = str(reason)
     st["last_failure_at"] = time.time()
-    _write_state(st)
+    _write_state(st, state_file)
     return st["failures"]
 
 
 def record_success(state_file=None):
     """Zera a contagem (a sessao grafica subiu bem)."""
-    st = _read_state()
+    st = _read_state(state_file)
     st["failures"] = 0
     st["last_success_at"] = time.time()
     st.pop("last_failure", None)
-    _write_state(st)
+    _write_state(st, state_file)
     return True
 
 
-def consecutive_failures():
-    return int(_read_state().get("failures", 0))
+def consecutive_failures(state_file=None):
+    return _read_state(state_file).get("failures", 0)
 
 
-def last_failure():
-    return _read_state().get("last_failure")
+def last_failure(state_file=None):
+    return _read_state(state_file).get("last_failure")
 
 
-def should_fallback(limit=FALLBACK_LIMIT):
+def should_fallback(limit=FALLBACK_LIMIT, state_file=None):
     """Verdadeiro se a interface falhou demais e o console deve prevalecer."""
-    return consecutive_failures() >= limit
+    try:
+        limite = int(limit)
+    except (TypeError, ValueError):
+        limite = FALLBACK_LIMIT
+    return consecutive_failures(state_file) >= limite
 
 
-def reset_failures():
-    st = _read_state()
+def reset_failures(state_file=None):
+    st = _read_state(state_file)
     st["failures"] = 0
-    _write_state(st)
+    _write_state(st, state_file)
 
 
 # --------------------------------------------------------------------
@@ -161,12 +217,13 @@ def enable_autostart():
         return False, str(e)
 
 
-def disable_autostart(reason="desativado pelo usuario"):
+def disable_autostart(reason="desativado pelo usuario",
+                      state_file=None):
     """Desabilita a inicializacao automatica (reboot seguro no console)."""
-    st = _read_state()
-    st["autostart_disabled_reason"] = reason
+    st = _read_state(state_file)
+    st["autostart_disabled_reason"] = str(reason)
     st["autostart_disabled_at"] = time.time()
-    _write_state(st)
+    _write_state(st, state_file)
     if _have_systemd():
         ok = _systemctl("disable", SYSTEMD_UNIT) == 0
         return ok, ("auto-start desabilitado" if ok
@@ -193,47 +250,100 @@ def backup_config(label=None):
     _ensure_dirs()
     ts = time.strftime("%Y%m%d-%H%M%S")
     label = label or ("auto" if consecutive_failures() else "manual")
+    label = os.path.basename(str(label)) or "manual"
     dest = os.path.join(BACKUP_DIR, "%s-%s" % (label, ts))
+    if os.path.lexists(dest):
+        dest = "%s-%d" % (dest, os.getpid())
+    tmp = None
     try:
+        tmp = tempfile.mkdtemp(prefix=".backup-", dir=BACKUP_DIR)
+        alvo = os.path.join(tmp, "config")
         if os.path.isdir(CONFIG_DIR):
-            shutil.copytree(CONFIG_DIR, dest)
+            shutil.copytree(CONFIG_DIR, alvo)
         else:
-            os.makedirs(dest, exist_ok=True)
-            with open(os.path.join(dest, "vazio.txt"), "w") as f:
+            os.makedirs(alvo, exist_ok=True)
+            with open(os.path.join(alvo, "vazio.txt"), "w") as f:
                 f.write("sem %s no momento do backup\n" % CONFIG_DIR)
+        os.rename(alvo, dest)
+        prune_backups()
         return dest, None
     except Exception as e:
         return None, str(e)
+    finally:
+        if tmp is not None:
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 def list_backups():
     try:
-        return sorted(os.listdir(BACKUP_DIR))
+        return sorted(n for n in os.listdir(BACKUP_DIR)
+                      if not n.startswith("."))
     except Exception:
         return []
 
 
 def restore_last_backup():
-    """Restaura o backup mais recente por cima da configuracao atual."""
+    """Restaura o backup mais recente por cima da configuracao atual.
+
+    A copia e montada num temporario irmao e so entao trocada pelo
+    destino (A14): se a copia falhar, a configuracao atual continua
+    intacta -- nunca apagar o destino antes de a copia estar pronta.
+    """
     backups = list_backups()
     if not backups:
         return False, "nenhum backup disponivel"
     last = os.path.join(BACKUP_DIR, backups[-1])
+    pai = os.path.dirname(os.path.abspath(CONFIG_DIR))
+    tmp = None
+    antigo = None
     try:
-        if os.path.isdir(CONFIG_DIR):
-            shutil.rmtree(CONFIG_DIR)
-        shutil.copytree(last, CONFIG_DIR)
+        os.makedirs(pai, exist_ok=True)
+        tmp = tempfile.mkdtemp(prefix=".restore-", dir=pai)
+        pronto = os.path.join(tmp, "config")
+        shutil.copytree(last, pronto)
+        if os.path.lexists(CONFIG_DIR):
+            antigo = "%s.old-%d" % (CONFIG_DIR, os.getpid())
+            if os.path.lexists(antigo):
+                shutil.rmtree(antigo, ignore_errors=True)
+            os.rename(CONFIG_DIR, antigo)
+        try:
+            os.rename(pronto, CONFIG_DIR)
+        except Exception:
+            if antigo is not None and os.path.lexists(antigo):
+                os.rename(antigo, CONFIG_DIR)   # rollback
+                antigo = None
+            raise
+        if antigo is not None:
+            if os.path.isdir(antigo) and not os.path.islink(antigo):
+                shutil.rmtree(antigo, ignore_errors=True)
+            else:
+                try:
+                    os.remove(antigo)
+                except OSError:
+                    pass
         return True, "restaurado: %s" % last
     except Exception as e:
         return False, str(e)
+    finally:
+        if tmp is not None:
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 def prune_backups(keep=MAX_BACKUPS):
+    try:
+        keep = int(keep)
+    except (TypeError, ValueError):
+        keep = MAX_BACKUPS
     backups = list_backups()
+    excedentes = backups[:-keep] if keep > 0 else backups
     removed = 0
-    for b in backups[:-keep] if keep > 0 else backups:
+    for b in excedentes:
+        caminho = os.path.join(BACKUP_DIR, b)
         try:
-            shutil.rmtree(os.path.join(BACKUP_DIR, b))
+            if os.path.isdir(caminho) and not os.path.islink(caminho):
+                shutil.rmtree(caminho)
+            else:
+                os.remove(caminho)
             removed += 1
         except Exception:
             pass
@@ -244,17 +354,17 @@ def prune_backups(keep=MAX_BACKUPS):
 # diagnostico
 # --------------------------------------------------------------------
 
-def doctor():
+def doctor(state_file=None):
     """Relatorio de recuperacao (para o usuario ou para o boot)."""
-    st = _read_state()
+    st = _read_state(state_file)
     info = {
-        "state_file": STATE_FILE,
-        "state_exists": os.path.exists(STATE_FILE),
-        "consecutive_failures": int(st.get("failures", 0)),
+        "state_file": state_file or STATE_FILE,
+        "state_exists": os.path.exists(state_file or STATE_FILE),
+        "consecutive_failures": st.get("failures", 0),
         "last_failure": st.get("last_failure"),
         "autostart_enabled": autostart_enabled(),
         "fallback_limit": FALLBACK_LIMIT,
-        "should_fallback": should_fallback(),
+        "should_fallback": should_fallback(state_file=state_file),
         "backups": list_backups(),
         "config_dir_exists": os.path.isdir(CONFIG_DIR),
     }
