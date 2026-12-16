@@ -1406,9 +1406,13 @@ def _copiar_mock_legado(png, destino="/tmp/nura-shell.png"):
     O PNG primario fica no diretorio privado 0700 do mkdtemp. Os
     workflows atuais ainda copiam /tmp/nura-shell.png, entao gravamos
     tambem essa copia -- mas somente criando o arquivo do zero:
-    O_CREAT|O_EXCL|O_NOFOLLOW com 0600. Se ja existir qualquer coisa
-    nesse caminho (arquivo ou symlink pre-plantado), nao seguimos nem
-    sobrescrevemos; apenas avisamos e o primario continua valido.
+    O_CREAT|O_EXCL|O_NOFOLLOW, nascendo 0600. Se ja existir qualquer
+    coisa nesse caminho (arquivo ou symlink pre-plantado), nao
+    seguimos nem sobrescrevemos; apenas avisamos e o primario
+    continua valido. Ao final abrimos p/ 0644: e uma previa sintetica
+    do desktop (sem segredo) e o job Alpine copia como root p/ um
+    diretorio que o upload-artifact le como outro usuario -- com
+    0600 o zip do artefato falha (visto no CI do PR dos baixos).
     """
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     if hasattr(os, "O_NOFOLLOW"):
@@ -1427,6 +1431,7 @@ def _copiar_mock_legado(png, destino="/tmp/nura-shell.png"):
                 if not bloco:
                     break
                 saida.write(bloco)
+            os.fchmod(saida.fileno(), 0o644)
     except OSError as exc:
         print("[nura] aviso: copia legada %s falhou (%s)"
               % (destino, exc), file=sys.stderr)

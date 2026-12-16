@@ -19,10 +19,14 @@ Johnny aplicar; o restante já foi feito no código.
   real é impresso; previews usam `mkstemp` `0600`. Como os workflows
   atuais copiam `/tmp/nura-shell.png` nos dois jobs, o `--mock`
   também grava essa cópia legada de compatibilidade — somente
-  criando do zero com `O_CREAT|O_EXCL|O_NOFOLLOW` e `0600`: se já
-  existir arquivo ou symlink pré-plantado nesse caminho, nada é
-  seguido nem sobrescrito, só sai um aviso e vale o caminho
-  primário. Assim o CI continua funcionando sem alterar workflow.
+  criando do zero com `O_CREAT|O_EXCL|O_NOFOLLOW`, nascendo `0600`:
+  se já existir arquivo ou symlink pré-plantado nesse caminho, nada
+  é seguido nem sobrescrito, só sai um aviso e vale o caminho
+  primário. Ao final a cópia abre para `0644` (prévia sintética do
+  desktop, sem segredo): o job Alpine copia como root para um
+  diretório que o `upload-artifact` lê como outro usuário, e com
+  `0600` o zip do artefato falhava no CI. Assim o CI continua
+  funcionando sem alterar workflow.
   Quando o Johnny editar os workflows (resíduo 1), pode trocar a
   cópia pelo caminho primário impresso/glob do diretório privado e
   remover a cópia legada.

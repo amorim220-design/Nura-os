@@ -6,8 +6,10 @@ B10 supply chain (curl --proto, SHA256SUMS cobre packaging/vm;
     docs/SUPPLY-CHAIN.md -- workflows nao sao alterados aqui).
 B11 /dev/kvm sem chmod a+rw (grupo kvm / setfacl revertido no trap).
 B12 mock/previews: primario em mkdtemp 0700 / mkstemp 0600; copia
-    legada /tmp/nura-shell.png p/ o CI so via O_EXCL|O_NOFOLLOW 0600
-    (existente/symlink pre-plantado nao e seguido nem sobrescrito).
+    legada /tmp/nura-shell.png p/ o CI so via O_EXCL|O_NOFOLLOW,
+    nascendo 0600 e abrindo p/ 0644 no fim (previa sintetica; o job
+    Alpine copia como root e o upload-artifact le como outro
+    usuario). Existente/symlink nao e seguido nem sobrescrito.
 B13 .gitignore completo, tools sem caminho pessoal, Vite em loopback.
 B14 robustez: with, mortos removidos, ttl/on_focus, clamp de janela,
     wait() apos kill no terminal, splash por deadline, nura-test -I.
@@ -92,7 +94,8 @@ def main():
         check("B12 %s copia legada O_EXCL|O_NOFOLLOW 0600" % rel,
               "os.O_WRONLY | os.O_CREAT | os.O_EXCL" in codigo
               and "os.O_NOFOLLOW" in codigo
-              and "os.open(destino, flags, 0o600)" in codigo)
+              and "os.open(destino, flags, 0o600)" in codigo
+              and "os.fchmod(saida.fileno(), 0o644)" in codigo)
         m = re.search(r"\ndef _copiar_mock_legado.*?\n\n\ndef main",
                       txt, re.S)
         helpers.append(m.group(0) if m else None)
@@ -225,8 +228,8 @@ def main():
         check("B12 copia legada cria arquivo novo",
               _copiar_mock_legado(origem, destino) is True
               and open(destino, "rb").read() == b"PNG-primario")
-        check("B12 copia legada nasce 0600",
-              stat.S_IMODE(os.stat(destino).st_mode) == 0o600)
+        check("B12 copia legada final 0644 (artefato do CI legivel)",
+              stat.S_IMODE(os.stat(destino).st_mode) == 0o644)
         with open(origem, "wb") as f:
             f.write(b"PNG-novo")
         check("B12 copia legada nao sobrescreve existente",
