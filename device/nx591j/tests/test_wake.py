@@ -109,7 +109,6 @@ with tempfile.TemporaryDirectory() as td:
     light = os.path.join(td, "backlight", "brightness")
     os.makedirs(os.path.dirname(light))
     open(os.path.join(td, "backlight", "max_brightness"), "w").write("2048")
-    os.chmod(os.path.dirname(light), 0o500)
     calls = []
 
     class R:
@@ -125,7 +124,6 @@ with tempfile.TemporaryDirectory() as td:
     check("sem escrita direta usa helper", ok and calls and
           "nura-brightness" in " ".join(calls[0]))
     os.rmdir(light)
-    os.chmod(os.path.dirname(light), 0o700)
     ok = wake.set_brightness(1200, light=light, runner=runner)
     check("escrita direta funciona", ok and open(light).read() == "1200")
 
