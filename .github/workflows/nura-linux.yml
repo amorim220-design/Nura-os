@@ -2,8 +2,11 @@ name: NURA Linux
 on:
   workflow_dispatch:
   push:
-    branches: ['integrate/nura-linux-nx591j']
-    paths: ['device/nx591j/**', '.github/workflows/nura-linux.yml']
+    branches: ['dev/nura-linux', 'integrate/nura-linux-nx591j']
+    paths: ['device/nx591j/**', 'components/**', 'docs/SHA256SUMS', '.github/workflows/nura-linux.yml']
+  pull_request:
+    branches: ['dev/nura-linux', 'main']
+    paths: ['device/nx591j/**', 'components/**', 'docs/SHA256SUMS', '.github/workflows/nura-linux.yml']
 permissions:
   contents: read
 jobs:
@@ -15,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && github.ref_name == 'main' && 'integrate/nura-linux-nx591j' || github.sha }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.ref_name == 'main' && 'dev/nura-linux' || github.sha }}
           persist-credentials: false
       - name: Instalar dependencias
         run: |
@@ -23,6 +26,18 @@ jobs:
           sudo apt-get install -y python3-cairo fonts-dejavu-core
       - name: Rodar testes do NURA Linux
         run: bash device/nx591j/tests/run_tests.sh
+      - name: Testes simulados do desktop L6.2 e do LD36
+        run: |
+          python3 -B device/nx591j/v9/desktop/test_l62.py
+          python3 -B components/ld36/aoa_test.py
+          python3 -B components/ld36/test_mirror.py
+          python3 -B components/ld36/stream_test.py
+          python3 -B components/ld36/stream_ep0_test.py
+          python3 -B components/ld36/tv_control_test.py
+          python3 -B components/ld36/chromium_audio_test.py
+          python3 -B components/ld36/combined_test.py
+      - name: Conferir hashes das fontes publicadas
+        run: sha256sum -c docs/SHA256SUMS
       - name: Gerar previa do desktop
         if: ${{ !cancelled() }}
         run: |
@@ -43,7 +58,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && github.ref_name == 'main' && 'integrate/nura-linux-nx591j' || github.sha }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.ref_name == 'main' && 'dev/nura-linux' || github.sha }}
           persist-credentials: false
       - name: Instalar em ambiente Alpine descartavel
         run: |
@@ -71,3 +86,4 @@ jobs:
           name: nura-linux-alpine-arm64
           path: install-preview/
           if-no-files-found: error
+          
