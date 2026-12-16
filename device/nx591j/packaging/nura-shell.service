@@ -10,12 +10,25 @@ StartLimitIntervalSec=300
 
 [Service]
 Type=simple
+# C1: o desktop (que contem terminal PTY real) NAO roda como root.
+# Usuario comum do aparelho, o mesmo do nura-test e do sudoers de
+# brilho. Grupos minimos: video (/dev/fb0), input (/dev/input/event*
+# do toque/joystick), audio (amixer/ALSA do centro de controle).
+User=dev
+SupplementaryGroups=video input audio
+# /usr, /boot e /etc somente leitura; /var/lib/nura continua gravavel.
+ProtectSystem=full
+PrivateTmp=true
+# Sem NoNewPrivileges de proposito: ele bloquearia o sudo do helper
+# nura-brightness (unico caminho privilegiado, allowlist no sudoers).
+# Sem PrivateDevices/ProtectKernelTunables: quebrariam fb/input/sys.
 ExecStart=/usr/bin/python3 /usr/share/nura/src/nura_shell.py
 ExecStartPre=/usr/bin/python3 /usr/share/nura/src/nura_splash.py --duration 3.2
 Restart=on-failure
 RestartSec=3
 # se o shell cair 3 vezes, desliga o proprio auto-start (modo recuperacao)
-ExecStopPost=/bin/sh -c 'n=$(cat /var/lib/nura/state.json 2>/dev/null | grep -o "\"failures\": [0-9]*" | grep -o "[0-9]*"); [ -n "$n" ] && [ "$n" -ge 3 ] && systemctl disable nura-shell.service'
+# '+' = roda como root mesmo com User= (systemctl disable exige)
+ExecStopPost=+/bin/sh -c 'n=$(cat /var/lib/nura/state.json 2>/dev/null | grep -o "\"failures\": [0-9]*" | grep -o "[0-9]*"); [ -n "$n" ] && [ "$n" -ge 3 ] && systemctl disable nura-shell.service'
 TimeoutStopSec=5
 KillSignal=SIGTERM
 StandardOutput=journal
