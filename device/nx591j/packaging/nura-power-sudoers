@@ -1,0 +1,1 @@
+dev ALL=(root) NOPASSWD: /usr/bin/nura-power reboot, /usr/bin/nura-power poweroff, /usr/bin/nura-charge-control tomada, /usr/bin/nura-charge-control desligar
