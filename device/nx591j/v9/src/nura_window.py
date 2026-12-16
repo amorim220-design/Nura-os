@@ -54,8 +54,9 @@ class App(Widget):
     min_width = 480
     min_height = 320
     resizable = True
-    modal = False
-    start_hidden = False
+    # B14: `modal`/`start_hidden` eram declarados mas nenhum codigo
+    # os lia (morto enganoso). Removidos; se um app precisar de
+    # modal, implemente no shell junto com o atributo.
 
     def __init__(self, shell=None, **kw):
         self.shell = shell
@@ -88,8 +89,8 @@ class Window(Widget):
         self.shell = shell
         self.x = int(x)
         self.y = int(y)
-        self.w = int(w or getattr(app, "width", 900))
-        self.h = int(h or getattr(app, "height", 620))
+        self.w = min(1920, max(1, int(w or getattr(app, "width", 900))))
+        self.h = min(1080, max(1, int(h or getattr(app, "height", 620))))
         self.title = title or getattr(app, "title", "Janela")
         self.icon = getattr(app, "icon", "terminal")
         self.resizable = getattr(app, "resizable", True)
@@ -237,14 +238,16 @@ class Window(Widget):
                 self.x, self.y = int(nx), int(ny)
                 return True
             if self.resizing:
+                # B14: resize sem teto (janela alem do desktop) e o
+                # canto "se" somava dx/dy duas vezes. Teto = area
+                # util 1920x1080 a partir da posicao da janela.
                 dx, dy = ev.dx, ev.dy
                 if "e" in self.resizing:
-                    self.w = max(self.min_w, self.w + dx)
+                    self.w = min(1920 - self.x,
+                                 max(self.min_w, self.w + dx))
                 if "s" in self.resizing:
-                    self.h = max(self.min_h, self.h + dy)
-                if "se" in self.resizing:
-                    self.w = max(self.min_w, self.w + dx)
-                    self.h = max(self.min_h, self.h + dy)
+                    self.h = min(1080 - self.y,
+                                 max(self.min_h, self.h + dy))
                 return True
         elif ev.type == "cancel":
             # SYN_DROPPED (M23): encerra arrasto/resize sem ativar

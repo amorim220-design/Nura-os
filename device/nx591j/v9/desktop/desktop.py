@@ -118,8 +118,28 @@ class XImage(ctypes.Structure):
     ]
 
 
+class XVisual(ctypes.Structure):
+    """Visual do Xlib (LP64): so as mascaras interessam (B3)."""
+    _fields_ = [
+        ("ext_data", ctypes.c_void_p),
+        ("visualid", ctypes.c_ulong),
+        ("class_", ctypes.c_int),
+        ("red_mask", ctypes.c_ulong),
+        ("green_mask", ctypes.c_ulong),
+        ("blue_mask", ctypes.c_ulong),
+        ("bits_per_rgb", ctypes.c_int),
+        ("map_entries", ctypes.c_int),
+    ]
+
+
 class Clients:
     """Only manage new, top-level clients on the private NURA X server."""
+
+    # B2: tetos do handler de erros X. Sem teto, um cliente que morre
+    # em laco faz o conjunto `bad` e o log crescerem sem limite.
+    MAX_BAD = 128
+    MAX_ERROR_LOG = 32
+
     def __init__(self, backend):
         self.b = backend
         self.x, self.d = x, d = backend.x11, backend.dpy
@@ -139,6 +159,7 @@ class Clients:
         x.XSetErrorHandler.argtypes = [P]
         x.XSetErrorHandler.restype = P
         self.bad = set()
+        self._x_errors = 0
         # XErrorEvent.resourceid, LP64. Clients may exit between two requests.
         class Error(ctypes.Structure):
             _fields_ = [('type', I), ('display', P), ('resource', U), ('serial', U),
@@ -146,14 +167,28 @@ class Clients:
         @ctypes.CFUNCTYPE(I,P,ctypes.POINTER(Error))
         def on_error(display, ptr):
             ev = ptr.contents
-            self.bad.add(ev.resource)
-            print("L6 XError", ev.code, ev.request, ev.resource, flush=True)
+            self._note_x_error(ev.resource, ev.code, ev.request)
             return 0
         self.handler = on_error
         self.previous = x.XSetErrorHandler(on_error)
         self.atoms = {a:x.XInternAtom(d,a,0) for a in
                       (b'WM_CLASS',b'WM_NAME',b'_NET_WM_PID',b'WM_TRANSIENT_FOR',
                        b'_NET_WM_WINDOW_TYPE',b'_NET_WM_WINDOW_TYPE_NORMAL')}
+
+    def _note_x_error(self, resource, code=0, request=0):
+        """Registra erro X com teto (B2): `bad` despeja entradas antigas
+        (a confirmacao por geometria em place() cobre o despejo) e o
+        log para apos MAX_ERROR_LOG, com um aviso de supressao."""
+        if resource not in self.bad:
+            while len(self.bad) >= self.MAX_BAD:
+                self.bad.pop()
+            self.bad.add(resource)
+        self._x_errors = getattr(self, "_x_errors", 0) + 1
+        if self._x_errors <= self.MAX_ERROR_LOG:
+            print("L6 XError", code, request, resource, flush=True)
+        elif self._x_errors == self.MAX_ERROR_LOG + 1:
+            print("L6 XError: log suprimido apos %d erros"
+                  % self.MAX_ERROR_LOG, flush=True)
 
     def children(self):
         r, p, count = ctypes.c_ulong(), ctypes.c_ulong(), ctypes.c_uint()
@@ -189,13 +224,23 @@ class Clients:
         if self.x.XGetGeometry(self.d,wid,ctypes.byref(root),*map(ctypes.byref,fields)):
             return tuple(v.value for v in fields[:4])
 
-    def find(self, ids, pid, keyboard=False):
+    def find(self, ids, pid, keyboard=False, allow_unowned=False):
+        """Adota janela nova do processo lancado (B2).
+
+        _NET_WM_PID manda: janela de outro PID nunca e adotada e a do
+        PID certo vence qualquer outra. Janela SEM PID (so WM_CLASS)
+        so e aceita com allow_unowned=True, que o chamador limita a
+        janela curta pos-lancamento -- fora dela, outro cliente local
+        com WM_CLASS=chromium nao e focado/ocultado por nos.
+        """
         candidates = []
         for wid in ids:
             cls = self.prop(wid,b'WM_CLASS') or b''
             names = set(cls.lower().split(b'\0')) if isinstance(cls,bytes) else set()
             owner = self.prop(wid,b'_NET_WM_PID')
             if owner and owner != pid:
+                continue
+            if not owner and not allow_unowned:
                 continue
             if keyboard:
                 if owner == pid and b'keyboard' in names:
@@ -268,6 +313,12 @@ class X11Backend:
     # dano conhecido, apresenta desktop e barra integrais.
     supports_damage = True
 
+    # B3: teto de eventos X drenados por poll() (um flood de motion
+    # nao atrasa o quadro; o restante fica para o proximo poll) e
+    # formato de pixel esperado da superficie cairo FORMAT_RGB24.
+    MAX_EVENTS_PER_POLL = 128
+    EXPECTED_MASKS = (0x00FF0000, 0x0000FF00, 0x000000FF)
+
     @property
     def repaint(self):
         """Compatibilidade: True = redesenho integral pendente."""
@@ -301,6 +352,17 @@ class X11Backend:
         self.root = self.x11.XRootWindow(self.dpy, self.scr)
         self.visual = self.x11.XDefaultVisual(self.dpy, self.scr)
         self.depth = self.x11.XDefaultDepth(self.dpy, self.scr)
+        # B3: valida uma vez o formato que present() assume (RGB24).
+        # Divergencia vira aviso no log, nao tela preta: o fbdev atual
+        # e compativel e derrubar o desktop seria pior que cor trocada.
+        self._pixel_format_ok = self._check_pixel_format(
+            self.depth, self._visual_masks())
+        if not self._pixel_format_ok:
+            print("NURA-X11: formato de pixel inesperado depth=%s "
+                  "mascaras=%s (esperado depth 24/32, RGB24 %s); "
+                  "present() segue mesmo assim"
+                  % (self.depth, self._visual_masks(),
+                     self.EXPECTED_MASKS), flush=True)
 
         mask = (1 << 2) | (1 << 3) | (1 << 6) | (1 << 8) | (1 << 13) | (1 << 15)
         attrs = XSetWindowAttributes()
@@ -330,6 +392,26 @@ class X11Backend:
         self.expose_damage = []
         self.repaint = True
         self.clients = Clients(self)
+
+    def _visual_masks(self):
+        """Mascaras RGB do Visual padrao, ou None se ilegivel."""
+        visual = getattr(self, "visual", None)
+        # Ponteiro real do Xlib; valores pequenos sao mock/ausencia e
+        # ler a estrutura deles seria segfault, nao validacao.
+        if not isinstance(visual, int) or visual < 0x10000:
+            return None
+        try:
+            v = XVisual.from_address(visual)
+            return (v.red_mask, v.green_mask, v.blue_mask)
+        except (ValueError, OSError):
+            return None
+
+    @classmethod
+    def _check_pixel_format(cls, depth, masks):
+        """True se depth/mascaras casam com FORMAT_RGB24 (B3)."""
+        if depth not in (24, 32) or masks is None:
+            return False
+        return tuple(masks) == cls.EXPECTED_MASKS
 
     def _bind_x11(self):
         c_vp, c_i, c_ui, c_ul, c_l = ctypes.c_void_p, ctypes.c_int, ctypes.c_uint, ctypes.c_ulong, ctypes.c_long
@@ -425,7 +507,13 @@ class X11Backend:
         from nura_input import TouchEvent
         out = []
         ts = time.time()
-        while self.x11.XPending(self.dpy) > 0:
+        # B3: teto por quadro; excedente espera o proximo poll (o
+        # laco chama de novo ja no quadro seguinte, sem perder down/up
+        # -- so o move e coalescido abaixo).
+        drenados = 0
+        while drenados < self.MAX_EVENTS_PER_POLL \
+                and self.x11.XPending(self.dpy) > 0:
+            drenados += 1
             self.x11.XNextEvent(self.dpy, self._ev_buf)
             ev_type = ctypes.c_int.from_buffer(self._ev_buf, 0).value
             if ev_type == 12:  # Expose: dano = retangulo exposto
@@ -460,7 +548,13 @@ class X11Backend:
                     self._finger_down = False
                     out.append(TouchEvent("up", float(ex), float(ey), time=ts))
                 elif ev_type == 6 and self._finger_down:
-                    out.append(TouchEvent("move", float(ex), float(ey), time=ts))
+                    ev = TouchEvent("move", float(ex), float(ey), time=ts)
+                    # B3: coalesce moves consecutivos -- so a posicao
+                    # mais recente do quadro importa para arrastar.
+                    if out and out[-1].type == "move":
+                        out[-1] = ev
+                    else:
+                        out.append(ev)
         return out
 
 
@@ -711,6 +805,7 @@ def start_wake_supervisor(script=None, popen=None, environ=None,
         while True:
             try:
                 proc = popen([sys.executable, script],
+                             stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL,
                              start_new_session=True)
                 if registry is not None:
@@ -915,8 +1010,21 @@ def _userns_disponivel():
         return False
 
 
-def _chromium_args(profile, rect, sandbox):
+def _chromium_scale(environ):
+    """Escala do Chromium (B1): padrao 1,5; NURA_CHROMIUM_SCALE
+    permite o A/B 1,25x1,5 no aparelho sem editar codigo. Valor fora
+    de 1,0-2,0 (ou ilegivel/NaN/inf) volta ao padrao."""
+    try:
+        escala = float(environ.get("NURA_CHROMIUM_SCALE") or 1.5)
+    except (TypeError, ValueError):
+        return 1.5
+    return escala if 1.0 <= escala <= 2.0 else 1.5
+
+
+def _chromium_args(profile, rect, sandbox, scale=1.5):
     cx, cy, cw, ch = rect
+    if not (isinstance(scale, (int, float)) and 1.0 <= scale <= 2.0):
+        scale = 1.5
     args = ["/usr/bin/chromium"]
     if not sandbox:
         args.append("--no-sandbox")
@@ -925,13 +1033,77 @@ def _chromium_args(profile, rect, sandbox):
         "--disable-dev-shm-usage",
         "--no-first-run",
         "--disable-background-networking",
-        "--force-device-scale-factor=1.5",
+        # B1: perfil descartavel em tmpfs/RAM nao pode crescer sem
+        # quota; uma janela so nao precisa de varios renderers.
+        # Validar no aparelho (abas/popups) antes de apertar mais.
+        "--disk-cache-size=33554432",      # 32 MiB
+        "--media-cache-size=16777216",     # 16 MiB
+        "--renderer-process-limit=1",
+        "--force-device-scale-factor=%g" % scale,
         "--user-data-dir=" + profile,
         f"--window-position={cx},{cy}",
-        f"--window-size={int(cw / 1.5)},{int(ch / 1.5)}",
+        f"--window-size={int(cw / scale)},{int(ch / scale)}",
         "https://www.google.com/",
     ]
     return args
+
+
+def _matchbox_bin(candidates=None):
+    """Matchbox por caminho absoluto conhecido (B4), nunca pelo PATH
+    herdado: PATH adulterado nao escolhe o binario do teclado."""
+    for caminho in candidates or ("/usr/bin/matchbox-keyboard",
+                                  "/usr/local/bin/matchbox-keyboard",
+                                  "/bin/matchbox-keyboard"):
+        if os.path.isabs(caminho) and os.path.isfile(caminho) \
+                and os.access(caminho, os.X_OK):
+            return caminho
+    return None
+
+
+class _StderrTail:
+    """Drena o stderr de um filho guardando so a cauda (B5).
+
+    Sem dreno, stderr em pipe enche e trava o filho; herdado, o log
+    do desktop cresce sem limite. A thread guarda os ultimos
+    `limit` bytes em memoria e on_close imprime a cauda util.
+    """
+
+    def __init__(self, stream, limit=65536):
+        self.limit = limit
+        self._buf = bytearray()
+        self._thread = None
+        fd = None
+        try:
+            fd = stream.fileno() if stream is not None else None
+        except (OSError, ValueError):
+            fd = None
+        if isinstance(fd, int) and fd >= 0:
+            import threading
+            self._thread = threading.Thread(
+                target=self._drain, args=(fd, stream),
+                name="nura-stderr-tail", daemon=True)
+            self._thread.start()
+
+    def _drain(self, fd, stream):
+        try:
+            while True:
+                chunk = os.read(fd, 4096)
+                if not chunk:
+                    break
+                self._buf += chunk
+                if len(self._buf) > self.limit:
+                    del self._buf[:len(self._buf) - self.limit]
+        except OSError:
+            pass
+        finally:
+            try:
+                stream.close()
+            except (OSError, ValueError):
+                pass
+
+    def tail(self, max_bytes=2048):
+        return bytes(self._buf[-max_bytes:]).decode(
+            "utf-8", "replace").strip()
 
 
 def main():
@@ -953,7 +1125,7 @@ def main():
     patch_window_controls(nura_window, bar_h)
     backend = X11Backend(bar_h=bar_h)
 
-    kb_bin = shutil.which("matchbox-keyboard")
+    kb_bin = _matchbox_bin()
 
     closing = []
     closing_profiles = []   # (proc, perfil) aguardando o processo morrer
@@ -986,6 +1158,8 @@ def main():
             self._failed_state = None
             self._last_find = 0.0
             self.opened = time.monotonic()
+            self._launched_at = self.opened   # janela de adocao (B2)
+            self._stderr_tail = None
             if self.window:
                 self.window.x = 160
                 self.window.y = 60
@@ -1000,10 +1174,17 @@ def main():
                   " validar no aparelho ou NURA_CHROMIUM_SANDBOX=on)",
                   flush=True)
             rect = self.window.content_rect() if self.window else (160, 110, 1600, 830)
+            # B5: stdin fechado, stdout descartado e stderr drenado
+            # com cauda limitada (nada herdado sem teto).
             self.proc = subprocess.Popen(
-                _chromium_args(self._profile, rect, sandbox),
+                _chromium_args(self._profile, rect, sandbox,
+                               scale=_chromium_scale(os.environ)),
                 env=env, start_new_session=True,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
             )
+            self._stderr_tail = _StderrTail(self.proc.stderr)
 
             self.embedded = True
             if kb_bin:
@@ -1015,10 +1196,13 @@ def main():
             self.kb_start = time.monotonic()
             self._last_find = 0
             self._xid_bytes = b""
+            self._kb_eof = False
             args = [kb_bin] + (["-xid"] if self.embedded else []) + ["-o", "landscape"]
             try:
                 self.kb_proc = subprocess.Popen(args, env=self._env,
                     start_new_session=True,
+                    stdin=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
                     stdout=subprocess.PIPE if self.embedded else subprocess.DEVNULL)
                 if self.embedded:
                     os.set_blocking(self.kb_proc.stdout.fileno(),False)
@@ -1036,19 +1220,60 @@ def main():
             elif wanted:
                 self.shell.notify("Falha ao abrir teclado", "err")
 
-        def _keyboard_id(self,ids):
-            if not self.embedded:
-                return backend.clients.find(ids-self.kb_before,self.kb_proc.pid,True)
-            if b"\n" not in self._xid_bytes:
+        def _drain_kb_stdout(self, budget=4096):
+            """Drena o pipe do Matchbox com teto por chamada (B4).
+
+            Antes so lia ate o XID: depois disso o pipe enchia e o
+            teclado podia travar escrevendo log. So os primeiros bytes
+            (o XID) sao guardados; o resto e descartado. EOF marca
+            _kb_eof para nao esperar o timeout de 8 s a toa.
+            """
+            proc = self.kb_proc
+            if not self.embedded or proc is None \
+                    or getattr(proc, "stdout", None) is None \
+                    or getattr(self, "_kb_eof", False):
+                return
+            # ate 4 leituras: o EOF so aparece na leitura seguinte
+            # ao ultimo dado, e o teto total continua `budget`
+            total = 0
+            for _ in range(4):
+                if total >= budget:
+                    return
                 try:
-                    self._xid_bytes += os.read(self.kb_proc.stdout.fileno(),64)
+                    chunk = os.read(proc.stdout.fileno(),
+                                    min(1024, budget - total))
                 except BlockingIOError:
-                    return None
+                    return
+                except OSError:
+                    self._kb_eof = True
+                    return
+                if not chunk:
+                    self._kb_eof = True
+                    return
+                total += len(chunk)
+                if len(self._xid_bytes) < 128:
+                    self._xid_bytes = (self._xid_bytes + chunk)[:128]
+
+        def _keyboard_id(self,ids):
+            """XID do teclado, None aguardando, False em EOF sem XID."""
+            if not self.embedded:
+                # B2: sem _NET_WM_PID so na janela pos-lancamento
+                janela = time.monotonic() - getattr(
+                    self, "kb_start", 0) <= 8
+                return backend.clients.find(
+                    ids-self.kb_before, self.kb_proc.pid, True,
+                    allow_unowned=janela)
+            self._drain_kb_stdout()
             line,sep,_ = self._xid_bytes.partition(b"\n")
-            if sep and line.isdigit() and len(line)<=10:
-                xid=int(line)
+            line = line.strip()
+            # EOF sem newline tambem vale se o conteudo e o XID (B4)
+            if (sep or getattr(self, "_kb_eof", False)) \
+                    and line.isdigit() and len(line) <= 10:
+                xid = int(line)
                 if xid in ids and xid not in self.kb_before:
                     return xid
+            if getattr(self, "_kb_eof", False):
+                return False
             return None
 
         def toggle_x11_kb(self):
@@ -1106,7 +1331,13 @@ def main():
             return ok
 
         def _stop_keyboard(self):
-            _terminate_later(self.kb_proc, closing)
+            proc = self.kb_proc
+            _terminate_later(proc, closing)
+            if proc is not None and getattr(proc, "stdout", None):
+                try:
+                    proc.stdout.close()
+                except (OSError, ValueError):
+                    pass
             self.kb_proc = self.kb_wid = None
             self.want_kb = False
             self._last_sync = None
@@ -1119,20 +1350,28 @@ def main():
             c = backend.clients
             if self.kb_proc and self.kb_proc.poll() is not None:
                 self._keyboard_failed()
+            elif self.kb_proc and self.kb_wid:
+                self._drain_kb_stdout()   # B4: pipe nunca enche
             if now >= self._last_find:
                 ids = c.children()
                 if self.wid not in ids:
-                    self.wid = c.find(ids - self.before, self.proc.pid)
+                    # B2: sem _NET_WM_PID so nos 15 s pos-lancamento
+                    janela = now - getattr(
+                        self, "_launched_at", now) <= 15
+                    self.wid = c.find(ids - self.before, self.proc.pid,
+                                      allow_unowned=janela)
                     self._last_sync = None
                 if self.wid:
                     grupo = c.group_windows(ids, self.proc.pid, self.wid)
                     if isinstance(grupo, (set, list, tuple)):
                         self.extra_wids = set(grupo) - {self.kb_wid}
                 if self.kb_proc and self.kb_wid not in ids:
-                    self.kb_wid = self._keyboard_id(ids)
+                    achado = self._keyboard_id(ids)
+                    self.kb_wid = achado or None
                     if self.kb_wid:
                         print("L62 KB ready ms",round((now-self.kb_start)*1000),self.embedded,flush=True)
-                    elif now - self.kb_start > 8:
+                    elif achado is False or now - self.kb_start > 8:
+                        # B4: EOF sem XID falha ja, sem esperar 8 s
                         self._keyboard_failed()
                 waiting = not self.wid or (self.kb_proc and not self.kb_wid)
                 self._last_find = now + (0.10 if waiting else 1.5)
@@ -1201,6 +1440,11 @@ def main():
             p.text("Chromium 159 carregando...", x + w / 2, y + h / 2, 24, p.theme.dim, "bold", align="center")
 
         def on_close(self):
+            tail = getattr(self, "_stderr_tail", None)
+            if tail is not None and tail.tail():
+                print("NURA Chromium stderr (cauda):", tail.tail(),
+                      flush=True)
+            self._stderr_tail = None
             self._stop_keyboard()
             if self.wid:
                 self._sync_extras(False)

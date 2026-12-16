@@ -20,6 +20,7 @@ import os
 import re
 import shlex
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -245,6 +246,41 @@ class NuraShell(object):
         if seen:
             seen.difference_update(k for k in list(seen) if k[0] == origem)
 
+    # B5: backoff do on_tick que falha. Logar uma vez (M21) nao basta:
+    # o app quebrado continuava chamado a 45 Hz, queimando CPU no
+    # caminho da excecao. Tres falhas seguidas sao toleradas (falha
+    # transitoria se recupera no quadro seguinte); depois o intervalo
+    # dobra de 0,5 s ate 5 s. Sucesso zera o estado.
+    def _on_tick_state(self):
+        estado = getattr(self, "_on_tick_backoff", None)
+        if estado is None:
+            estado = self._on_tick_backoff = {}
+        # poda janelas fechadas: o dict nao cresce sem teto e um id()
+        # reutilizado nao herda o backoff de outra janela
+        vivos = {id(w) for w in getattr(self, "windows", [])}
+        for chave in list(estado):
+            if chave not in vivos:
+                del estado[chave]
+        return estado
+
+    def _on_tick_allowed(self, win, now):
+        entrada = self._on_tick_state().get(id(win))
+        if not entrada or entrada[0] is not win:
+            return True
+        return now >= entrada[2]
+
+    def _on_tick_failed(self, win, now):
+        estado = self._on_tick_state()
+        entrada = estado.get(id(win))
+        falhas = entrada[1] + 1 if entrada and entrada[0] is win else 1
+        atraso = 0.0 if falhas <= 3 else min(
+            5.0, 0.5 * 2 ** min(falhas - 4, 4))
+        estado[id(win)] = (win, falhas, now + atraso)
+        return atraso
+
+    def _on_tick_ok(self, win):
+        self._on_tick_state().pop(id(win), None)
+
     # ==================================================================
     # API para os aplicativos
     # ==================================================================
@@ -298,23 +334,46 @@ class NuraShell(object):
             self.set_key_focus(None)
         if self.focus is win:
             self.focus = self.windows[-1] if self.windows else None
+            self._notify_focus(win.app, False)
+            if self.focus is not None:
+                self._notify_focus(self.focus.app, True)
         try:
             win.app.on_close()
         except Exception as e:
             self._log_once("on_close:%s" % getattr(win.app, "title", "app"), e)
         self.dirty = True
 
+    def _notify_focus(self, app, focused):
+        """B14: on_focus existia nos apps mas nunca era chamado."""
+        try:
+            app.on_focus(focused)
+        except Exception as e:
+            self._log_once("on_focus:%s" % getattr(app, "title", "app"), e)
+
     def focus_window(self, win):
         if win in self.windows:
             if self.key_focus is not None and self.key_focus is not win.app:
                 self.set_key_focus(None)
+            anterior = self.focus
             self.windows.remove(win)
             self.windows.append(win)
             self.focus = win
+            if anterior is not win:
+                if anterior is not None:
+                    self._notify_focus(anterior.app, False)
+                self._notify_focus(win.app, True)
         self.dirty = True
 
     def notify(self, msg, kind="info", ttl=4.0):
-        self.notices.append({"msg": msg, "kind": kind, "t": time.time()})
+        # B14: ttl era ignorado (expiracao fixa de 4 s no desenho).
+        try:
+            ttl = float(ttl)
+        except (TypeError, ValueError):
+            ttl = 4.0
+        ttl = min(60.0, max(0.5, ttl))
+        self.notices.append({"msg": msg, "kind": kind,
+                             "t": time.time(), "ttl": ttl})
+        del self.notices[:-8]      # teto: rajada nao cresce sem limite
         self.dirty = True
 
     def confirm(self, title, message, on_ok=None):
@@ -740,7 +799,8 @@ class NuraShell(object):
     def draw_notices(self, p):
         th = self.theme
         now = time.time()
-        self.notices = [n for n in self.notices if now - n["t"] < 4.0]
+        self.notices = [n for n in self.notices
+                        if now - n["t"] < n.get("ttl", 4.0)]
         y = DESK_H - th.taskbar_h - 20
         for n in self.notices:
             w = p.tw(n["msg"], th.font) + 40
@@ -806,16 +866,18 @@ class NuraShell(object):
                 p = os.path.join(base, d)
                 if not os.path.exists(os.path.join(p, "type")):
                     continue
-                if open(os.path.join(p, "type")).read().strip() != "Battery":
-                    continue
+                with open(os.path.join(p, "type")) as f:
+                    if f.read().strip() != "Battery":
+                        continue
                 out = {"name": d}
                 try:
-                    out["capacity"] = int(
-                        open(os.path.join(p, "capacity")).read().strip())
+                    with open(os.path.join(p, "capacity")) as f:
+                        out["capacity"] = int(f.read().strip())
                 except Exception:
                     out["capacity"] = None
                 try:
-                    out["status"] = open(os.path.join(p, "status")).read().strip()
+                    with open(os.path.join(p, "status")) as f:
+                        out["status"] = f.read().strip()
                 except Exception:
                     out["status"] = None
                 return out
@@ -1081,10 +1143,13 @@ class NuraShell(object):
         if int(now // 60) != int((now - dt) // 60):
             self._mark_damage((DESK_W - 466, 0, 466, 360))
             self._mark_damage((DESK_W - 340, DESK_H - 72, 340, 72))
-        if any(now - notice["t"] >= 4.0 for notice in self.notices):
+        if any(now - notice["t"] >= notice.get("ttl", 4.0)
+               for notice in self.notices):
             self._mark_damage()
         avisos_antes = len(self.notices)
         for win in list(self.windows):
+            if not self._on_tick_allowed(win, now):
+                continue    # B5: em backoff apos falhas seguidas
             origem = "on_tick:%s" % getattr(win.app, "title", "app")
             try:
                 # None preserva atualizacoes continuas de aplicativos antigos.
@@ -1093,10 +1158,13 @@ class NuraShell(object):
                     self._mark_damage((win.x - 16, win.y - 16,
                                        win.w + 32, win.h + 32))
                 self._log_clear(origem)
+                self._on_tick_ok(win)
             except Exception as e:
                 # app que falha em on_tick nao derruba o desktop, mas
-                # tambem nao some: log uma vez por app (M21).
+                # tambem nao some: log uma vez por app (M21) e
+                # backoff para nao repetir a 45 Hz (B5).
                 self._log_once(origem, e)
+                self._on_tick_failed(win, now)
         if len(self.notices) != avisos_antes:
             self._mark_damage()
         if self.reader is not None:
@@ -1331,6 +1399,42 @@ class TouchTest(object):
                th.font_small, th.dim)
 
 
+
+def _copiar_mock_legado(png, destino="/tmp/nura-shell.png"):
+    """Copia de compatibilidade do --mock para o CI (B12).
+
+    O PNG primario fica no diretorio privado 0700 do mkdtemp. Os
+    workflows atuais ainda copiam /tmp/nura-shell.png, entao gravamos
+    tambem essa copia -- mas somente criando o arquivo do zero:
+    O_CREAT|O_EXCL|O_NOFOLLOW com 0600. Se ja existir qualquer coisa
+    nesse caminho (arquivo ou symlink pre-plantado), nao seguimos nem
+    sobrescrevemos; apenas avisamos e o primario continua valido.
+    """
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    try:
+        fd = os.open(destino, flags, 0o600)
+    except OSError as exc:
+        print("[nura] aviso: copia legada %s nao gravada (%s); "
+              "use o caminho primario impresso acima" % (destino, exc),
+              file=sys.stderr)
+        return False
+    try:
+        with os.fdopen(fd, "wb") as saida, open(png, "rb") as entrada:
+            while True:
+                bloco = entrada.read(65536)
+                if not bloco:
+                    break
+                saida.write(bloco)
+    except OSError as exc:
+        print("[nura] aviso: copia legada %s falhou (%s)"
+              % (destino, exc), file=sys.stderr)
+        return False
+    print("[nura] copia legada (CI) em %s" % destino)
+    return True
+
+
 def main(argv=None):
     argv = argv if argv is not None else sys.argv[1:]
     mock = None
@@ -1339,7 +1443,7 @@ def main(argv=None):
     touch_test = False
     for a in argv:
         if a == "--mock":
-            mock = "/tmp/nura-fb.mock"
+            mock = True
         elif a == "--touch-test":
             touch_test = True
         elif a.startswith("--theme="):
@@ -1347,8 +1451,18 @@ def main(argv=None):
         elif a.startswith("--bench"):
             bench = int(a.split("=")[1]) if "=" in a else 60
 
+    mock_dir = None
     if mock:
-        with open(mock, "wb") as f:
+        # B12: diretorio privado 0700 com nomes dentro dele, em vez
+        # de /tmp/nura-fb.mock e /tmp/nura-shell.png previsiveis
+        # (symlink pre-plantado / vazamento conforme umask). A copia
+        # legada p/ o CI e criada depois, so via O_EXCL|O_NOFOLLOW
+        # (ver _copiar_mock_legado).
+        mock_dir = tempfile.mkdtemp(prefix="nura-mock-")
+        os.chmod(mock_dir, 0o700)
+        mock = os.path.join(mock_dir, "fb.mock")
+        fd = os.open(mock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as f:
             f.truncate(4352 * 1920)
 
     boot_progress = None
@@ -1416,8 +1530,11 @@ def main(argv=None):
     if mock:
         sh.update_monitor()
         sh.tick()
-        sh.surface.write_to_png("/tmp/nura-shell.png")
-        print("[nura] frame gravado em /tmp/nura-shell.png")
+        png = os.path.join(mock_dir, "nura-shell.png")
+        sh.surface.write_to_png(png)
+        os.chmod(png, 0o600)
+        print("[nura] frame gravado em %s" % png)
+        _copiar_mock_legado(png)
         return 0
 
     # --- laco principal no aparelho ---
