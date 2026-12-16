@@ -1,0 +1,35 @@
+#!/usr/bin/python3 -IB
+"""Helper estreito de carga: tomada|desligar via broker (A2).
+
+Chamado pelo desktop como: sudo -n /usr/bin/nura-charge-control tomada
+O sudoers so libera estes dois argumentos. Sem shell; quem comanda
+o hardware e o broker, apos validar peercred e estado (A12: estado
+desconhecido nunca liga). Broker ausente = falha fechada.
+"""
+import os
+import socket
+import sys
+
+SOCKET_PATH = os.environ.get("NURA_POWER_SOCKET", "/run/nura/power.sock")
+
+
+def main():
+    if len(sys.argv) != 2 or sys.argv[1] not in ("tomada", "desligar"):
+        print("uso: nura-charge-control tomada|desligar", file=sys.stderr)
+        return 2
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(4)
+            sock.connect(SOCKET_PATH)
+            sock.sendall(("charge %s\n" % sys.argv[1]).encode("ascii"))
+            reply = sock.recv(256).decode("ascii", "replace").strip()
+    except OSError as exc:
+        print("broker de energia indisponivel: %s" % exc, file=sys.stderr)
+        return 1
+    if not reply.startswith("ok"):
+        print(reply or "sem resposta do broker", file=sys.stderr)
+        return 1
+    return 0
+
+
+raise SystemExit(main())
