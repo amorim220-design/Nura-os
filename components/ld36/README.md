@@ -119,3 +119,5 @@ imagem/áudio na TV, restauração do perfil USB ao parar e temperatura
 em sessão longa. Testes em simulação: `test_ld36_service.py` e
 `device/nx591j/tests/test_ld36_button.py`.
 
+
+<!-- CI reexecucao: validacao do runner Alpine ARM64. -->
