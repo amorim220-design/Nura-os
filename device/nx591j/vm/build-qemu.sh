@@ -5,13 +5,18 @@ source_dir=$(cd "$(dirname "$0")/.." && pwd)
 out="$PWD/nura-vm"
 work=$(mktemp -d)
 mkdir -p "$out"
-trap 'if [[ -n ${pid:-} ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi; rm -rf "$work"' EXIT
+kvm_acl_user=
+trap 'if [[ -n ${pid:-} ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi; if [[ -n ${kvm_acl_user:-} ]]; then sudo setfacl -x "u:$kvm_acl_user" /dev/kvm 2>/dev/null || true; fi; rm -rf "$work"' EXIT
 cd "$work"
 
 base_url=https://cloud-images.ubuntu.com/noble/current
 base=noble-server-cloudimg-amd64.img
-curl -fsSLo "$base" "$base_url/$base"
-curl -fsSLo SHA256SUMS "$base_url/SHA256SUMS"
+# B10: HTTPS forcado (sem downgrade p/ http em redirect). O SHA256
+# vem da mesma origem; verificar a assinatura GPG (SHA256SUMS.gpg)
+# com a chave da Canonical e o passo recomendado em
+# docs/SUPPLY-CHAIN.md (residuo: chave nao importada neste script).
+curl --proto '=https' --tlsv1.2 -fsSLo "$base" "$base_url/$base"
+curl --proto '=https' --tlsv1.2 -fsSLo SHA256SUMS "$base_url/SHA256SUMS"
 grep -E "[ *]$base$" SHA256SUMS | sha256sum --check
 qemu-img create -f qcow2 -F qcow2 -b "$work/$base" work.qcow2
 qemu-img resize work.qcow2 8G
@@ -158,8 +163,17 @@ EOF
 genisoimage -quiet -output seed.iso -volid cidata -joliet -rock user-data meta-data nura.tgz
 
 accel=(-accel tcg -cpu max)
-if [[ -c /dev/kvm ]] && sudo chmod a+rw /dev/kvm; then
+# B11: nunca chmod a+rw (KVM gravavel por qualquer usuario local ate
+# o reboot). Acesso normal e pelo grupo kvm; fora da CI, concede ACL
+# so para este usuario e reverte no trap de saida.
+if [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]; then
   accel=(-accel kvm -cpu host)
+elif [[ -c /dev/kvm ]] && command -v setfacl >/dev/null 2>&1 \
+    && sudo setfacl -m "u:$(id -un):rw" /dev/kvm; then
+  kvm_acl_user=$(id -un)
+  accel=(-accel kvm -cpu host)
+else
+  echo "Sem acesso a /dev/kvm (grupo kvm?); usando emulacao TCG." >&2
 fi
 qemu-system-x86_64 "${accel[@]}" -m 3072 -smp 4 -machine q35 \
   -drive "if=pflash,format=raw,readonly=on,file=$out/OVMF_CODE_4M.fd" \

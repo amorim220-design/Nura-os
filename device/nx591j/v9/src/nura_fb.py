@@ -340,11 +340,6 @@ class Framebuffer(object):
             bytearray(src), cairo.FORMAT_ARGB32, src_w, src_h, src_w * 4)
         self.present(surf, rotation=rotation)
 
-    def blit(self, src, src_w, src_h):
-        """Escreve sem rotacionar (modo retrato)."""
-        self._ensure_open()
-        surf = cairo.ImageSurface.create_for_data(
-            bytearray(src), cairo.FORMAT_ARGB32, src_w, src_h, src_w * 4)
-        self.stage_ctx.set_source_surface(surf, 0, 0)
-        self.stage_ctx.paint()
-        self._copy_stage()
+    # B14: `blit()` (sem rotacao) removido: nenhum chamador
+    # no repo; caminho normal e present(), legado e
+    # blit_rotated() acima.

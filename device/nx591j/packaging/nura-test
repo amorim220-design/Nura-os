@@ -66,7 +66,7 @@ restore_services() {
     fi
 }
 trap restore_services EXIT
-trap 'exit 1' HUP INT TERM
+trap 'exit 1' HUP INT QUIT TERM
 
 if [ -d /run/systemd/system ] && command -v /usr/bin/systemctl >/dev/null 2>&1; then
     for unit in nxgui.service nxkb.service buffyboard.service; do
@@ -108,8 +108,16 @@ set_vt_mode "$vt" 1  # KD_GRAPHICS
 # O teclado antigo pode sumir junto com o terminal que iniciou o teste.
 # A sessao temporaria fica em outra unidade e encerra sozinha.
 rc=0
+# B14: -I (isolado: ignora PYTHON* e o diretorio corrente no
+# sys.path) e ambiente minimo -- sem herdar o ambiente de root do
+# sudo (LD_PRELOAD/PYTHONPATH etc. nao vazam para a sessao).
+home=$(getent passwd "$user" 2>/dev/null | cut -d: -f6)
+[ -n "$home" ] || home="/home/$user"
 /usr/bin/timeout -k 5 720 /usr/bin/runuser -u "$user" -- \
-    /usr/bin/python3 -B /usr/share/nura/src/nura_shell.py || rc=$?
+    /usr/bin/env -i \
+    PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    HOME="$home" USER="$user" LOGNAME="$user" TERM="${TERM:-linux}" \
+    /usr/bin/python3 -IB /usr/share/nura/src/nura_shell.py || rc=$?
 case $rc in
     0|124|137) exit 0 ;;
     *) exit "$rc" ;;

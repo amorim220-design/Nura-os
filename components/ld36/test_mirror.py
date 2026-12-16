@@ -61,24 +61,37 @@ class Dongle(unittest.TestCase):
         self.assertRaises(TimeoutError, self.m.video, CONFIG, 1)
         self.assertRaises(TimeoutError, self.m.receive, PING)
 
+    def fresh(self, phase='ping'):
+        # B7: a ProtocolError closes the session, so each bad input
+        # gets its own Mirror driven to the phase under test.
+        self.now = 0
+        self.m = Mirror(0x2DBA4BA6, lambda: self.now)
+        if phase in ('sync', 'ack', 'star', 'streaming'):
+            self.m.receive(PING)
+        if phase in ('ack', 'star', 'streaming'):
+            self.m.receive(SYNC)
+        if phase in ('star', 'streaming'):
+            self.m.receive(ACK)
+        if phase == 'streaming':
+            self.m.receive(STAR)
+        return self.m
+
     def test_bad_input(self):
-        self.assertRaises(ProtocolError, self.m.receive, SYNC)
-        self.assertRaises(ProtocolError, self.m.video, CONFIG, 1)
-        self.m.receive(PING)
+        self.assertRaises(ProtocolError, self.fresh().receive, SYNC)
+        self.assertRaises(ProtocolError, self.fresh().video, CONFIG, 1)
         for raw in (SYNC[:-1], SYNC+SYNC, SYNC[:-1]+b'1', SYNC[:16]+b'\x01'+SYNC[17:], STAR):
-            self.assertRaises(ProtocolError, self.m.receive, raw)
-        self.m.receive(SYNC)
+            self.assertRaises(ProtocolError, self.fresh('sync').receive, raw)
         for raw in (ACK[:16]+bytes(8), ACK[:21]+bytes(3), STAR):
-            self.assertRaises(ProtocolError, self.m.receive, raw)
-        self.m.receive(ACK)
-        self.assertRaises(ProtocolError, self.m.receive, STAR[:20]+bytes(12))
+            self.assertRaises(ProtocolError, self.fresh('ack').receive, raw)
+        self.assertRaises(ProtocolError, self.fresh('star').receive, STAR[:20]+bytes(12))
 
     def test_nal_order(self):
-        self.handshake()
         for bad in (b'', IDR, PFRAME, CONFIG[6:], CONFIG+PFRAME, CONFIG[:4]+CONFIG,
                     CONFIG+bytes(MAX_PACKET), CONFIG+b'\0\0\1'):
-            self.assertRaises(ProtocolError, self.m.video, bad, 0)
-        self.assertRaises(ProtocolError, self.m.video, CONFIG, 0, 5)
+            self.assertRaises(ProtocolError, self.fresh('streaming').video, bad, 0)
+        self.assertRaises(ProtocolError, self.fresh('streaming').video, CONFIG, 0, 5)
+        self.fresh()
+        self.handshake()
         self.assertEqual(self.m.video(CONFIG+IDR, 1)[32:], CONFIG+IDR)
 
 

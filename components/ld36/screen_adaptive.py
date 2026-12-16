@@ -316,7 +316,19 @@ class FrameGate:
         return False
 
 
-def run(count, pipe):
+def _display_name(display=None, environ=None):
+    """Local X display to capture (B8): explicit arg, else
+    LD36_DISPLAY, else ':0'. Remote displays are refused: capture
+    must stay on the device's own X server."""
+    environ = os.environ if environ is None else environ
+    name = display or environ.get('LD36_DISPLAY') or ':0'
+    if not (isinstance(name, str) and name.startswith(':')
+            and name[1:].replace('.', '', 1).isdigit()):
+        raise RuntimeError('LD36_DISPLAY must be a local display like :0')
+    return name.encode('ascii')
+
+
+def run(count, pipe, display=None):
     continuous = count == 0 and pipe and os.environ.get('LD36_CONTROL') == '1'
     if os.geteuid() == 0 or not (continuous or 1 <= count <= 360):
         raise RuntimeError('invalid capture mode')
@@ -325,7 +337,7 @@ def run(count, pipe):
     x = c.CDLL('libX11.so.6')
     scale = bind(c.CDLL('libyuv.so'), 'ARGBScale', I, P, I, I, I, P, I, I, I, I)
     convert = bind(c.CDLL('libyuv.so'), 'ARGBToI420', I, P, I, P, I, P, I, P, I, I, I)
-    d = bind(x, 'XOpenDisplay', P, S)(b':0')
+    d = bind(x, 'XOpenDisplay', P, S)(_display_name(display))
     if not d:
         raise RuntimeError('no display')
     root = bind(x, 'XDefaultRootWindow', L, P)(d)

@@ -46,7 +46,12 @@ class Splash(object):
 
     def __init__(self, dirs=None, fps=30, loop=True):
         self.dir, self.files = find_frame_dir(dirs)
-        self.fps = fps
+        # B14: fps<=0 dividia por zero em play(); teto evita busy loop.
+        try:
+            fps = int(fps)
+        except (TypeError, ValueError):
+            fps = 30
+        self.fps = min(120, max(1, fps))
         self.loop = loop
         self.surface = None
         self.ctx = None
@@ -251,11 +256,11 @@ class Splash(object):
         """Toca a animacao no framebuffer. Devolve o numero de frames."""
         self.surface_for()
         dt = 1.0 / self.fps
-        t0 = time.time()
+        t0 = time.monotonic()
         n = 0
         limit = frames if frames is not None else duration
         while True:
-            t = time.time() - t0
+            t = time.monotonic() - t0
             if self.has_frames():
                 idx = self._next_index % len(self.files)
                 self.draw_frame(idx)
@@ -276,23 +281,25 @@ class Splash(object):
                     break
             else:
                 break
-            time.sleep(dt)
+            # B14: dorme so o restante do frame (sleep fixo somava
+            # o tempo de desenho e atrasava a animacao).
+            time.sleep(max(0.0, dt - (time.monotonic() - t0 - t)))
         return n
 
     def play_once_procedural(self, fb, duration=3.5):
         """Modo procedural completo (sem frames em disco)."""
         self.surface_for()
         dt = 1.0 / self.fps
-        t0 = time.time()
+        t0 = time.monotonic()
         n = 0
         while True:
-            t = time.time() - t0
+            t = time.monotonic() - t0
             self.draw_procedural(t)
             fb.present(self.surface, rotation=90)
             n += 1
             if t >= duration:
                 break
-            time.sleep(dt)
+            time.sleep(max(0.0, dt - (time.monotonic() - t0 - t)))
         return n
 
 

@@ -799,6 +799,8 @@ class AuthTest(unittest.TestCase):
         m = self.session()
         with self.assertRaises(ProtocolError):
             m.receive(self.STAR)                        # STAR before AUTH
+        self.assertEqual(m.phase, 'closed')             # B7: terminal
+        m = self.session()
         self.assertEqual(m.receive(self.answer_packet()), [])
         self.assertTrue(m.authenticated)
         m.receive(self.STAR)
@@ -849,6 +851,246 @@ class AuthTest(unittest.TestCase):
             self.assertTrue(ld36_auth.revoke(path))
             with self.assertRaises(ld36_auth.AuthError):
                 ld36_auth.load(path)
+
+class LowLd36Test(unittest.TestCase):
+    """B6-B9 (auditoria 16/12/2026, achados baixos do LD36)."""
+    PING = bytes(4)
+    SYNC = bytes.fromhex("19000000 434e5953 3412a5a5 00000000 0200 0410 042d d118 00")
+    ACK = bytes.fromhex("18000000 5f505041 3412a5a5 00000000 04000000 03810000")
+    STAR = bytes.fromhex("20000000 5252494d 3412a5a5 00000000 52415453 0005 d002 00127a00 1e00 0000")
+    CONFIG = bytes.fromhex("00000001 6742 00000001 6811")
+
+    def streaming(self, now):
+        m = Mirror(0x2DBA4BA6, lambda: now[0])
+        for raw in (self.PING, self.SYNC, self.ACK, self.STAR):
+            m.receive(raw)
+        self.assertEqual(m.phase, 'streaming')
+        return m
+
+    # B6: sink environment / identity / stop tolerance
+    def test_sink_env_is_minimal_allowlist(self):
+        import chromium_audio
+        hostile = {'LD_PRELOAD': '/tmp/evil.so', 'SSH_AUTH_SOCK': '/tmp/s',
+                   'ALSA_CONFIG_PATH': '/etc/alsa.conf',
+                   'DBUS_SYSTEM_BUS_ADDRESS': 'unix:path=/run/dbus',
+                   'HOME': '/root', 'PATH': '/tmp/evil'}
+        for module in (audio, chromium_audio):
+            env = module._child_env('/app/client', hostile)
+            self.assertEqual(env['HOME'], '/app/client')
+            self.assertEqual(env['PATH'], '/usr/bin:/bin')
+            self.assertEqual(env['ALSA_CONFIG_PATH'], '/etc/alsa.conf')
+            self.assertEqual(env['DBUS_SYSTEM_BUS_ADDRESS'],
+                             'unix:path=/run/dbus')
+            self.assertNotIn('LD_PRELOAD', env)
+            self.assertNotIn('SSH_AUTH_SOCK', env)
+
+    def test_sink_identity_opt_in_and_validated(self):
+        import chromium_audio
+        for module in (audio, chromium_audio):
+            self.assertEqual(module._sink_identity({}, euid=0), {})
+            self.assertEqual(
+                module._sink_identity(
+                    {'LD36_SINK_UID': '1001', 'LD36_SINK_GID': '1001'},
+                    euid=0),
+                {'user': 1001, 'group': 1001, 'extra_groups': []})
+            for bad in ({'LD36_SINK_UID': '1001'},
+                        {'LD36_SINK_UID': '0', 'LD36_SINK_GID': '0'},
+                        {'LD36_SINK_UID': 'x', 'LD36_SINK_GID': '1'}):
+                with self.assertRaises(ValueError):
+                    module._sink_identity(bad, euid=0)
+            # Unprivileged service cannot drop to another uid.
+            with self.assertRaises(ValueError):
+                module._sink_identity(
+                    {'LD36_SINK_UID': '1001', 'LD36_SINK_GID': '1001'},
+                    euid=1000)
+
+    def test_relay_sink_gets_minimal_env_and_identity(self):
+        import chromium_audio
+        for module in (audio, chromium_audio):
+            with tempfile.TemporaryDirectory() as td:
+                app = Path(td)
+                (app / 'client').mkdir()
+                source, sink = Mock(), Mock()
+                source.stdout = Mock()
+                sink_uid = os.geteuid() or 1001  # root may drop to any
+                env = {'LD_PRELOAD': '/tmp/evil.so',
+                       'LD36_SINK_UID': str(sink_uid),
+                       'LD36_SINK_GID': str(os.getegid() or 1001)}
+                with patch.dict(os.environ, env, clear=False), \
+                     patch.object(module.sp, 'Popen',
+                                  side_effect=[source, sink]) as popen:
+                    children = module.relay(app, 1000, 1000)
+                sink_kwargs = popen.call_args_list[1].kwargs
+                self.assertNotIn('LD_PRELOAD', sink_kwargs['env'])
+                self.assertEqual(sink_kwargs['env']['PATH'], '/usr/bin:/bin')
+                self.assertEqual(sink_kwargs['user'], sink_uid)
+                self.assertEqual(sink_kwargs['extra_groups'], [])
+                source.poll.return_value = sink.poll.return_value = 0
+                module.stop(children)
+
+    def test_stop_tolerant_per_process(self):
+        import chromium_audio
+        for module in (audio, chromium_audio):
+            broken, healthy = Mock(), Mock()
+            broken.poll.side_effect = RuntimeError('gone')
+            broken.wait.side_effect = RuntimeError('gone')
+            broken.kill.side_effect = RuntimeError('gone')
+            healthy.poll.return_value = None
+            self.assertEqual(module.stop([None, broken, healthy]), ())
+            healthy.kill.assert_called_once()  # broken one did not block
+
+    # B7: Mirror closes on ProtocolError, border types, post-STAR
+    def test_mirror_closes_after_protocol_error(self):
+        now = [0.0]
+        m = self.streaming(now)
+        with self.assertRaises(ProtocolError):
+            m.receive(self.SYNC)  # non-PING after STAR: no renegotiation
+        self.assertEqual(m.phase, 'closed')
+        with self.assertRaises(TimeoutError):
+            m.receive(self.PING)
+        m = Mirror(1, lambda: 0)
+        with self.assertRaises(ProtocolError):
+            m.receive(b'\x10\0\0\0' + bytes(12))
+        self.assertEqual(m.phase, 'closed')
+
+    def test_mirror_border_types(self):
+        for bad_magic in ('1', -1, 2**32, True, 1.5):
+            with self.assertRaises(ProtocolError):
+                Mirror(bad_magic, lambda: 0)
+        with self.assertRaises(ProtocolError):
+            Mirror(1, clock=42)
+        now = [0.0]
+        m = self.streaming(now)
+        for bad in ('ping', 1234, None):
+            mm = self.streaming(now)
+            with self.assertRaises(ProtocolError):
+                mm.receive(bad)
+            self.assertEqual(mm.phase, 'closed')
+        # bytes-like is accepted and normalized
+        self.assertEqual(m.receive(bytearray(self.PING)), [self.PING])
+        for kwargs in (dict(timestamp_ms='1'), dict(timestamp_ms=-1),
+                       dict(timestamp_ms=0, angle=90.0),
+                       dict(timestamp_ms=True)):
+            mm = self.streaming(now)
+            with self.assertRaises(ProtocolError):
+                mm.video(self.CONFIG, **kwargs)
+            self.assertEqual(mm.phase, 'closed')
+
+    def test_stream_border_types(self):
+        from aoa import AOA, simulate_start
+        from stream import Stream
+        def new_stream():
+            a = AOA()
+            simulate_start(a)
+            a.confirm_reenumeration(0x18d1, 0x2d00, configuration=1,
+                                    bulk_in=0x81, bulk_out=2)
+            return Stream(a, clock=lambda: 0)
+        s = new_stream()
+        with self.assertRaises(ProtocolError):
+            s.feed('ping')
+        self.assertTrue(s.closed)
+        s = new_stream()
+        with self.assertRaises(ProtocolError):
+            s.write_once(42)
+        self.assertTrue(s.closed)
+        with self.assertRaises(ProtocolError):
+            Stream(object())
+
+    # B8: parametrized socket/display, shared button helper
+    def test_request_socket_path_parametrized(self):
+        import tv_control
+        import chromium_audio_button
+        with tempfile.TemporaryDirectory() as td:
+            path = str(Path(td) / 'toggle.sock')
+            server = socket.socket(socket.AF_UNIX)
+            server.bind(path)
+            server.listen(1)
+            def serve_once():
+                conn, _ = server.accept()
+                with conn:
+                    conn.recv(32)
+                    conn.sendall(b'idle')
+            thread = threading.Thread(target=serve_once, daemon=True)
+            thread.start()
+            self.assertEqual(tv_control.request('status', path), 'idle')
+            thread.join(timeout=2)
+            server.close()
+            self.assertEqual(tv_control.DEFAULT_SOCKET,
+                             '/run/nura/ld36-live.sock')
+            self.assertEqual(
+                chromium_audio_button.request('status', path), 'offline')
+
+    def test_display_parametrized_local_only(self):
+        for module in (screen_source, screen_adaptive):
+            self.assertEqual(module._display_name(None, {}), b':0')
+            self.assertEqual(
+                module._display_name(None, {'LD36_DISPLAY': ':1'}), b':1')
+            self.assertEqual(module._display_name(':2.0', {}), b':2.0')
+            for bad in ('host:0', ':0; rm', '', '0'):
+                if bad == '':
+                    continue  # empty falls back to :0
+                with self.assertRaises(RuntimeError):
+                    module._display_name(bad, {})
+
+    def test_buttons_share_x11_helper(self):
+        import chromium_audio_button
+        import tv_control
+        import x11_button
+        for module in (tv_control, chromium_audio_button, tv_combined):
+            source = Path(module.__file__).read_text()
+            self.assertIn('from x11_button import floating_button', source)
+            self.assertNotIn('cairo_xlib_surface_create', source)
+        with self.assertRaises(ValueError):
+            x11_button.floating_button(
+                labels={}, get_state=lambda: 'idle',
+                action_for=lambda s: 'status', on_action=lambda c: None,
+                title_for=lambda s, t: t, subtitle_for=lambda s: '',
+                display='host:0')
+
+    # B9: PING rate limit without killing, Expose coalescing
+    def test_ping_flood_coalesced_session_alive(self):
+        now = [0.0]
+        m = self.streaming(now)
+        replies = sum(len(m.receive(self.PING)) for _ in range(200))
+        self.assertLessEqual(replies, Mirror.PING_BURST)
+        self.assertEqual(m.phase, 'streaming')  # not killed
+        now[0] += 1.0  # bucket refills at PING_RATE/s
+        replies = sum(len(m.receive(self.PING)) for _ in range(200))
+        self.assertGreaterEqual(replies, 1)
+        self.assertLessEqual(replies, int(Mirror.PING_RATE) + 1)
+        self.assertEqual(m.phase, 'streaming')
+        # Video still flows after the flood.
+        self.assertTrue(m.video(self.CONFIG, 1))
+
+    def test_stream_ping_flood_bounded(self):
+        from aoa import AOA, simulate_start
+        from stream import Stream
+        a = AOA()
+        simulate_start(a)
+        a.confirm_reenumeration(0x18d1, 0x2d00, configuration=1,
+                                bulk_in=0x81, bulk_out=2)
+        s = Stream(a, magic=123, clock=lambda: 0)
+        s.feed(self.PING + self.SYNC + self.ACK + self.STAR)
+        s.feed(self.PING * 5000)  # one coalesced flood chunk
+        self.assertFalse(s.closed)
+        self.assertLessEqual(len(s.tx), 128)
+        self.assertLessEqual(s.pending, Stream.LIMIT)
+        for _ in range(20):
+            s.tick()  # capped drains finish without error
+        self.assertFalse(s.closed)
+        self.assertFalse(s.rx)
+
+    def test_expose_coalesced(self):
+        import x11_button
+        events = [(12, None)] * 50 + [(4, 'press'), (12, None),
+                                      (5, 'release')]
+        expose, others = x11_button.coalesce_events(events)
+        self.assertTrue(expose)
+        self.assertEqual(others, [(4, 'press'), (5, 'release')])
+        expose, others = x11_button.coalesce_events([(4, 'press')])
+        self.assertFalse(expose)
+        self.assertEqual(others, [(4, 'press')])
+
 
 if __name__=='__main__':
     unittest.main()

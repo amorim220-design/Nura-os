@@ -1,4 +1,13 @@
-"""NURA LD36 Mirror v2. Pure packet handling, no device or network access."""
+"""NURA LD36 Mirror v2. Pure packet handling, no device or network access.
+
+Session phases: ping -> sync -> ack -> [auth] -> star -> streaming.
+After STAR (streaming) the only receiver message defined by the wire
+format is the 4-byte zero PING heartbeat, answered with the same 4
+bytes. There is no renegotiation or control channel after STAR: any
+other packet in streaming is a ProtocolError and closes the session
+(B7). Every ProtocolError closes the session; create a new Mirror for
+a new attachment instead of reusing a failed one.
+"""
 import re
 import secrets
 import struct
@@ -23,11 +32,34 @@ class ProtocolError(ValueError):
     pass
 
 
+def _is_int(value):
+    return type(value) is int  # bool is not an int at this border
+
+
 class Mirror:
-    """One session per attachment. Serialize all calls and outgoing packets."""
+    """One session per attachment. Serialize all calls and outgoing packets.
+
+    PING replies are rate-limited with a token bucket (burst 8,
+    refill 4/s): excess heartbeats still prove liveness and keep the
+    session open, they just get no echo, so a PING flood cannot make
+    us flood back or fill the TX queue (B9).
+    """
+    PING_BURST = 8
+    PING_RATE = 4.0  # replies per second
+
     def __init__(self, magic=None, clock=time.monotonic, authenticator=None):
+        if magic is not None and not (_is_int(magic) and 0 <= magic < 2**32):
+            raise ProtocolError("magic must be a 32-bit int")
+        if not callable(clock):
+            raise ProtocolError("clock must be callable")
+        if authenticator is not None and not (
+                callable(getattr(authenticator, "challenge_payload", None))
+                and callable(getattr(authenticator, "verify", None))):
+            raise ProtocolError("authenticator lacks challenge/verify")
         self.magic = secrets.randbits(32) if magic is None else magic
         self.clock = clock
+        self._ping_tokens = float(self.PING_BURST)
+        self._ping_refill_at = None
         # A7: when set, STAR/streaming require a paired receiver to
         # answer the AUTH challenge; None keeps the legacy flow.
         self.authenticator = authenticator
@@ -51,6 +83,23 @@ class Mirror:
             raise TimeoutError("LD36 session closed")
         return now
 
+    def _fail(self, reason):
+        """Protocol errors are terminal for this session (B7)."""
+        self.phase = "closed"
+        raise ProtocolError(reason)
+
+    def _ping_reply(self, now):
+        if self._ping_refill_at is None:
+            self._ping_refill_at = now
+        elapsed = max(0.0, now - self._ping_refill_at)
+        self._ping_refill_at = now
+        self._ping_tokens = min(float(self.PING_BURST),
+                                self._ping_tokens + elapsed * self.PING_RATE)
+        if self._ping_tokens < 1:
+            return []  # coalesced: liveness noted, no echo (B9)
+        self._ping_tokens -= 1
+        return [PING]
+
     def poll(self):
         """Call regularly even without input. Never produces bursts on late polls."""
         now = self._check()
@@ -64,22 +113,29 @@ class Mirror:
         return []
 
     def receive(self, raw):
-        """Consume exactly one complete packet. Discard session on protocol error."""
+        """Consume exactly one complete packet.
+
+        Types are validated at the border (B7): bytes-like only.
+        Any ProtocolError closes the session.
+        """
         now = self._check()
+        if not isinstance(raw, (bytes, bytearray, memoryview)):
+            self._fail("packet must be bytes-like")
+        raw = bytes(raw)
         if raw == PING:
             if self.phase == "ping":
                 self.phase = "sync"
             self.last_rx = now
-            return [PING]
+            return self._ping_reply(now)
         if not 16 <= len(raw) <= MAX_PACKET:
-            raise ProtocolError("invalid packet size")
+            self._fail("invalid packet size")
         size, channel, peer, _ = HEADER.unpack_from(raw)
         if size != len(raw):
-            raise ProtocolError("length mismatch")
+            self._fail("length mismatch")
         if self.phase == "sync" and channel == b"CNYS" and size == 25:
             version, _, _, _, metadata = struct.unpack_from("<4HB", raw, 16)
             if version != 2 or metadata:
-                raise ProtocolError("unsupported SYNC")
+                self._fail("unsupported SYNC")
             reply = self._packet(b"CNYS", struct.pack("<4HI", 2, 0, 1, 1, 0), peer)
             self.phase, self.retry_at, self.attempts = "ack", now + 1, 1
             out = [reply, self._sync_control()]
@@ -87,7 +143,7 @@ class Mirror:
             n, length, msg = struct.unpack_from("<IBB", raw, 16)
             # Kit ACK counts type + payload; observed MSG_SYNC counts payload.
             if n != size - 20 or length not in (n - 1, n - 2) or msg != 0x81:
-                raise ProtocolError("invalid MSG_SYNC ack")
+                self._fail("invalid MSG_SYNC ack")
             if self.authenticator is not None:
                 self.phase = "auth"
                 out = [self._packet(b"AUTH",
@@ -113,13 +169,13 @@ class Mirror:
             # Local admission limits, not claims about the hardware encoder.
             if not (0 < w <= 1920 and 0 < h <= 1920 and w*h <= 1920*1080
                     and 0 < bitrate <= 40_000_000 and fps <= 60):
-                raise ProtocolError("unsupported STAR profile")
+                self._fail("unsupported STAR profile")
             reply = struct.pack("<4sHHIHHIIBBHI", b"RATS", w, h, bitrate,
                                 1920, 1080, 0, 0, 0, 2, 16, 48000)
             self.mode, self.phase = Mode(w, h, bitrate, fps), "streaming"
             out = [self._packet(b"RRIM", reply)]
         else:
-            raise ProtocolError("unexpected packet during " + self.phase)
+            self._fail("unexpected packet during " + self.phase)
         self.last_rx = now
         return out
 
@@ -127,33 +183,39 @@ class Mirror:
         """Frame one Annex-B encoder buffer. Does not decode the bitstream."""
         self._check()
         if self.phase != "streaming":
-            raise ProtocolError("STAR required")
-        if angle not in (0, 90, 180, 270) or not 5 <= len(annex_b) <= MAX_PACKET - 32:
-            raise ProtocolError("invalid angle or buffer size")
+            self._fail("STAR required")
+        if not isinstance(annex_b, (bytes, bytearray, memoryview)):
+            self._fail("frame must be bytes-like")
+        annex_b = bytes(annex_b)
+        if not _is_int(timestamp_ms) or timestamp_ms < 0:
+            self._fail("timestamp_ms must be a non-negative int")
+        if not _is_int(angle) or angle not in (0, 90, 180, 270) \
+                or not 5 <= len(annex_b) <= MAX_PACKET - 32:
+            self._fail("invalid angle or buffer size")
         if not annex_b.startswith(b"\0\0\0\1"):
-            raise ProtocolError("four-byte Annex-B start required")
+            self._fail("four-byte Annex-B start required")
         state = self.video_phase
         pos = 0
         for match in START_CODE.finditer(annex_b):
             if (pos and match.start() <= pos) or match.end() >= len(annex_b):
-                raise ProtocolError("empty NAL")
+                self._fail("empty NAL")
             pos = match.end()
             header = annex_b[pos]
             kind = header & 31
             if header & 128 or kind not in (1, 5, 6, 7, 8, 9, 12):
-                raise ProtocolError("unsupported NAL")
+                self._fail("unsupported NAL")
             if kind == 7:
                 state = "pps"
             elif kind == 8:
                 if state == "sps":
-                    raise ProtocolError("SPS required")
+                    self._fail("SPS required")
                 state = "idr"
             elif kind == 5:
                 if state not in ("idr", "ready"):
-                    raise ProtocolError("SPS/PPS required")
+                    self._fail("SPS/PPS required")
                 state = "ready"
             elif kind == 1 and state != "ready":
-                raise ProtocolError("IDR required")
+                self._fail("IDR required")
         payload = struct.pack("<4sIII", b"TADV", timestamp_ms & 0xffffffff, angle, len(annex_b))
         packet = self._packet(b"RRIM", payload + annex_b)
         self.video_phase = state

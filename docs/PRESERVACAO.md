@@ -2,7 +2,7 @@
 
 ## Área pública
 
-Esta branch guarda fontes selecionadas, testes, documentação e o histórico de decisões. O arquivo SHA256SUMS cobre as fontes novas em device/nx591j/v9 e components/ld36. Para atualizar, use uma branch de trabalho e adicione apenas arquivos revisados. Confira o diff preparado e rode os testes afetados. Registre a data, o modelo e a diferença entre simulação e observação física.
+Esta branch guarda fontes selecionadas, testes, documentação e o histórico de decisões. O arquivo SHA256SUMS cobre as fontes novas em device/nx591j/v9, components/ld36, device/nx591j/packaging e device/nx591j/vm (ver docs/SUPPLY-CHAIN.md). Para atualizar, use uma branch de trabalho e adicione apenas arquivos revisados. Confira o diff preparado e rode os testes afetados. Registre a data, o modelo e a diferença entre simulação e observação física.
 
 ## Cópia privada
 

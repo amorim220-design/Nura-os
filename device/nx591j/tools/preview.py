@@ -11,6 +11,7 @@ uso:  python3 preview.py [--out arquivo.png] [--bench N]
 
 import os
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -20,13 +21,21 @@ import cairo  # noqa: E402
 
 from nura_shell import NuraShell, DESK_W, DESK_H  # noqa: E402
 
-MOCK = "/tmp/nura-preview.mock"
 STRIDE = 4352
+
+
+def novo_mock():
+    """B12: mock em arquivo imprevisivel O_EXCL 0600."""
+    fd, path = tempfile.mkstemp(prefix="nura-preview-", suffix=".mock")
+    with os.fdopen(fd, "wb") as f:
+        f.truncate(STRIDE * 1920)
+    return path
 
 
 def dump_mock_png(mock_path, out_png):
     """Joga no PNG o conteudo cru do framebuffer (retrato)."""
-    data = open(mock_path, "rb").read()
+    with open(mock_path, "rb") as f:
+        data = f.read()
     w, h = 1080, 1920
     surf = cairo.ImageSurface(cairo.FORMAT_RGB24, w, h)
     sstride = surf.get_stride()
@@ -53,10 +62,8 @@ def main():
         if a == "--bench" and i + 1 < len(args):
             bench = int(args[i + 1])
 
-    with open(MOCK, "wb") as f:
-        f.truncate(STRIDE * 1920)
-
-    sh = NuraShell(mock=MOCK)
+    mock = novo_mock()
+    sh = NuraShell(mock=mock)
     sh.menu_open = True
     sh.selected = 1
 
@@ -70,8 +77,9 @@ def main():
 
     sh.surface.write_to_png(out)
     print("[preview] area de trabalho -> %s" % out)
-    dump_mock_png(MOCK, out.rsplit(".", 1)[0] + "-fb.png")
+    dump_mock_png(mock, out.rsplit(".", 1)[0] + "-fb.png")
     sh.fb.close()
+    os.unlink(mock)
 
 
 if __name__ == "__main__":
