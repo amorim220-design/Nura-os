@@ -12,6 +12,9 @@ export default defineConfig(() => {
       },
     },
     server: {
+      // B13: dev server so em loopback (expor na LAN e opt-in
+      // explicito via --host na linha de comando).
+      host: '127.0.0.1',
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',

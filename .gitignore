@@ -25,3 +25,21 @@ credentials*.json
 .codex-attachments/
 **/flash-*.json
 **/private-backups/
+
+# B13: chaves/credenciais/historicos sem extensao conhecida
+id_rsa
+id_rsa.*
+id_ed25519
+id_ed25519.*
+id_ecdsa
+id_ecdsa.*
+*.ovpn
+wpa_supplicant.conf
+.bash_history
+.zsh_history
+.python_history
+.npmrc
+.netrc
+*.kdbx
+__pycache__/
+*.py[cod]
