@@ -21,21 +21,32 @@ Fatos verificados por foto do terminal, build anterior às correções:
   exige root. Resultado prático: **o dono do aparelho não tem caminho
   de administração local** — não consegue instalar a própria atualização.
 
-### Achado de auditoria: su/PAM (novo, 2026-12-16)
+### Achado de auditoria: su/PAM — causa confirmada (2026-12-16)
 
-- Evidência: mensagem acima, reproduzida no terminal do aparelho;
-  sudo estreito funciona (helpers respondem), logo sudo+PAM de sessão
-  não estão totalmente mortos.
-- Hipótese (não fechada): a mesma falha de PAM pode explicar o sshd
-  recusar a chave pública em `/home/dev/.ssh/authorized_keys` com
-  dono/permissões corretos — por exemplo conta sem entrada válida em
-  `/etc/shadow`, PAM de `su`/`sshd` apontando módulo ausente, ou
-  configuração gerada do sshd (`/run/nura/ssh/sshd_config`) com outro
-  `AuthorizedKeysFile`. Não mexer em PAM/sshd sem evidência.
-- Coleta necessária (somente leitura, como `dev`, retorno por foto):
-  `ls -l /etc/shadow /etc/passwd; grep -E '^(root|dev):' /etc/passwd;
-  ls /etc/pam.d/; cat /etc/pam.d/su; ls -ld /home/dev/.ssh;
-  ls -l /home/dev/.ssh`. Conteúdo de `/etc/shadow` NÃO coletar.
+Coleta somente leitura no Nubia (fotos do terminal) fechou a causa:
+
+- `/etc/pam.d/su` **inexistente**; `pam.d/sshd` existe e inclui
+  `base-auth/account/password/session` + `pam_systemd`.
+- `/bin/su` e `/usr/bin/su` **sem bit setuid** (`-rwxr-xr-x`); o
+  `sudo` é setuid (`-rwsr-xr-x`), por isso os helpers funcionam.
+- `/etc/shadow` é `root:shadow 0640`: sem setuid, o `su` roda como
+  `dev`, não lê o shadow e devolve exatamente
+  `authentication service cannot retrieve authentication info`.
+  Não é senha errada nem conta ausente (`root` e `dev` resolvem).
+- Correção no repo: o instalador chama
+  `device/nx591j/packaging/nura-fix-su.sh`, que instala
+  `packaging/nura-su.pam` em `/etc/pam.d/su` (mesma base `base-*`
+  do sshd, sem `pam_permit`/`nullok` — senha do root continua
+  exigida) e garante o setuid dos binários `su`, com backup do
+  arquivo/modos anteriores, log e idempotência. Não toca senhas
+  nem `/etc/shadow`, não dá sudo geral. O dry-run anuncia o passo.
+- Validação pendente no aparelho: instalar (via `nura-update`, que
+  já roda como root) e confirmar `ls -l /bin/su /etc/pam.d/su` e
+  `su` pedindo a senha do root e abrindo shell — com o dono
+  presente, senha digitada só no aparelho.
+- SSH recusando a chave: hipótese separada, não explicada por este
+  achado (o `pam.d/sshd` está íntegro); a configuração gerada do
+  sshd (`/run/nura/ssh/sshd_config`) continua a principal suspeita.
 
 ## 2. Princípios
 
@@ -87,8 +98,9 @@ instalador) e o wrapper passar a exigir assinatura válida antes do
 SHA. Aí o staging pode vir de qualquer transporte (link curto, USB,
 rede local) sem virar vetor.
 
-**Etapa 3 — corrigir PAM e dar senha ao dono.** Com a coleta da
-seção 1, corrigir `su`/login local e, se fizer sentido, grupo admin
+**Etapa 3 — corrigir PAM e dar senha ao dono.** Causa do `su`
+confirmada e correção no instalador (seção 1); falta validar no
+aparelho e, se fizer sentido, grupo admin
 com senha para manutenção manual. SSH continua só chave, e a causa da
 recusa da chave deve ser documentada no repo.
 
@@ -110,7 +122,7 @@ recusa da chave deve ser documentada no repo.
 
 ## 6. O que depende do aparelho
 
-Coleta PAM da seção 1; validar que o sudoers novo é aceito pelo
+Validar o `su` reparado no aparelho (seção 1); validar que o sudoers novo é aceito pelo
 `visudo` da build; rodar `sudo nura-update` com staging real e
 confirmar backup/log; só depois reiniciar a sessão do desktop, com o
 dono presente e foto de retorno.

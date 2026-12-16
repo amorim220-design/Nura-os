@@ -85,6 +85,7 @@ for f in src/nura_shell.py src/nura_terminal.py src/nura_recovery.py \
          packaging/nura-recovery packaging/nura-test \
          packaging/nura-brightness packaging/nura-brightness-sudoers \
          packaging/nura-update packaging/nura-update-sudoers \
+         packaging/nura-fix-su.sh packaging/nura-su.pam \
          packaging/nura-shell.service packaging/nura-wake.service \
          packaging/nura-shell.initd; do
     if [ ! -f "$SRC/$f" ]; then
@@ -114,6 +115,7 @@ if [ "$DRY" = "1" ]; then
     run install -o root -g root -m 0440 "$SRC/packaging/nura-brightness-sudoers" /etc/sudoers.d/nura-brightness
     run install -o root -g root -m 0755 "$SRC/packaging/nura-update" /usr/bin/nura-update
     run install -o root -g root -m 0440 "$SRC/packaging/nura-update-sudoers" /etc/sudoers.d/nura-update
+    say "(dry-run) su local: instalar /etc/pam.d/su (base-*) e garantir setuid de /bin/su e /usr/bin/su, com backup"
     say "(dry-run) log da instalacao real: $LOG"
     say ""
     say "dry-run: nenhuma alteracao foi feita."
@@ -179,7 +181,8 @@ if [ -d "$DEST/src" ]; then
              /etc/systemd/system/nura-wake.service \
              /etc/init.d/nura-shell \
              /etc/sudoers.d/nura-brightness \
-             /usr/bin/nura-update /etc/sudoers.d/nura-update; do
+             /usr/bin/nura-update /etc/sudoers.d/nura-update \
+             /etc/pam.d/su; do
         if [ -f "$f" ]; then
             cp -a "$f" "$BACKUP/" 2>/dev/null || true
         fi
@@ -240,6 +243,12 @@ else
     say "AVISO: sudo ou /etc/sudoers.d ausente; sudoers de brilho NAO instalado (o helper foi instalado, mas o sudo nao o liberara)"
 fi
 
+# Recuperacao local: pam.d/su + setuid do su (causa confirmada no
+# Nubia em 2026-12-16; docs/ADMIN-LOCAL.md). Idempotente, com backup
+# e log; nao toca senhas/shadow nem da sudo geral.
+say "reparando su local (pam.d/su + setuid, backup em ${BACKUP:-$STATE/backup})"
+NURA_SU_BACKUP="${BACKUP:-$STATE/backup}" sh "$SRC/packaging/nura-fix-su.sh"
+
 say "=== 5/5  verificando a instalacao ==="
 FALHAS=0
 for f in "$DEST/src/nura_shell.py" "$DEST/src/nura_terminal.py" \
@@ -254,6 +263,16 @@ if [ -d "$SRC/v9/desktop/wake" ] && [ ! -e "$DEST/desktop/wake/wake.py" ]; then
     say "FALTA: $DEST/desktop/wake/wake.py"
     FALHAS=1
 fi
+if [ -d /etc/pam.d ] && [ ! -e /etc/pam.d/su ]; then
+    say "FALTA: /etc/pam.d/su"
+    FALHAS=1
+fi
+for bin in /bin/su /usr/bin/su; do
+    if [ -f "$bin" ] && [ ! -u "$bin" ]; then
+        say "FALTA: setuid em $bin"
+        FALHAS=1
+    fi
+done
 if [ "$FALHAS" != "0" ]; then
     say "ERRO: instalacao incompleta (arquivos acima faltando)"
     exit 1
