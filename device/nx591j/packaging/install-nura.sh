@@ -379,3 +379,5 @@ say "para iniciar manualmente:  python3 $DEST/src/nura_shell.py"
 say "para habilitar no boot (passo autorizado a parte):"
 say "    systemctl enable nura-shell.service"
 say "log desta instalacao: $LOG"
+
+# CI: revalidacao apos merge da dev (PR #17)
