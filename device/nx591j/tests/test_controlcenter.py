@@ -25,6 +25,7 @@ import random
 import shutil
 import sys
 import tempfile
+import time
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _SRC = os.path.join(_HERE, "..", "src")
@@ -652,6 +653,11 @@ def test_erro_real_de_escrita():
         bri = by_name(deck.controls)["Brilho"]
         bri.action = lambda pct: "erro: escrita negada (EACCES)"
         deck._commit_slider(bri)
+        # A13: a acao roda em thread; o resultado e aplicado no on_tick
+        fim = time.time() + 5
+        while "erro" not in deck.status.lower() and time.time() < fim:
+            deck.on_tick(0.01)
+            time.sleep(0.01)
         novo = by_name(deck.controls)["Brilho"]
         check("erro continua no cartao depois da reavaliacao",
               "erro" in novo.error.lower(), repr(novo.error))
