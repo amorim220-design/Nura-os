@@ -73,6 +73,10 @@ def test_instalador():
           'chown dev:dev "$STATE"' in s)
     check("configuracao (/etc/nura) legivel pelo dev, sem abrir p/ todos",
           'chown root:dev "$CONF"' in s and 'chmod 0750 "$CONF"' in s)
+    check("instalador cria a conta dev se ela nao existir",
+          "adduser -S -D -H -G dev dev" in s
+          and s.index("adduser -S -D -H -G dev dev")
+          < s.index('chown dev:dev "$STATE"'))
     check("sem chmod aberto (777/666) no instalador",
           not re.search(r"chmod\s+0?[0-9]*[2367][2367]\b", s))
 

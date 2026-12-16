@@ -66,12 +66,17 @@ say "=== 3/5  copiando o codigo ==="
 mkdir -p "$DEST" "$CONF" "$STATE/backup"
 # C1: o servico roda como dev (nunca root). Estado gravavel so por ele;
 # configuracao legivel por ele, escrita continua do root/instalador.
+# Em ambiente limpo (ex.: Alpine descartavel do CI) a conta pode nao
+# existir ainda: cria grupo/usuario de sistema, sem home nem login.
+getent group dev >/dev/null 2>&1 || addgroup -S dev
+id dev >/dev/null 2>&1 || adduser -S -D -H -G dev dev
 chown dev:dev "$STATE" "$STATE/backup"
 chmod 0750 "$STATE" "$STATE/backup"
 chown root:dev "$CONF"
 chmod 0750 "$CONF"
 # grupos minimos do shell: video (fb0), input (toque), audio (amixer)
 for g in video input audio; do
+    getent group "$g" >/dev/null 2>&1 || addgroup -S "$g" 2>/dev/null || true
     addgroup dev "$g" 2>/dev/null || true
 done
 cp -r "$SRC/src" "$DEST/"
