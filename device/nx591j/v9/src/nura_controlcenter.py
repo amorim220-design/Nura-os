@@ -1089,6 +1089,9 @@ class ControlDeck(object):
         self.update_count = 0
         self.refresh_interval = REFRESH_INTERVAL
         self._acc = 0.0
+        self._action_result = SimpleQueue()
+        self._action_active = set()
+        self._slider_pending = {}
         self._brightness_result = SimpleQueue()
         self._brightness_active = False
         self._brightness_pending = None
@@ -1138,19 +1141,21 @@ class ControlDeck(object):
 
     def on_tick(self, dt):
         """Reavalia periodicamente (nao a cada quadro)."""
-        changed = False
+        changed = self._drain_actions()
         if self._brightness_active:
             try:
                 ctrl, result = self._brightness_result.get_nowait()
             except Empty:
-                return False
-            self._brightness_active = False
-            if self._brightness_pending is not None:
-                pending, self._brightness_pending = self._brightness_pending, None
-                self._start_brightness(*pending)
-                return False
-            self._finish_slider(ctrl, result)
-            changed = True
+                ctrl = None
+            if ctrl is not None:
+                self._brightness_active = False
+                if self._brightness_pending is not None:
+                    pending = self._brightness_pending
+                    self._brightness_pending = None
+                    self._start_brightness(*pending)
+                else:
+                    self._finish_slider(ctrl, result)
+                    changed = True
         try:
             step = float(dt)
         except (TypeError, ValueError):
@@ -1380,16 +1385,62 @@ class ControlDeck(object):
                 novo.error = ctrl.error
                 break
 
-    def _invoke(self, ctrl):
-        """Executa a acao de um controle e mostra o resultado real."""
-        if ctrl.action is None:
-            self.status = "%s: nenhuma acao disponivel" % ctrl.name
-            self.status_error = True
-            return
-        try:
-            result = ctrl.action()
-        except Exception as exc:
-            result = "erro: %s: %s" % (type(exc).__name__, exc)
+
+    # ---------------- acoes assincronas (A13) ----------------
+    # Acoes de controle chamam _run()/helpers com timeout de ate 4-6 s
+    # (Wi-Fi, Bluetooth, carga, volume). Rodar isso na thread de UI
+    # congela input e redesenho por toque; o brilho ja usava
+    # thread+fila, aqui o padrao vale para todas as acoes: a thread
+    # so executa e enfileira o resultado, quem aplica status/erro e
+    # reconstroi os controles e o on_tick (thread de UI).
+
+    def _ensure_action_state(self):
+        if getattr(self, "_action_result", None) is None:
+            self._action_result = SimpleQueue()
+            self._action_active = set()
+            self._slider_pending = {}
+
+    def _start_action(self, ctrl, fn, *args):
+        """Dispara a acao em thread; False se ja houver uma em curso."""
+        self._ensure_action_state()
+        if ctrl.name in self._action_active:
+            return False
+        self._action_active.add(ctrl.name)
+
+        def run():
+            try:
+                result = fn(*args)
+            except Exception as exc:
+                result = "erro: %s: %s" % (type(exc).__name__, exc)
+            self._action_result.put((ctrl, result))
+
+        Thread(target=run, daemon=True).start()
+        return True
+
+    def _drain_actions(self):
+        """Aplica resultados prontos (thread de UI). True se mudou."""
+        self._ensure_action_state()
+        changed = False
+        while True:
+            try:
+                ctrl, result = self._action_result.get_nowait()
+            except Empty:
+                break
+            self._action_active.discard(ctrl.name)
+            pending = self._slider_pending.pop(ctrl.name, None)
+            if pending is not None:
+                # slider arrastado de novo durante a acao: vale o
+                # valor mais recente, o resultado velho e descartado
+                pctrl, percent = pending
+                if pctrl.action is not None and self._start_action(
+                        pctrl, pctrl.action, percent):
+                    changed = True
+                    continue
+            self._finish_action(ctrl, result)
+            changed = True
+        return changed
+
+    def _finish_action(self, ctrl, result):
         if result:
             ctrl.error = result
             self.status = result
@@ -1397,11 +1448,27 @@ class ControlDeck(object):
             self._notify(result)
         else:
             ctrl.error = ""
-            self.status = ("Solicitacao de carga enviada" if ctrl.name == "Carregador de tomada"
+            self.status = ("Solicitacao de carga enviada"
+                           if ctrl.name == "Carregador de tomada"
                            else "%s: aplicado" % ctrl.name)
             self.status_error = False
             self._notify(self.status)
         self._rebuild(ctrl)
+
+    def _invoke(self, ctrl):
+        """Dispara a acao de um controle sem bloquear a UI (A13).
+
+        O resultado real aparece no on_tick via _finish_action.
+        """
+        if ctrl.action is None:
+            self.status = "%s: nenhuma acao disponivel" % ctrl.name
+            self.status_error = True
+            return
+        if not self._start_action(ctrl, ctrl.action):
+            self.status = "%s: executando..." % ctrl.name
+            return
+        self.status = "%s: executando..." % ctrl.name
+        self.status_error = False
 
     def _set_slider(self, ctrl, x):
         for kind, target, rect in self.hits:
@@ -1423,7 +1490,13 @@ class ControlDeck(object):
             else:
                 self._start_brightness(ctrl, percent)
             return
-        self._finish_slider(ctrl, self._run_slider(ctrl.action, percent))
+        # volume e demais sliders: mesmo padrao thread+fila (A13),
+        # com coalescencia do valor mais recente durante a acao
+        self._ensure_action_state()
+        if ctrl.name in self._action_active:
+            self._slider_pending[ctrl.name] = (ctrl, percent)
+        else:
+            self._start_action(ctrl, ctrl.action, percent)
 
     @staticmethod
     def _run_slider(action, percent):
