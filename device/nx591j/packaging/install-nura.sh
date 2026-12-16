@@ -97,14 +97,17 @@ for f in src/nura_shell.py src/nura_terminal.py src/nura_recovery.py \
     fi
 done
 
+LD36_OK=1
 for f in ld36_service.py trial_ep0.py screen_link.py screen_adaptive.py \
          mirror.py stream.py stream_ep0.py auth.py usb_write.py \
          tv_control.py; do
     if [ ! -f "$LD36_SRC/$f" ]; then
-        say "ERRO: origem incompleta: falta $LD36_SRC/$f"
-        exit 1
+        LD36_OK=0
     fi
 done
+if [ "$LD36_OK" != "1" ]; then
+    say "AVISO: components/ld36 nao encontrado em $LD36_SRC; espelhamento NAO sera instalado (instale da arvore completa do repo)"
+fi
 
 # M10: dry-run nao exige root e nao escreve nada (nem o log).
 if [ "$DRY" = "1" ]; then
@@ -113,7 +116,11 @@ if [ "$DRY" = "1" ]; then
     run mkdir -p "$DEST" "$CONF" "$STATE/backup"
     say "(dry-run) backup da instalacao anterior em $STATE/backup (se houver)"
     run cp -r "$SRC/src" "$DEST/"
-    run cp -r "$LD36_SRC" "$DEST/ld36"
+    if [ "$LD36_OK" = "1" ]; then
+        run cp -r "$LD36_SRC" "$DEST/ld36"
+    else
+        say "(dry-run) LD36 pulado: fonte ausente (ver AVISO acima)"
+    fi
     if [ -d "$SRC/v9/desktop/wake" ]; then
         run cp "$SRC/v9/desktop/wake/wake.py" "$DEST/desktop/wake/"
     fi
@@ -211,9 +218,11 @@ fi
 cp -r "$SRC/src" "$DEST/"
 # LD36 persistente: servico + sessao + botao. Antes o espelhamento
 # so existia em RAM e sumia ao reiniciar.
-mkdir -p "$DEST/ld36"
-cp "$LD36_SRC"/*.py "$LD36_SRC/README.md" "$DEST/ld36/"
-chmod 0755 "$DEST/ld36/ld36_service.py"
+if [ "$LD36_OK" = "1" ]; then
+    mkdir -p "$DEST/ld36"
+    cp "$LD36_SRC"/*.py "$LD36_SRC/README.md" "$DEST/ld36/"
+    chmod 0755 "$DEST/ld36/ld36_service.py"
+fi
 # wake (blank/acordar): o desktop supervisiona o processo; a unidade
 # systemd e alternativa para quem sobe o shell por servico.
 if [ -d "$SRC/v9/desktop/wake" ]; then
@@ -239,19 +248,29 @@ say "=== 4/5  instalando o servico ==="
 if [ -d /run/systemd/system ]; then
     install -o root -g root -m 0644 "$SRC/packaging/nura-shell.service" /etc/systemd/system/nura-shell.service
     install -o root -g root -m 0644 "$SRC/packaging/nura-wake.service" /etc/systemd/system/nura-wake.service
-    install -o root -g root -m 0644 "$SRC/packaging/nura-ld36.service" /etc/systemd/system/nura-ld36.service
+    if [ "$LD36_OK" = "1" ]; then
+        install -o root -g root -m 0644 "$SRC/packaging/nura-ld36.service" /etc/systemd/system/nura-ld36.service
+    fi
     systemctl daemon-reload
     # O desktop NAO e habilitado aqui (passo a parte), mas o servico
     # do espelhamento sim: sem ele o botao nasce morto a cada boot,
     # que era exatamente o problema. Habilitar nao inicia a sessao;
     # espelhar continua exigindo o toque no botao.
-    systemctl enable nura-ld36.service
-    say "systemd: desktop NAO habilitado; nura-ld36 habilitado (botao persistente)"
+    if [ "$LD36_OK" = "1" ]; then
+        systemctl enable nura-ld36.service
+        say "systemd: desktop NAO habilitado; nura-ld36 habilitado (botao persistente)"
+    else
+        say "systemd: desktop NAO habilitado; nura-ld36 NAO instalado (fonte ausente)"
+    fi
 else
     install -o root -g root -m 0755 "$SRC/packaging/nura-shell.initd" /etc/init.d/nura-shell
-    install -o root -g root -m 0755 "$SRC/packaging/nura-ld36.initd" /etc/init.d/nura-ld36
-    rc-update add nura-ld36 default 2>/dev/null || true
-    say "OpenRC: desktop NAO habilitado; nura-ld36 no runlevel default"
+    if [ "$LD36_OK" = "1" ]; then
+        install -o root -g root -m 0755 "$SRC/packaging/nura-ld36.initd" /etc/init.d/nura-ld36
+        rc-update add nura-ld36 default 2>/dev/null || true
+        say "OpenRC: desktop NAO habilitado; nura-ld36 no runlevel default"
+    else
+        say "OpenRC: desktop NAO habilitado; nura-ld36 NAO instalado (fonte ausente)"
+    fi
 fi
 # M11: recovery, teste manual e helper de brilho nao sao exclusivos
 # do systemd. Antes so o ramo systemd os instalava e o OpenRC ficava
@@ -283,7 +302,6 @@ NURA_SU_BACKUP="${BACKUP:-$STATE/backup}" sh "$SRC/packaging/nura-fix-su.sh"
 say "=== 5/5  verificando a instalacao ==="
 FALHAS=0
 for f in "$DEST/src/nura_shell.py" "$DEST/src/nura_terminal.py" \
-         "$DEST/ld36/ld36_service.py" "$DEST/ld36/trial_ep0.py" \
          /usr/bin/nura-recovery /usr/bin/nura-test \
          /usr/bin/nura-brightness /usr/bin/nura-update; do
     if [ ! -e "$f" ]; then
@@ -291,6 +309,14 @@ for f in "$DEST/src/nura_shell.py" "$DEST/src/nura_terminal.py" \
         FALHAS=1
     fi
 done
+if [ "$LD36_OK" = "1" ]; then
+    for f in "$DEST/ld36/ld36_service.py" "$DEST/ld36/trial_ep0.py"; do
+        if [ ! -e "$f" ]; then
+            say "FALTA: $f"
+            FALHAS=1
+        fi
+    done
+fi
 if [ -d "$SRC/v9/desktop/wake" ] && [ ! -e "$DEST/desktop/wake/wake.py" ]; then
     say "FALTA: $DEST/desktop/wake/wake.py"
     FALHAS=1
