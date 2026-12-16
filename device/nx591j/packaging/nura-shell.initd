@@ -8,6 +8,9 @@ description="NURA OS Desktop (shell nativo em paisagem)"
 command="/usr/bin/python3"
 command_args="/usr/share/nura/src/nura_shell.py"
 command_background="yes"
+# C1: desktop como usuario comum (mesmo padrao do systemd/nura-test),
+# nunca root. Grupos suplementares vem da conta dev (video/input/audio).
+command_user="dev"
 pidfile="/run/${RC_SVCNAME}.pid"
 output_log="/var/log/nura-shell.log"
 error_log="/var/log/nura-shell.log"

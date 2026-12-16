@@ -64,6 +64,16 @@ apk add python3 py3-cairo
 
 say "=== 3/5  copiando o codigo ==="
 mkdir -p "$DEST" "$CONF" "$STATE/backup"
+# C1: o servico roda como dev (nunca root). Estado gravavel so por ele;
+# configuracao legivel por ele, escrita continua do root/instalador.
+chown dev:dev "$STATE" "$STATE/backup"
+chmod 0750 "$STATE" "$STATE/backup"
+chown root:dev "$CONF"
+chmod 0750 "$CONF"
+# grupos minimos do shell: video (fb0), input (toque), audio (amixer)
+for g in video input audio; do
+    addgroup dev "$g" 2>/dev/null || true
+done
 cp -r "$SRC/src" "$DEST/"
 [ -d "$SRC/assets" ] && cp -r "$SRC/assets" "$DEST/"
 [ -d "$SRC/docs" ] && cp -r "$SRC/docs" "$DEST/"
