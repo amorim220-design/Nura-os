@@ -126,9 +126,13 @@ if [ "$DRY" = "1" ]; then
     fi
     if [ -d /run/systemd/system ]; then
         say "(dry-run) systemd: nura-shell.service + nura-wake.service em /etc/systemd/system (NAO habilitados)"
-        say "(dry-run) systemd: nura-ld36.service instalado e HABILITADO (botao Espelhar na TV persistente)"
+        if [ "$LD36_OK" = "1" ]; then
+            say "(dry-run) systemd: nura-ld36.service instalado e HABILITADO (botao Espelhar na TV persistente)"
+        else
+            say "(dry-run) systemd: nura-ld36 NAO instalado (fonte ausente)"
+        fi
     else
-        say "(dry-run) OpenRC: nura-shell em /etc/init.d (NAO habilitado); nura-ld36 habilitado no runlevel default"
+        say "(dry-run) OpenRC: nura-shell em /etc/init.d (NAO habilitado); nura-ld36 no runlevel default se a fonte estiver presente"
     fi
     run install -o root -g root -m 0755 "$SRC/packaging/nura-recovery" /usr/bin/nura-recovery
     run install -o root -g root -m 0755 "$SRC/packaging/nura-test" /usr/bin/nura-test
