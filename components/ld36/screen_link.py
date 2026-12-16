@@ -65,7 +65,8 @@ def send(session, tx, rx):
     pending = Queue(8)
     threading.Thread(target=heartbeats, args=(os.dup(rx), pending), daemon=True).start()
     env = dict(HOME=account.pw_dir, PATH='/usr/sbin:/usr/bin:/bin', DISPLAY=':0',
-               GST_REGISTRY_UPDATE='no', GST_REGISTRY_FORK='no', LD36_SHM='1')
+               GST_REGISTRY_UPDATE='no', GST_REGISTRY_FORK='no', LD36_SHM='1',
+               LD36_STAR_FPS=str(mode.fps), LD36_STAR_BITRATE=str(mode.bitrate))
     count = 180
     with Path(__file__).with_name('screen_source.py').open('rb') as source:
         process = subprocess.Popen(['/usr/sbin/python3', '-IB', '-', str(count), 'pipe'],

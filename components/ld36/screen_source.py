@@ -84,10 +84,19 @@ def run(count, pipe):
     a = c.CDLL('libgstapp-1.0.so.0')
     bind(g, 'gst_init', None, P, P)(None, None)
     error = P()
-    graph = (b'appsrc name=src is-live=true format=time do-timestamp=true '
-             b'caps=video/x-raw,format=I420,width=1280,height=720,framerate=6/1 '
-             b'! openh264enc complexity=low multi-thread=1 bitrate=2500000 gop-size=12 '
-             b'! appsink name=sink sync=false max-buffers=2')
+    def cap(name, local):
+        # STAR ceiling from the caller; never raise local limits.
+        try:
+            value = int(os.environ.get(name, ''))
+        except ValueError:
+            return local
+        return min(local, value) if value > 0 else local
+    max_fps = cap('LD36_STAR_FPS', 6)
+    bitrate = cap('LD36_STAR_BITRATE', 2500000)
+    graph = ('appsrc name=src is-live=true format=time do-timestamp=true '
+             'caps=video/x-raw,format=I420,width=1280,height=720,framerate=6/1 '
+             f'! openh264enc complexity=low multi-thread=1 bitrate={bitrate} gop-size=12 '
+             '! appsink name=sink sync=false max-buffers=2').encode('ascii')
     pipeline = bind(g, 'gst_parse_launch', P, S, P)(graph, c.byref(error))
     if not pipeline or error.value:
         raise RuntimeError('pipeline creation failed')
@@ -116,7 +125,7 @@ def run(count, pipe):
         next_frame = start
         for i in range(count):
             time.sleep(max(0, next_frame - time.monotonic()))
-            next_frame = time.monotonic() + 1/6
+            next_frame = time.monotonic() + 1/max_fps
             t0 = time.monotonic()
             if shared:
                 im = shared.im
