@@ -175,6 +175,70 @@ def main():
     check("catalogo tem Jarvis",
           any(e.app_key == "assistant" for e in nura_apps.NURA_APPS))
 
+    # Muse como provedor (API de Mensagens, simulada)
+    seen = {}
+    def anthropic_transport(url, payload, key):
+        seen["url"] = url
+        seen["system"] = payload.get("system", "")
+        return {"content": [{"type": "text",
+                             "text": "Boa noite, Johnny. Sistemas "
+                                     "nominais."}]}
+    cfg_claude = dict(cfg_on, provider="anthropic",
+                      base_url="https://api.anthropic.com/v1",
+                      model="claude-sonnet-4-5")
+    claude = A.Assistant(
+        cfg=cfg_claude,
+        provider=A.Provider(cfg_claude,
+                            transport=anthropic_transport),
+        actions=A.Actions(runner=fake_runner_factory([]),
+                          status_fn=lambda: "ok"))
+    r = claude.ask("relatorio, Jarvis")
+    check("Muse responde via /messages",
+          seen["url"].endswith("/messages")
+          and "nominais" in r["texto"] and "Jarvis" in seen["system"])
+    try:
+        A.Provider(cfg_claude).synthesize("ola", "/tmp/x.mp3")
+        check("Muse sem TTS = honesto", False)
+    except A.ConfigError:
+        check("Muse sem TTS = honesto", True)
+
+    # monitor, autocorrecao permitida e ideias (simulados)
+    with tempfile.TemporaryDirectory() as td:
+        log_path = os.path.join(td, "admin.log")
+        admin_log = A.AdminLog(path=log_path)
+        def svc_runner(argv, timeout=10.0, stdin_text=None):
+            if argv[:2] == ["systemctl", "is-active"]:
+                return (0, "active") if "nura-shell" in argv[2] \
+                    else (3, "inactive")
+            log.append(list(argv))
+            return 0, ""
+        monitor = A.Monitor(runner=svc_runner, log=admin_log)
+        snap = monitor.sample()
+        check("monitor coleta e alerta servico caido",
+              any("nura-wake" in a for a in monitor.alerts))
+        healer = A.SelfHeal(runner=svc_runner, log=admin_log, home=td)
+        r = healer.run("reiniciar_servico", {"servico": "nura-wake"})
+        check("autocorrecao permitida reinicia e loga",
+              r["ok"] and os.path.isfile(log_path)
+              and "autocorrecao" in open(log_path).read())
+        try:
+            healer.run("reiniciar_servico", {"servico": "sshd"})
+            check("servico fora da lista recusado", False)
+        except A.ActionError:
+            check("servico fora da lista recusado", True)
+        try:
+            healer.run("apagar_tudo", {})
+            check("autocorrecao fora da lista recusada", False)
+        except A.ActionError:
+            check("autocorrecao fora da lista recusada", True)
+        os.makedirs(os.path.join(td, ".cache", "nura"))
+        open(os.path.join(td, ".cache", "nura", "x.tmp"), "w").close()
+        r = healer.run("limpar_cache")
+        check("limpar cache confinado", r["ok"] and "1 arquivos"
+              in r["message"])
+        ideas = A.propose_ideas(snap)
+        check("ideias sao propostas", bool(ideas))
+
     if falhas:
         print("FALHAS:", ", ".join(falhas))
         return 1

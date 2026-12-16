@@ -16,10 +16,20 @@ copiar personagem de ninguém.
 - **CLI**: `nura-assistant [--status|--voz|--falar] [pergunta...]`,
   instalada pelo instalador oficial junto com exemplo de config em
   `/etc/nura/assistant.json.exemplo`.
-- **Conversa online**: provedor configurável compatível com OpenAI
-  (chat completions). O modelo apenas propõe ações em JSON; quem
-  valida e executa é `nura_assistant.Actions`, contra registro
-  fechado.
+- **Conversa online com o Muse**: provedor padrão é a API do
+  Muse (Anthropic, `/v1/messages`), chave no aparelho em arquivo
+  0600. **A conexão é do NURA para a API, iniciada pelo aparelho** —
+  não é acesso remoto de ninguém ao NURA, nem SSH. Provedor
+  compatível com OpenAI continua trocável por config. O modelo
+  apenas propõe ações em JSON; quem valida e executa é
+  `nura_assistant.Actions`, contra registro fechado.
+- **Administrador do sistema**: monitor contínuo de desempenho
+  (carga, temperatura, memória, serviços `nura-*`) com alertas no
+  painel e registro em `~/.local/state/nura/assistant-admin.log`;
+  autocorreção somente de lista permitida e reversível (reiniciar
+  serviço `nura-*` caído, limpar cache do NURA, reaplicar brilho),
+  tudo logado; ideias de melhoria como **propostas** para o Johnny
+  aprovar, nunca aplicadas sozinhas.
 - **Ações pelas fronteiras existentes** (nunca shell livre, nunca
   sudo geral):
   - `status_sistema` — CPU/temperatura/RAM/bateria, somente leitura;
@@ -45,11 +55,14 @@ chave e permissão aberta é recusado) ou na variável
 `NURA_ASSISTANT_API_KEY`:
 
 ```json
-{"name": "Jarvis", "base_url": "https://api.openai.com/v1",
- "model": "gpt-4o-mini", "api_key": "SUA-CHAVE",
- "tts_model": "tts-1", "tts_voice": "alloy",
- "stt_model": "whisper-1", "speak": true}
+{"name": "Jarvis", "provider": "anthropic",
+ "base_url": "https://api.anthropic.com/v1",
+ "model": "claude-sonnet-4-5", "api_key": "SUA-CHAVE",
+ "speak": true}
 ```
+
+Muse não oferece STT/TTS: voz usa whisper.cpp/espeak-ng/piper
+locais ou um provedor de voz separado configurado.
 
 `base_url`/`model` trocáveis: qualquer provedor compatível com
 OpenAI serve, inclusive um servidor local na rede de casa.
@@ -64,6 +77,16 @@ OpenAI serve, inclusive um servidor local na rede de casa.
 - Histórico só em memória (últimas rodadas), não gravado em disco.
 - Ações destrutivas sempre pedem confirmação; o modelo não tem
   shell, não tem sudo geral e não inventa estado do sistema.
+
+## Limites honestos do administrador
+
+- **Automático**: monitorar e alertar; autocorreção da lista
+  permitida acima, sempre logada.
+- **Pede aprovação**: carga, reiniciar/desligar, e qualquer ideia de
+  melhoria (proposta nunca vira mudança sozinha).
+- **Nunca faz**: shell livre, sudo geral, apagar arquivos do
+  usuário, gravar partições, instalar código sem o caminho
+  `nura-update`, ou abrir acesso remoto ao aparelho.
 
 ## Wake word ("Jarvis") — etapa documentada
 

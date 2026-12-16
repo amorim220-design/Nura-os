@@ -34,6 +34,14 @@ aparelho, escuta continua seria promessa falsa e custo de bateria.
 
 Nome e personalidade configuraveis; padrao "Jarvis", pt-BR,
 prestativo e espirituoso, sem copiar personagem de ninguem.
+
+Administrador do sistema (pedido do Johnny): o provedor padrao e o
+Muse (API Anthropic, chave no aparelho 0600; a conexao e do NURA
+para a API, iniciada pelo aparelho — nao e acesso remoto ao
+aparelho). Monitor continuo de desempenho com alertas no painel,
+autocorrecao SOMENTE de lista permitida e reversivel, tudo logado,
+e ideias de melhoria como propostas para o Johnny aprovar — nunca
+aplicadas sozinhas. Limites em docs/ASSISTENTE.md.
 """
 
 import json
@@ -65,8 +73,9 @@ CONFIG_PATHS = (
     "/etc/nura/assistant.json",
 )
 DEFAULT_NAME = "Jarvis"
-DEFAULT_BASE_URL = "https://api.openai.com/v1"
-DEFAULT_MODEL = "gpt-4o-mini"
+DEFAULT_PROVIDER = "anthropic"   # Muse, pedido do Johnny
+DEFAULT_BASE_URL = "https://api.anthropic.com/v1"
+DEFAULT_MODEL = "claude-sonnet-4-5"
 LD36_SOCKET = "/run/nura/ld36-live.sock"
 MAX_HISTORY = 12
 MAX_TEXT = 4000
@@ -110,7 +119,8 @@ def load_config(paths=CONFIG_PATHS, environ=None):
     Variavel NURA_ASSISTANT_API_KEY tem prioridade sobre o arquivo.
     """
     environ = os.environ if environ is None else environ
-    cfg = {"name": DEFAULT_NAME, "base_url": DEFAULT_BASE_URL,
+    cfg = {"name": DEFAULT_NAME, "provider": DEFAULT_PROVIDER,
+           "base_url": DEFAULT_BASE_URL,
            "model": DEFAULT_MODEL, "api_key": "",
            "tts_model": "tts-1", "tts_voice": "alloy",
            "stt_model": "whisper-1", "speak": True,
@@ -133,7 +143,8 @@ def load_config(paths=CONFIG_PATHS, environ=None):
                 with open(key_file, "r", encoding="utf-8") as f:
                     cfg["api_key"] = f.read().strip()
             break
-    env_key = environ.get("NURA_ASSISTANT_API_KEY", "")
+    env_key = (environ.get("NURA_ASSISTANT_API_KEY", "")
+               or environ.get("ANTHROPIC_API_KEY", ""))
     if env_key:
         cfg["api_key"] = env_key
     cfg["name"] = str(cfg["name"] or DEFAULT_NAME)[:40]
@@ -146,11 +157,15 @@ def load_config(paths=CONFIG_PATHS, environ=None):
 # --------------------------------------------------------------------
 
 def _http_json(url, payload, api_key, timeout=30.0):
+    headers = {"Content-Type": "application/json"}
+    if "anthropic.com" in url:
+        headers["x-api-key"] = api_key
+        headers["anthropic-version"] = "2023-06-01"
+    else:
+        headers["Authorization"] = "Bearer " + api_key
     req = urllib.request.Request(
         url, data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json",
-                 "Authorization": "Bearer " + api_key},
-        method="POST")
+        headers=headers, method="POST")
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
@@ -166,9 +181,27 @@ class Provider(object):
     def online(self):
         return bool(self.cfg.get("api_key"))
 
+    @property
+    def kind(self):
+        return str(self.cfg.get("provider") or "openai").lower()
+
     def chat(self, messages):
         if not self.online:
             raise ConfigError("sem chave de API configurada")
+        if self.kind == "anthropic":
+            # API de Mensagens do Muse. A conexao parte DO APARELHO
+            # para a API; nao e acesso remoto de ninguem ao NURA.
+            system = "\n".join(m["content"] for m in messages
+                                 if m["role"] == "system")
+            convo = [m for m in messages if m["role"] != "system"]
+            data = self.transport(
+                self.cfg["base_url"] + "/messages",
+                {"model": self.cfg["model"], "max_tokens": 1024,
+                 "system": system, "messages": convo},
+                self.cfg["api_key"])
+            blocks = data.get("content") or []
+            return "".join(b.get("text", "") for b in blocks
+                           if isinstance(b, dict))
         data = self.transport(
             self.cfg["base_url"] + "/chat/completions",
             {"model": self.cfg["model"], "messages": messages,
@@ -178,6 +211,9 @@ class Provider(object):
 
     def transcribe(self, wav_path):
         """STT via API (multipart). Retorna texto ou levanta."""
+        if self.kind == "anthropic":
+            raise ConfigError("Muse nao oferece STT; use whisper.cpp "
+                              "local ou provedor de voz separado")
         if not self.online:
             raise ConfigError("sem chave de API configurada")
         boundary = "nura-assistant-%d" % int(time.time())
@@ -205,6 +241,9 @@ class Provider(object):
 
     def synthesize(self, text, out_path):
         """TTS via API. Grava audio em out_path."""
+        if self.kind == "anthropic":
+            raise ConfigError("Muse nao oferece TTS; use espeak-ng/"
+                              "piper local ou provedor de voz separado")
         if not self.online:
             raise ConfigError("sem chave de API configurada")
         req = urllib.request.Request(
@@ -313,12 +352,17 @@ class Actions(object):
         "brilho": ("ajustar brilho 0-100", False),
         "espelhar_tv": ("iniciar/parar espelhamento LD36 na TV", False),
         "listar_arquivos": ("listar pasta do usuario", False),
+        "monitor": ("desempenho e alertas do sistema", False),
+        "autocorrecao": ("correcao permitida e reversivel", False),
+        "ideias": ("propostas de melhoria para aprovacao", False),
         "carga": ("ligar/desligar carga da bateria", True),
         "energia": ("reiniciar ou desligar o aparelho", True),
     }
 
     def __init__(self, shell=None, runner=None, ld36_socket=LD36_SOCKET,
-                 home=None, status_fn=None):
+                 home=None, status_fn=None, monitor=None, healer=None):
+        self.monitor = monitor
+        self.healer = healer
         self.shell = shell
         self.runner = runner or _default_runner
         self.ld36_socket = ld36_socket
@@ -423,6 +467,27 @@ class Actions(object):
         return {"ok": True,
                 "message": ", ".join(names) if names else "(vazia)"}
 
+    def _act_monitor(self, args):
+        if self.monitor is None:
+            return {"ok": False, "message": "monitor indisponivel"}
+        self.monitor.sample()
+        return {"ok": True, "message": self.monitor.summary()}
+
+    def _act_autocorrecao(self, args):
+        if self.healer is None:
+            return {"ok": False,
+                    "message": "autocorrecao indisponivel"}
+        return self.healer.run(str(args.get("correcao", "")), args)
+
+    def _act_ideias(self, args):
+        if self.monitor is None:
+            return {"ok": False, "message": "monitor indisponivel"}
+        snap = self.monitor.sample()
+        ideas = propose_ideas(snap)
+        return {"ok": True,
+                "message": "Propostas (nada aplicado sem sua "
+                           "aprovacao): " + " | ".join(ideas)}
+
     def _act_carga(self, args):
         comando = str(args.get("comando", "")).strip().lower()
         if comando not in ("tomada", "desligar"):
@@ -476,7 +541,10 @@ class Voice(object):
 
     def transcribe(self, wav_path):
         if self.provider.online:
-            return self.provider.transcribe(wav_path)
+            try:
+                return self.provider.transcribe(wav_path)
+            except ConfigError:
+                pass          # ex.: Muse sem STT -> tenta local
         if self.which("whisper-cli"):
             rc, out = self.runner(
                 ["whisper-cli", "-m",
@@ -490,7 +558,8 @@ class Voice(object):
     def speak(self, text):
         """Fala o texto. Retorna o caminho usado ou levanta."""
         text = str(text)[:MAX_TEXT]
-        if self.provider.online:
+        if self.provider.online and \
+                getattr(self.provider, "kind", "") != "anthropic":
             fd, path = tempfile.mkstemp(prefix="nura-tts-",
                                         suffix=".mp3")
             os.close(fd)
@@ -530,6 +599,215 @@ def _which(name):
     return None
 
 
+
+# --------------------------------------------------------------------
+# administrador: monitor continuo, autocorrecao permitida, ideias
+# --------------------------------------------------------------------
+
+MONITORED_SERVICES = ("nura-shell", "nura-wake", "nura-ld36",
+                      "nura-protected")
+# Autocorrecao: SOMENTE esta lista, tudo reversivel e logado.
+SELF_HEAL_ALLOWED = ("reiniciar_servico", "limpar_cache",
+                     "reaplicar_brilho")
+TEMP_ALERT_C = 60.0
+LOAD_ALERT = 6.0
+MEM_FREE_ALERT_MB = 256
+
+
+class AdminLog(object):
+    """Registro append-only das acoes administrativas (JSONL)."""
+
+    def __init__(self, path=None):
+        self.path = path or os.path.expanduser(
+            "~/.local/state/nura/assistant-admin.log")
+        self.entries = []
+
+    def record(self, kind, detail):
+        entry = {"ts": int(time.time()), "kind": kind,
+                 "detail": str(detail)[:500]}
+        self.entries.append(entry)
+        try:
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            fd = os.open(self.path, os.O_WRONLY | os.O_CREAT
+                         | os.O_APPEND, 0o600)
+            with os.fdopen(fd, "a", encoding="utf-8") as f:
+                f.write(json.dumps(entry) + "\n")
+        except OSError:
+            pass                      # log em memoria continua valendo
+        return entry
+
+
+class Monitor(object):
+    """Coleta desempenho e gera alertas. Somente leitura."""
+
+    def __init__(self, runner=None, root="/sys", proc="/proc",
+                 log=None):
+        self.runner = runner or _default_runner
+        self.root = root
+        self.proc = proc
+        self.log = log or AdminLog()
+        self.history = []
+        self.alerts = []
+
+    def sample(self):
+        load = None
+        try:
+            with open(os.path.join(self.proc, "loadavg")) as f:
+                load = float(f.read().split()[0])
+        except Exception:
+            pass
+        temps = []
+        thermal = os.path.join(self.root, "class/thermal")
+        try:
+            for name in os.listdir(thermal):
+                if name.startswith("thermal_zone"):
+                    milli = _read_int(os.path.join(thermal, name,
+                                                   "temp"))
+                    if milli is not None:
+                        temps.append(milli / 1000.0)
+        except OSError:
+            pass
+        mem_avail = None
+        try:
+            with open(os.path.join(self.proc, "meminfo")) as f:
+                for line in f:
+                    if line.startswith("MemAvailable:"):
+                        mem_avail = int(line.split()[1]) // 1024
+        except Exception:
+            pass
+        services = {}
+        for svc in MONITORED_SERVICES:
+            try:
+                rc, out = self.runner(
+                    ["systemctl", "is-active", svc + ".service"],
+                    timeout=5.0)
+                services[svc] = out.strip() or ("ativo" if rc == 0
+                                                else "inativo")
+            except Exception:
+                services[svc] = "desconhecido"
+        snap = {"ts": int(time.time()), "load": load,
+                "temp_max_c": max(temps) if temps else None,
+                "mem_avail_mb": mem_avail, "services": services}
+        self.history.append(snap)
+        self.history = self.history[-120:]
+        self.alerts = self._alerts_for(snap)
+        for alert in self.alerts:
+            self.log.record("alerta", alert)
+        return snap
+
+    def _alerts_for(self, snap):
+        alerts = []
+        if snap["temp_max_c"] is not None and \
+                snap["temp_max_c"] >= TEMP_ALERT_C:
+            alerts.append("temperatura alta: %.0f C"
+                          % snap["temp_max_c"])
+        if snap["load"] is not None and snap["load"] >= LOAD_ALERT:
+            alerts.append("carga alta: %.1f" % snap["load"])
+        if snap["mem_avail_mb"] is not None and \
+                snap["mem_avail_mb"] < MEM_FREE_ALERT_MB:
+            alerts.append("memoria livre baixa: %d MB"
+                          % snap["mem_avail_mb"])
+        for svc, state in sorted(snap["services"].items()):
+            if state not in ("active", "ativo", "desconhecido"):
+                alerts.append("servico %s: %s" % (svc, state))
+        return alerts
+
+    def summary(self):
+        snap = self.history[-1] if self.history else self.sample()
+        parts = []
+        if snap["load"] is not None:
+            parts.append("carga %.1f" % snap["load"])
+        if snap["temp_max_c"] is not None:
+            parts.append("temp %.0f C" % snap["temp_max_c"])
+        if snap["mem_avail_mb"] is not None:
+            parts.append("%d MB livres" % snap["mem_avail_mb"])
+        texto = "Monitor: " + ("; ".join(parts) or "sem dados")
+        if self.alerts:
+            texto += ". Alertas: " + "; ".join(self.alerts)
+        else:
+            texto += ". Sem alertas."
+        return texto
+
+
+class SelfHeal(object):
+    """Autocorrecao restrita: lista permitida, reversivel, logada."""
+
+    def __init__(self, runner=None, log=None, home=None):
+        self.runner = runner or _default_runner
+        self.log = log or AdminLog()
+        self.home = home or os.path.expanduser("~")
+
+    def run(self, name, args=None):
+        args = args or {}
+        if name not in SELF_HEAL_ALLOWED:
+            raise ActionError("autocorrecao nao permitida: %s" % name)
+        if name == "reiniciar_servico":
+            svc = str(args.get("servico", "")).strip()
+            if svc not in MONITORED_SERVICES:
+                raise ActionError("servico fora da lista: %s" % svc)
+            rc, _out = self.runner(
+                ["systemctl", "restart", svc + ".service"],
+                timeout=30.0)
+            result = {"ok": rc == 0,
+                      "message": "Servico %s reiniciado (rc=%d)"
+                                 % (svc, rc)}
+        elif name == "limpar_cache":
+            cache = os.path.join(self.home, ".cache", "nura")
+            removed = 0
+            if os.path.isdir(cache):
+                for entry in os.listdir(cache):
+                    path = os.path.join(cache, entry)
+                    if os.path.isfile(path):
+                        try:
+                            os.unlink(path)
+                            removed += 1
+                        except OSError:
+                            pass
+            result = {"ok": True,
+                      "message": "Cache do NURA limpo (%d arquivos)"
+                                 % removed}
+        else:                                   # reaplicar_brilho
+            try:
+                percent = int(args.get("percentual", 50))
+            except (TypeError, ValueError):
+                raise ActionError("percentual invalido")
+            if not 0 <= percent <= 100:
+                raise ActionError("brilho fora de 0-100")
+            rc, _out = self.runner(
+                ["sudo", "-n", "/usr/bin/nura-brightness",
+                 str(percent)])
+            result = {"ok": rc == 0,
+                      "message": "Brilho reaplicado em %d%% (rc=%d)"
+                                 % (percent, rc)}
+        self.log.record("autocorrecao",
+                        "%s %s -> %s" % (name, args,
+                                         result["message"]))
+        return result
+
+
+def propose_ideas(snap):
+    """Ideias de melhoria a partir das metricas. So propostas."""
+    ideas = []
+    if snap.get("temp_max_c") and snap["temp_max_c"] >= 55:
+        ideas.append("Reduzir FPS do espelhamento sob calor "
+                     "(ja ha corte termico no LD36; validar limiares)")
+    if snap.get("load") and snap["load"] >= 4:
+        ideas.append("Investigar processo consumindo CPU e escala "
+                     "do Chromium (NURA_CHROMIUM_SCALE)")
+    if snap.get("mem_avail_mb") is not None and \
+            snap["mem_avail_mb"] < 512:
+        ideas.append("Limitar cache/processos do Chromium "
+                     "(limites ja aplicados; medir efeito)")
+    for svc, state in sorted((snap.get("services") or {}).items()):
+        if state not in ("active", "ativo", "desconhecido"):
+            ideas.append("Verificar por que %s esta %s" % (svc, state))
+    if not ideas:
+        ideas.append("Sistema saudavel; proxima frente sugerida: "
+                     "validar GPU Adreno/Freedreno para tirar o "
+                     "Chromium do software")
+    return ideas
+
+
 # --------------------------------------------------------------------
 # o assistente
 # --------------------------------------------------------------------
@@ -539,7 +817,15 @@ class Assistant(object):
                  voice=None, shell=None):
         self.cfg = cfg or load_config()
         self.provider = provider or Provider(self.cfg)
-        self.actions = actions or Actions(shell=shell)
+        self.log = AdminLog()
+        self.monitor = Monitor(log=self.log)
+        self.healer = SelfHeal(log=self.log)
+        self.actions = actions or Actions(shell=shell,
+                                          monitor=self.monitor,
+                                          healer=self.healer)
+        if getattr(self.actions, "monitor", None) is None:
+            self.actions.monitor = self.monitor
+            self.actions.healer = self.healer
         self.voice = voice or Voice(self.cfg, self.provider)
         self.history = []
         self.pending = None          # (nome, args) aguardando confirmacao
@@ -636,9 +922,16 @@ class Assistant(object):
             result = self.actions.execute("abrir_app",
                                           {"nome": m.group(1).strip()})
             return {"texto": result["message"], "fonte": "local"}
+        if "monitor" in norm or "desempenho" in norm:
+            result = self.actions.execute("monitor")
+            return {"texto": result["message"], "fonte": "local"}
+        if "ideia" in norm or "melhorar" in norm:
+            result = self.actions.execute("ideias")
+            return {"texto": result["message"], "fonte": "local"}
         if "ajuda" in norm or "o que voce faz" in norm:
             return {"texto": "No modo local eu sei: status do sistema, "
-                             "hora, brilho, espelhar na TV e abrir "
+                             "hora, brilho, monitor de desempenho, ideias, "
+                             "espelhar na TV e abrir "
                              "aplicativos. Para conversa completa, "
                              "configure a chave da API em "
                              "~/.config/nura/assistant.json (0600).",
@@ -777,7 +1070,14 @@ class AssistantApp(App):
             "modo local (sem chave de API)"
         p.text(estado, x + th.pad, y + th.pad + 44, size=13,
                color=th.dim)
-        cy = y + th.pad + 72
+        try:
+            monitor = self.assistant.monitor.summary()
+        except Exception:
+            monitor = ""
+        if monitor:
+            p.text(monitor[:110], x + th.pad, y + th.pad + 64,
+                   size=12, color=th.dim)
+        cy = y + th.pad + 92
         for quem, texto in self.messages[-8:]:
             rotulo = "Voce: " if quem == "voce" else \
                 self.assistant.name + ": "
@@ -834,6 +1134,11 @@ def main(argv=None):
                  else "modo local (sem chave)",
                  cfg["model"], cfg["base_url"]))
         print("acoes:", assistant.actions.describe())
+        return 0
+    if argv and argv[0] in ("--monitor", "--ideias"):
+        result = assistant.actions.execute(
+            "monitor" if argv[0] == "--monitor" else "ideias")
+        print(result["message"])
         return 0
     falar = "--falar" in argv
     argv = [a for a in argv if a != "--falar"]
