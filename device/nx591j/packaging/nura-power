@@ -1,0 +1,34 @@
+#!/usr/bin/python3 -IB
+"""Helper estreito de energia: reboot|poweroff via broker (A2).
+
+Chamado pelo desktop como: sudo -n /usr/bin/nura-power reboot
+O sudoers so libera estes dois argumentos. Sem shell; quem executa
+e o broker, apos validar peercred. Broker ausente = falha fechada.
+"""
+import os
+import socket
+import sys
+
+SOCKET_PATH = os.environ.get("NURA_POWER_SOCKET", "/run/nura/power.sock")
+
+
+def main():
+    if len(sys.argv) != 2 or sys.argv[1] not in ("reboot", "poweroff"):
+        print("uso: nura-power reboot|poweroff", file=sys.stderr)
+        return 2
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(4)
+            sock.connect(SOCKET_PATH)
+            sock.sendall(("power %s\n" % sys.argv[1]).encode("ascii"))
+            reply = sock.recv(256).decode("ascii", "replace").strip()
+    except OSError as exc:
+        print("broker de energia indisponivel: %s" % exc, file=sys.stderr)
+        return 1
+    if not reply.startswith("ok"):
+        print(reply or "sem resposta do broker", file=sys.stderr)
+        return 1
+    return 0
+
+
+raise SystemExit(main())

@@ -86,6 +86,9 @@ for f in src/nura_shell.py src/nura_terminal.py src/nura_recovery.py \
          packaging/nura-brightness packaging/nura-brightness-sudoers \
          packaging/nura-update packaging/nura-update-sudoers \
          packaging/nura-fix-su.sh packaging/nura-su.pam \
+         packaging/power_broker.py packaging/nura-power \
+         packaging/nura-charge-control packaging/nura-power-sudoers \
+         packaging/nura-power-broker.service packaging/nura-power-broker.initd \
          packaging/nura-shell.service packaging/nura-wake.service \
          packaging/nura-shell.initd; do
     if [ ! -f "$SRC/$f" ]; then
@@ -115,6 +118,11 @@ if [ "$DRY" = "1" ]; then
     run install -o root -g root -m 0440 "$SRC/packaging/nura-brightness-sudoers" /etc/sudoers.d/nura-brightness
     run install -o root -g root -m 0755 "$SRC/packaging/nura-update" /usr/bin/nura-update
     run install -o root -g root -m 0440 "$SRC/packaging/nura-update-sudoers" /etc/sudoers.d/nura-update
+    run install -o root -g root -m 0644 "$SRC/packaging/power_broker.py" "$DEST/power_broker.py"
+    run install -o root -g root -m 0755 "$SRC/packaging/nura-power" /usr/bin/nura-power
+    run install -o root -g root -m 0755 "$SRC/packaging/nura-charge-control" /usr/bin/nura-charge-control
+    run install -o root -g root -m 0440 "$SRC/packaging/nura-power-sudoers" /etc/sudoers.d/nura-power
+    say "(dry-run) broker de energia: unidade nura-power-broker instalada (NAO habilitada)"
     say "(dry-run) su local: instalar /etc/pam.d/su (base-*) e garantir setuid de /bin/su e /usr/bin/su, com backup"
     say "(dry-run) log da instalacao real: $LOG"
     say ""
@@ -182,6 +190,10 @@ if [ -d "$DEST/src" ]; then
              /etc/init.d/nura-shell \
              /etc/sudoers.d/nura-brightness \
              /usr/bin/nura-update /etc/sudoers.d/nura-update \
+             /usr/bin/nura-power /usr/bin/nura-charge-control \
+             /etc/sudoers.d/nura-power \
+             /etc/systemd/system/nura-power-broker.service \
+             /etc/init.d/nura-power-broker \
              /etc/pam.d/su; do
         if [ -f "$f" ]; then
             cp -a "$f" "$BACKUP/" 2>/dev/null || true
@@ -198,8 +210,8 @@ if [ -d "$SRC/v9/desktop/wake" ]; then
     cp "$SRC/v9/desktop/wake/wake.py" "$SRC/v9/desktop/wake/README.md" "$DEST/desktop/wake/"
 fi
 # M11: o desktop X11 (v9/desktop) tambem faz parte do aparelho; sem
-# ele o instalado nao reproduz a arvore do dispositivo. (O broker
-# privilegiado continua fora do repo: residuo A2, nao instalavel.)
+# ele o instalado nao reproduz a arvore do dispositivo. O broker de
+# energia (A2) entrou no repo: power_broker.py + helpers + sudoers.
 if [ -f "$SRC/v9/desktop/desktop.py" ]; then
     mkdir -p "$DEST/desktop"
     cp "$SRC/v9/desktop/desktop.py" "$DEST/desktop/"
@@ -216,10 +228,12 @@ say "=== 4/5  instalando o servico ==="
 if [ -d /run/systemd/system ]; then
     install -o root -g root -m 0644 "$SRC/packaging/nura-shell.service" /etc/systemd/system/nura-shell.service
     install -o root -g root -m 0644 "$SRC/packaging/nura-wake.service" /etc/systemd/system/nura-wake.service
+    install -o root -g root -m 0644 "$SRC/packaging/nura-power-broker.service" /etc/systemd/system/nura-power-broker.service
     systemctl daemon-reload
     say "systemd: unidade instalada (NAO habilitada)"
 else
     install -o root -g root -m 0755 "$SRC/packaging/nura-shell.initd" /etc/init.d/nura-shell
+    install -o root -g root -m 0755 "$SRC/packaging/nura-power-broker.initd" /etc/init.d/nura-power-broker
     say "OpenRC: script instalado (NAO habilitado)"
 fi
 # M11: recovery, teste manual e helper de brilho nao sao exclusivos
@@ -229,13 +243,19 @@ install -o root -g root -m 0755 "$SRC/packaging/nura-recovery" /usr/bin/nura-rec
 install -o root -g root -m 0755 "$SRC/packaging/nura-test" /usr/bin/nura-test
 install -o root -g root -m 0755 "$SRC/packaging/nura-brightness" /usr/bin/nura-brightness
 install -o root -g root -m 0755 "$SRC/packaging/nura-update" /usr/bin/nura-update
+# A2: broker de energia/carga + helpers estreitos (contrato do desktop).
+install -o root -g root -m 0644 "$SRC/packaging/power_broker.py" "$DEST/power_broker.py"
+install -o root -g root -m 0755 "$SRC/packaging/nura-power" /usr/bin/nura-power
+install -o root -g root -m 0755 "$SRC/packaging/nura-charge-control" /usr/bin/nura-charge-control
 if [ -d /etc/sudoers.d ] && command -v sudo >/dev/null 2>&1; then
     if command -v visudo >/dev/null 2>&1; then
         visudo -cf "$SRC/packaging/nura-brightness-sudoers"
         visudo -cf "$SRC/packaging/nura-update-sudoers"
+        visudo -cf "$SRC/packaging/nura-power-sudoers"
         install -o root -g root -m 0440 "$SRC/packaging/nura-brightness-sudoers" /etc/sudoers.d/nura-brightness
         install -o root -g root -m 0440 "$SRC/packaging/nura-update-sudoers" /etc/sudoers.d/nura-update
-        say "sudoers: brilho e nura-update (sem argumentos) liberados para dev (allowlist)"
+        install -o root -g root -m 0440 "$SRC/packaging/nura-power-sudoers" /etc/sudoers.d/nura-power
+        say "sudoers: brilho, nura-update (sem argumentos) e energia/carga (argumentos fixos) liberados para dev (allowlist)"
     else
         say "AVISO: visudo nao encontrado; sudoers de brilho NAO instalado (o helper foi instalado, mas o sudo nao o liberara)"
     fi
@@ -253,7 +273,9 @@ say "=== 5/5  verificando a instalacao ==="
 FALHAS=0
 for f in "$DEST/src/nura_shell.py" "$DEST/src/nura_terminal.py" \
          /usr/bin/nura-recovery /usr/bin/nura-test \
-         /usr/bin/nura-brightness /usr/bin/nura-update; do
+         /usr/bin/nura-brightness /usr/bin/nura-update \
+         /usr/bin/nura-power /usr/bin/nura-charge-control \
+         "$DEST/power_broker.py"; do
     if [ ! -e "$f" ]; then
         say "FALTA: $f"
         FALHAS=1
