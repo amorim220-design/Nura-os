@@ -90,3 +90,31 @@ A identidade AOA é constante e pública: qualquer host que replique AOA/Mirror 
 - **B7 (bordas dos parsers):** qualquer `ProtocolError` fecha a sessão `Mirror` (antes ela continuava utilizável após erro); tipos são validados na borda (`magic`, `clock`, autenticador, pacotes/quadros bytes-like, `timestamp_ms`/`angle` ints). **Mensagens pós-STAR:** em `streaming` a única mensagem do receptor definida no fio é o PING de 4 bytes zero; não há renegociação — qualquer outro pacote é erro de protocolo e encerra a sessão. O formato de fio não mudou.
 - **B8 (duplicação/caminhos fixos):** os três botões X11 (`tv_control`, `chromium_audio_button`, `tv_combined`) compartilham [x11_button.py](x11_button.py) com parâmetros explícitos (rótulos, geometria, subtítulo, fonte de estado/ação, display); socket e display são parâmetros com os padrões atuais (`/run/nura/ld36-live.sock`, `:0`), e a captura aceita `LD36_DISPLAY` somente local (`:N`). A duplicação `screen_source`×`screen_adaptive` e `chromium_audio`×`audio_reconnect` **não** foi extraída: a captura roda via stdin com `-IB` (sem diretório de módulos) e os relés de áudio são lançados como arquivo único com `-IB`, então um módulo compartilhado quebraria o lançamento atual sem mudar os lançadores de laboratório — resíduo consciente, não esquecimento.
 - **B9 (rajadas):** Expose em rajada é coalescido (dreno limitado por iteração, no máximo um repaint); respostas a PING têm token bucket (rajada de 8, recarga de 4/s) — PING excedente conta como liveness mas não gera eco, sem matar a sessão; `Stream.feed` drena no máximo 512 pacotes por chamada e o buffer de entrada é limitado.
+
+## Botão persistente "Espelhar na TV" (16/12/2026)
+
+Antes, o espelhamento só existia em RAM: o controlador que escutava em
+`/run/nura/ld36-live.sock` era temporário de laboratório e o botão sumia
+ao reiniciar. Agora o caminho é persistente e instalado:
+
+- **Serviço** `ld36_service.py`, instalado em `/usr/share/nura/ld36` e
+  habilitado no boot (`nura-ld36.service`/OpenRC) pelo instalador
+  oficial, com backup e dry-run. Roda como root só porque configfs do
+  gadget USB exige; o desktop continua `dev`, sem sudo.
+- **Botão** no Control Center ("Espelhar na TV", nas árvores `src/` e
+  `v9/src/`): mostra desligado/conectando/TV ativa/erro e manda apenas
+  `status`/`start`/`stop` ao socket (peercred: `dev` ou root, socket
+  `0660`). Nenhum shell, nenhum argumento livre.
+- **Sessão** reaproveita `trial_ep0.py` em modo contínuo
+  (`LD36_CONTINUOUS=1`: captura adaptativa sem teto de quadros,
+  `LD36_NO_TIMER=1`: o serviço/systemd é o supervisor; parar é SIGTERM
+  e o filho restaura o gadget base no `finally`). Habilitar o serviço
+  não inicia transmissão: espelhar exige o toque no botão.
+- Sem serviço respondendo, o cartão aparece indisponível com o motivo;
+  filho que morre sozinho vira estado `error`, nunca "live" falso.
+
+Validação pendente no aparelho/TV: instalar a `dev` atualizada,
+reiniciar, confirmar o cartão presente, iniciar/parar pelo botão,
+imagem/áudio na TV, restauração do perfil USB ao parar e temperatura
+em sessão longa. Testes em simulação: `test_ld36_service.py` e
+`device/nx591j/tests/test_ld36_button.py`.

@@ -377,7 +377,11 @@ def run(live):
     try:
         fd = build()
         print('ready', flush=True)
-        if live:
+        if live and os.environ.get('LD36_NO_TIMER') != '1':
+            # Ensaio de laboratorio: exige temporizador externo de
+            # restauracao. No servico persistente (LD36_NO_TIMER=1)
+            # quem supervisiona e o ld36_service + systemd, e o
+            # finally abaixo restaura o gadget em qualquer saida.
             subprocess.run(['systemctl', 'is-active', '--quiet',
                             'nura-ep0-back' + os.environ['LD36_RUN'] + '.timer'],
                            check=True, timeout=5)

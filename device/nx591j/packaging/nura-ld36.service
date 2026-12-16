@@ -1,0 +1,24 @@
+[Unit]
+Description=NURA OS espelhamento LD36 (botao Espelhar na TV)
+Documentation=file:/usr/share/nura/ld36/README.md
+After=local-fs.target systemd-udev-settle.service
+
+[Service]
+Type=simple
+# Root de proposito e so aqui: configurar o gadget USB em configfs
+# exige root. O desktop continua dev, sem sudo; ele so fala com o
+# socket /run/nura/ld36-live.sock (peercred: dev ou root, tres
+# comandos fixos). A captura de tela roda como dev (LD36_DESKTOP_UID).
+Environment=LD36_DESKTOP_UID=10000
+ExecStart=/usr/bin/python3 -B /usr/share/nura/ld36/ld36_service.py
+# Se cair no meio de uma sessao, o filho restaura o gadget base no
+# finally; o servico volta para o botao nao ficar morto ate o reboot.
+Restart=on-failure
+RestartSec=2
+KillSignal=SIGTERM
+TimeoutStopSec=10
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
