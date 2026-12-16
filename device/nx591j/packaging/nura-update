@@ -1,0 +1,44 @@
+#!/bin/sh
+# NURA OS — atualizacao local pelo dono, sem root geral.
+# Ver docs/ADMIN-LOCAL.md. Liberado ao dev por sudoers estreito,
+# SEM argumentos: qualquer argumento aborta.
+# So instala do staging fixo, apos conferir docs/SHA256SUMS da
+# arvore baixada. Nao reinicia sessao/aparelho, nao habilita boot.
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+if [ "$#" -ne 0 ]; then
+    echo "uso: nura-update (sem argumentos)" >&2
+    exit 2
+fi
+[ "$(id -u)" = "0" ] || { echo "ERRO: rode via sudo nura-update" >&2; exit 1; }
+
+STAGING=/var/lib/nura/update/incoming
+SRC="$STAGING/device/nx591j"
+INSTALLER="$SRC/packaging/install-nura.sh"
+
+# Staging fixo e sem symlink: o caminho nao pode ser redirecionado.
+for p in "$STAGING" "$SRC" "$INSTALLER"; do
+    if [ -L "$p" ] || [ ! -e "$p" ]; then
+        echo "ERRO: staging invalido ou ausente: $p" >&2
+        echo "Baixe e extraia a atualizacao em $STAGING e tente de novo." >&2
+        exit 1
+    fi
+done
+
+# Integridade: SHA256SUMS da propria arvore (consistencia contra
+# download corrompido). Autenticidade exige assinatura: etapa 2 do
+# desenho em docs/ADMIN-LOCAL.md.
+if [ -f "$STAGING/docs/SHA256SUMS" ]; then
+    (cd "$STAGING" && sha256sum -c docs/SHA256SUMS >/dev/null) || {
+        echo "ERRO: SHA256SUMS nao confere; nada foi instalado." >&2
+        exit 1
+    }
+    echo "[nura-update] SHA256SUMS OK"
+else
+    echo "ERRO: falta docs/SHA256SUMS no staging; nada foi instalado." >&2
+    exit 1
+fi
+
+echo "[nura-update] instalando de $SRC (backup e log pelo instalador)"
+exec /bin/sh "$INSTALLER"
