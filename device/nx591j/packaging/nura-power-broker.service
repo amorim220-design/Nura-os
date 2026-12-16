@@ -1,0 +1,21 @@
+[Unit]
+Description=NURA OS broker de energia/carga (A2)
+Documentation=file:/usr/share/nura/docs/BROKER-ENERGIA.md
+After=local-fs.target
+
+[Service]
+Type=simple
+# Root so porque sysfs de carga e reboot exigem; a fronteira e o
+# socket Unix com peercred + comandos fixos (power_broker.py).
+User=root
+ExecStart=/usr/bin/python3 -IB /usr/share/nura/power_broker.py
+Restart=on-failure
+RestartSec=3
+ProtectSystem=full
+PrivateTmp=true
+# Sem NoNewPrivileges/PrivateDevices: reboot e sysfs precisam.
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
