@@ -3,7 +3,10 @@ import ast
 import ctypes
 import hashlib
 import os
+import shutil
+import stat
 import sys
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import Mock
@@ -16,7 +19,9 @@ compile(source, 'desktop.py', 'exec')
 def extract(file, names):
     tree = ast.parse(file.read_bytes())
     nodes = [n for n in ast.walk(tree) if isinstance(n,(ast.ClassDef,ast.FunctionDef)) and n.name in names]
-    assert len(nodes) == len(names)
+    nodes += [n for n in tree.body if isinstance(n,ast.Assign) and any(
+        isinstance(t,ast.Name) and t.id=='_CHROMIUM_ENV_ALLOW' for t in n.targets)]
+    assert len([n for n in nodes if not isinstance(n,ast.Assign)]) == len(names)
     exec(compile(ast.Module(body=nodes,type_ignores=[]),str(file),'exec'),globals())
 
 now = 10.1
@@ -26,7 +31,7 @@ extract(base/'nura_window.py',['Widget','App','Window'])
 nura_window = NS(App=App,Window=Window)
 extract(base/'nura_shell.py',['NuraShell'])
 BaseShell = NuraShell
-extract(here/'desktop.py',['Clients','X11Backend','patch_window_controls','ChromiumEmbedApp','UnifiedWindowsShell'])
+extract(here/'desktop.py',['Clients','X11Backend','patch_window_controls','ChromiumEmbedApp','UnifiedWindowsShell','_chromium_profile','_chromium_env','_chromium_sandbox','_chromium_sandbox_helper','_userns_disponivel','_chromium_args'])
 patch_window_controls(nura_window,64)
 s=object.__new__(UnifiedWindowsShell)
 backend=object.__new__(X11Backend)
@@ -36,6 +41,7 @@ backend.desktop_win,backend.taskbar_win=11,12
 backend.dpy=None
 backend.root=720
 closing=[]
+closing_profiles=[]
 backend._ev_buf=(ctypes.c_char*192)()
 backend.repaint=True
 backend.x11.XPending.return_value=0

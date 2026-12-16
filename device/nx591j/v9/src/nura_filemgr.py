@@ -344,6 +344,35 @@ class FileManager(object):
                         % (acao, alvo))
         return alvo
 
+    def _guard_write(self, path, acao="operacao"):
+        """Guarda completa de escrita: raiz (sandbox) + PROTECTED.
+
+        Com `root` definido, um caminho dentro da raiz nao e recusado so
+        porque a propria raiz vive sob uma base protegida (ex.: root em
+        /home/dev): bases que sao ancestrais da raiz sao ignoradas, mas
+        qualquer outra base protegida alcancada pelo caminho real
+        (symlink) continua recusada.
+        """
+        alvo = self._guard_root(path, acao)
+        raiz = os.path.realpath(self.root).rstrip("/") if self.root else None
+        for cand in {alvo, os.path.realpath(alvo)}:
+            for base in self.protected:
+                base = base.rstrip("/")
+                if not base:
+                    if cand == "/":
+                        raise ProtectedPathError(
+                            "%s recusada: caminho protegido (%s)"
+                            % (acao, alvo))
+                    continue
+                if cand != base and not cand.startswith(base + "/"):
+                    continue
+                if raiz and (raiz == base
+                             or raiz.startswith(base + "/")):
+                    continue
+                raise ProtectedPathError(
+                    "%s recusada: caminho protegido (%s)" % (acao, alvo))
+        return alvo
+
     def _check_writable_dir(self, path):
         """Falha cedo (e com honestidade) se nao der para escrever no pai."""
         pai = os.path.dirname(path) or "."
@@ -539,8 +568,11 @@ class FileManager(object):
         progresso por arquivo).
         Se `dst` ja existe e overwrite=False, levanta FileExistsError.
         """
-        origem = self._resolve(src)
-        destino = self._resolve(dst)
+        origem = self._guard_write(src, "copia (origem)")
+        destino = self._guard_write(dst, "copia (destino)")
+        if os.path.islink(destino):
+            raise ProtectedPathError(
+                "copia recusada: destino e um link (%s)" % destino)
         if os.path.lexists(destino) and not overwrite:
             raise FileExistsError(
                 errno.EEXIST, os.strerror(errno.EEXIST), destino)
@@ -558,6 +590,8 @@ class FileManager(object):
             total = 0
         with open(origem, "rb") as fonte:
             flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+            if hasattr(os, "O_NOFOLLOW"):
+                flags |= os.O_NOFOLLOW
             fd = os.open(destino, flags, 0o600)
             with os.fdopen(fd, "wb") as saida:
                 feito = 0
@@ -569,7 +603,11 @@ class FileManager(object):
                     feito += len(bloco)
                     _call_progress(progress, feito, total)
         try:
-            shutil.copystat(origem, destino)   # permissao + mtime
+            # permissao (sem bits especiais setuid/setgid/sticky) + mtime
+            modo = stat_mod.S_IMODE(os.stat(origem).st_mode) & 0o777
+            os.chmod(destino, modo)
+            st = os.stat(origem)
+            os.utime(destino, ns=(st.st_atime_ns, st.st_mtime_ns))
         except OSError:
             pass          # alguns sistemas de arquivo nao suportam; a copia vale
         self._record("copy", destino, True,
@@ -587,18 +625,67 @@ class FileManager(object):
                 raise FileExistsError(
                     errno.EEXIST, os.strerror(errno.EEXIST), destino)
         total = 0
-        for dirpath, _dirnames, filenames in os.walk(origem):
+        ignorados = 0
+        origem_real = os.path.realpath(origem)
+        os.makedirs(destino, exist_ok=bool(overwrite))
+        for dirpath, dirnames, filenames in os.walk(origem):
+            rel = os.path.relpath(dirpath, origem)
+            alvo_dir = destino if rel == "." else os.path.join(destino, rel)
+            # nao desce em diretorio-link: ele e tratado como link abaixo
+            for nome in list(dirnames):
+                caminho = os.path.join(dirpath, nome)
+                if os.path.islink(caminho):
+                    dirnames.remove(nome)
+                    filenames.append(nome)
+                else:
+                    os.makedirs(os.path.join(alvo_dir, nome),
+                                exist_ok=True)
             for nome in filenames:
+                caminho = os.path.join(dirpath, nome)
+                alvo = os.path.join(alvo_dir, nome)
+                if os.path.islink(caminho):
+                    # so recria link cujo alvo real fica dentro da arvore;
+                    # link absoluto/externo nunca e preservado
+                    real = os.path.realpath(caminho)
+                    if real != origem_real and not real.startswith(
+                            origem_real + "/"):
+                        ignorados += 1
+                        continue
+                    if os.path.lexists(alvo):
+                        if not overwrite or os.path.isdir(alvo) \
+                                and not os.path.islink(alvo):
+                            raise FileExistsError(
+                                errno.EEXIST, os.strerror(errno.EEXIST),
+                                alvo)
+                        os.unlink(alvo)
+                    os.symlink(os.path.relpath(real, alvo_dir), alvo)
+                    continue
+                if os.path.islink(alvo):
+                    raise ProtectedPathError(
+                        "copia recusada: destino e um link (%s)" % alvo)
                 try:
-                    total += os.path.getsize(os.path.join(dirpath, nome))
+                    total += os.path.getsize(caminho)
                 except OSError:
                     pass
-        shutil.copytree(origem, destino, symlinks=True,
-                        dirs_exist_ok=bool(overwrite))
+                with open(caminho, "rb") as fonte:
+                    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+                    if hasattr(os, "O_NOFOLLOW"):
+                        flags |= os.O_NOFOLLOW
+                    fd = os.open(alvo, flags, 0o600)
+                    with os.fdopen(fd, "wb") as saida:
+                        shutil.copyfileobj(fonte, saida, 256 * 1024)
+                try:
+                    modo = stat_mod.S_IMODE(
+                        os.stat(caminho).st_mode) & 0o777
+                    os.chmod(alvo, modo)
+                    st = os.stat(caminho)
+                    os.utime(alvo, ns=(st.st_atime_ns, st.st_mtime_ns))
+                except OSError:
+                    pass
         self._record("copy", destino, True,
                      "%s -> %s" % (origem, destino))
         return {"src": origem, "dst": destino, "type": "dir",
-                "bytes": total, "ok": True}
+                "bytes": total, "ok": True, "skipped_links": ignorados}
 
     def move(self, src, dst, overwrite=False):
         """Move/renomeia src para dst.
@@ -608,8 +695,8 @@ class FileManager(object):
         overwrite=True; diretorio nunca e substituido por arquivo (e vice
         versa) para nao destruir nada por engano.
         """
-        origem = self._resolve(src)
-        destino = self._resolve(dst)
+        origem = self._guard_write(src, "movimento (origem)")
+        destino = self._guard_write(dst, "movimento (destino)")
         if os.path.lexists(destino):
             if not overwrite:
                 raise FileExistsError(
@@ -645,7 +732,7 @@ class FileManager(object):
         O novo nome nao pode ser vazio, nao pode conter '/' nem ser '.' ou
         '..' — nesses casos levanta ValueError.
         """
-        origem = self._guard(path, "renomeacao")
+        origem = self._guard_write(path, "renomeacao")
         if new_name is None:
             raise ValueError("nome novo obrigatorio")
         if isinstance(new_name, bytes):
@@ -661,7 +748,9 @@ class FileManager(object):
             raise ValueError("nome novo invalido: caractere nulo")
         if nome.strip() == "":
             raise ValueError("nome novo invalido: so espacos")
-        destino = os.path.join(os.path.dirname(origem) or "/", nome)
+        destino = self._guard_write(
+            os.path.join(os.path.dirname(origem) or "/", nome),
+            "renomeacao (destino)")
         if os.path.lexists(destino):
             raise FileExistsError(
                 errno.EEXIST, os.strerror(errno.EEXIST), destino)
@@ -672,7 +761,7 @@ class FileManager(object):
 
     def mkdir(self, path, parents=False):
         """Cria um diretorio. Erro se ja existir."""
-        alvo = self._resolve(path)
+        alvo = self._guard_write(path, "criacao de diretorio")
         if os.path.lexists(alvo):
             raise FileExistsError(
                 errno.EEXIST, os.strerror(errno.EEXIST), alvo)
@@ -685,13 +774,15 @@ class FileManager(object):
 
     def touch(self, path):
         """Cria um arquivo vazio. Erro se ja existir."""
-        alvo = self._resolve(path)
+        alvo = self._guard_write(path, "criacao de arquivo")
         if os.path.lexists(alvo):
             raise FileExistsError(
                 errno.EEXIST, os.strerror(errno.EEXIST), alvo)
         self._check_writable_dir(alvo)
-        with open(alvo, "ab"):
-            pass
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        os.close(os.open(alvo, flags, 0o644))
         self._record("touch", alvo, True)
         return alvo
 

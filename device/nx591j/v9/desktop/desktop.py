@@ -16,8 +16,10 @@ import os
 from pathlib import Path
 import shutil
 import socket
+import stat
 import subprocess
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, "/usr/share/nura/src")
@@ -550,6 +552,109 @@ def _install_nura_hooks(nura_shell):
         print("NURA-X11: wall charge hook:", exc, flush=True)
 
 
+# --- Lancamento do Chromium/Matchbox (A1/M1/M2 da auditoria) -----------
+# Perfil descartavel e privado, ambiente por allowlist e sandbox so
+# quando ha evidencia de que ele sobe (helper setuid ou user
+# namespaces): remover --no-sandbox as cegas poderia deixar o
+# navegador sem abrir no aparelho. NURA_CHROMIUM_SANDBOX=on|off forca
+# a decisao para validar no hardware; o padrao e "auto".
+
+_CHROMIUM_ENV_ALLOW = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ",
+                       "XAUTHORITY", "FONTCONFIG_PATH")
+
+
+def _chromium_profile(environ):
+    """Cria perfil descartavel 0700 (mkdtemp), preferindo o runtime dir."""
+    base = environ.get("XDG_RUNTIME_DIR") or ""
+    if base and os.path.isdir(base) and not os.path.islink(base):
+        try:
+            st = os.stat(base)
+            if st.st_uid == os.getuid() \
+                    and stat.S_IMODE(st.st_mode) & 0o077 == 0:
+                return tempfile.mkdtemp(prefix="nura-chromium-", dir=base)
+        except OSError:
+            pass
+    return tempfile.mkdtemp(prefix="nura-chromium-")
+
+
+def _chromium_env(environ, profile):
+    """Ambiente minimo: nada de LD_*/PYTHON*/SSH/DBUS/WAYLAND herdados."""
+    env = {k: environ[k] for k in _CHROMIUM_ENV_ALLOW if environ.get(k)}
+    env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
+    env["DISPLAY"] = ":0"
+    env["HOME"] = profile
+    runtime = environ.get("XDG_RUNTIME_DIR") or ""
+    if runtime and os.path.isdir(runtime) and not os.path.islink(runtime):
+        env["XDG_RUNTIME_DIR"] = runtime
+    return env
+
+
+def _chromium_sandbox(environ, euid=None, helper=None, userns=None):
+    """True se o Chromium deve subir COM sandbox (sem --no-sandbox)."""
+    modo = (environ.get("NURA_CHROMIUM_SANDBOX") or "auto").strip().lower()
+    if modo == "off":
+        return False
+    if euid is None:
+        euid = os.getuid()
+    if euid == 0:
+        return False            # sandbox nao sobe como root
+    if modo == "on":
+        return True
+    if helper is None:
+        helper = _chromium_sandbox_helper()
+    if helper:
+        return True
+    if userns is None:
+        userns = _userns_disponivel()
+    return bool(userns)
+
+
+def _chromium_sandbox_helper():
+    for caminho in ("/usr/lib/chromium/chrome-sandbox",
+                    "/usr/lib/chromium-browser/chrome-sandbox",
+                    "/opt/google/chrome/chrome-sandbox"):
+        try:
+            st = os.stat(caminho)
+        except OSError:
+            continue
+        if st.st_uid == 0 and st.st_mode & stat.S_ISUID:
+            return caminho
+    return None
+
+
+def _userns_disponivel():
+    try:
+        with open("/proc/sys/kernel/unprivileged_userns_clone") as fh:
+            if fh.read().strip() == "0":
+                return False
+    except OSError:
+        pass
+    try:
+        with open("/proc/sys/user/max_user_namespaces") as fh:
+            return int(fh.read().strip()) > 0
+    except (OSError, ValueError):
+        return False
+
+
+def _chromium_args(profile, rect, sandbox):
+    cx, cy, cw, ch = rect
+    args = ["/usr/bin/chromium"]
+    if not sandbox:
+        args.append("--no-sandbox")
+    args += [
+        "--disable-gpu",
+        "--disable-dev-shm-usage",
+        "--no-first-run",
+        "--disable-background-networking",
+        "--force-device-scale-factor=1.5",
+        "--user-data-dir=" + profile,
+        f"--window-position={cx},{cy}",
+        f"--window-size={int(cw / 1.5)},{int(ch / 1.5)}",
+        "https://www.google.com/",
+    ]
+    return args
+
+
 def main():
     # Corrige leitura de armazenamento: redireciona '/' (overlay 256MB) para p48 real (/run/nura/lower)
     _orig_disk_usage = shutil.disk_usage
@@ -572,6 +677,7 @@ def main():
     kb_bin = shutil.which("matchbox-keyboard")
 
     closing = []
+    closing_profiles = []   # (proc, perfil) aguardando o processo morrer
 
     class ChromiumEmbedApp(nura_window.App):
         title = "Chromium"
@@ -604,25 +710,17 @@ def main():
                 self.window.y = 60
                 self.window.w = 1600
                 self.window.h = 880
-            env = dict(os.environ)
-            env["DISPLAY"] = ":0"
-            env["HOME"] = "/tmp/nura-chromium-home"
-            Path(env["HOME"]).mkdir(parents=True, exist_ok=True)
+            self._profile = _chromium_profile(os.environ)
+            env = _chromium_env(os.environ, self._profile)
             self._env = env
-            cx, cy, cw, ch = self.window.content_rect() if self.window else (160, 110, 1600, 830)
+            sandbox = _chromium_sandbox(os.environ)
+            print("NURA Chromium sandbox:", "ligado" if sandbox else
+                  "DESLIGADO (--no-sandbox; sem helper/userns comprovados,"
+                  " validar no aparelho ou NURA_CHROMIUM_SANDBOX=on)",
+                  flush=True)
+            rect = self.window.content_rect() if self.window else (160, 110, 1600, 830)
             self.proc = subprocess.Popen(
-                [
-                    "/usr/bin/chromium",
-                    "--no-sandbox",
-                    "--disable-gpu",
-                    "--disable-dev-shm-usage",
-                    "--no-first-run",
-                    "--disable-background-networking",
-                    "--force-device-scale-factor=1.5",
-                    f"--window-position={cx},{cy}",
-                    f"--window-size={int(cw / 1.5)},{int(ch / 1.5)}",
-                    "https://www.google.com/",
-                ],
+                _chromium_args(self._profile, rect, sandbox),
                 env=env,
             )
 
@@ -793,6 +891,14 @@ def main():
                     self.proc.terminate()
                 except ProcessLookupError:
                     pass
+            # perfil descartavel: apaga quando o processo morrer
+            perfil = getattr(self, "_profile", None)
+            if perfil:
+                if self.proc is None or self.proc.poll() is not None:
+                    shutil.rmtree(perfil, ignore_errors=True)
+                else:
+                    closing_profiles.append((self.proc, perfil))
+                self._profile = None
             backend.repaint = True
 
     BaseShell = nura_shell.NuraShell
@@ -818,6 +924,14 @@ def main():
         def _pump_input(self):
             if closing:
                 closing[:] = [p for p in closing if p.poll() is None]
+            if closing_profiles:
+                vivos = []
+                for proc, perfil in closing_profiles:
+                    if proc.poll() is None:
+                        vivos.append((proc, perfil))
+                    else:
+                        shutil.rmtree(perfil, ignore_errors=True)
+                closing_profiles[:] = vivos
             super()._pump_input()
             if backend.repaint:
                 self.dirty = True
