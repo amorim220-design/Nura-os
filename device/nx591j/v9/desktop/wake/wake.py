@@ -9,7 +9,14 @@ Defesa em profundidade (bug 16/12/2026: tela apagou e nao acordou):
 - qualquer evento de qualquer dispositivo de entrada acorda;
 - dispositivos que somem sao removidos e reabertos periodicamente;
 - drop de privilegios mantem os grupos suplementares (input/video),
-  sem os quais /dev/input e o backlight ficam inacessiveis.
+  sem os quais /dev/input e o backlight ficam inacessiveis;
+- em repouso a capa preta e override_redirect, recebe o foco e faz
+  grab de ponteiro E teclado (M19): teclado externo nao digita no
+  app focado com a tela escura -- o evento acorda via evdev, como
+  qualquer outro. Continua nao sendo bloqueio de sessao (sem senha);
+- falha ao escurecer nao consome o idle inteiro (M20): retenta com
+  backoff curto; restaurar o brilho tambem retenta com backoff e
+  loga uma vez por sequencia de falhas, sem martelar o helper sudo.
 """
 import ctypes as C
 import os
@@ -31,11 +38,25 @@ EVENT = struct.Struct('@llHHi')
 IDLE = 600
 DEFAULT_BRIGHTNESS = 2048
 REOPEN_EVERY = 5.0
+SLEEP_RETRY = 30.0      # falha ao escurecer: retenta em 30 s, nao em 600
+RESTORE_RETRY = 1.0     # falha ao restaurar brilho: no maximo 1 tentativa/s
 HEARTBEAT = Path(os.environ.get('NURA_WAKE_HEARTBEAT', '/tmp/nura-wake.heartbeat'))
 
 
 def log(msg):
     print('nura-wake: %s' % msg, file=sys.stderr, flush=True)
+
+
+_logged_once = set()
+
+
+def log_once(origem, msg):
+    """Loga uma vez por origem (falha repetida a cada tick nao inunda)."""
+    if origem in _logged_once:
+        return False
+    _logged_once.add(origem)
+    log(msg)
+    return True
 
 
 def clamp_brightness(value, maximum=None):
@@ -154,9 +175,37 @@ def xset(*args, runner=None):
         return False
 
 
+class _XSetWindowAttributes(C.Structure):
+    _fields_ = [
+        ('background_pixmap', C.c_ulong), ('background_pixel', C.c_ulong),
+        ('border_pixmap', C.c_ulong), ('border_pixel', C.c_ulong),
+        ('bit_gravity', C.c_int), ('win_gravity', C.c_int),
+        ('backing_store', C.c_int), ('backing_planes', C.c_ulong),
+        ('backing_pixel', C.c_ulong), ('save_under', C.c_int),
+        ('event_mask', C.c_long), ('do_not_propagate_mask', C.c_long),
+        ('override_redirect', C.c_int), ('colormap', C.c_ulong),
+        ('cursor', C.c_ulong),
+    ]
+
+
+_CW_OVERRIDE_REDIRECT = 1 << 9
+_GRAB_ASYNC = 1
+_REVERT_TO_PARENT = 2
+
+
 class Cover:
-    def __init__(self):
-        lib = C.CDLL('libX11.so.6')
+    """Capa preta do repouso: override_redirect + foco + grabs (M19).
+
+    Sem grab de teclado, um teclado externo digitava no app focado
+    com a tela escura (e nao acordava pelo X; o wake e via evdev).
+    O foco anterior e salvo e restaurado ao acordar. Erros X sao
+    logados por um handler proprio: o handler padrao do Xlib mata o
+    processo, o que com a tela escura e o pior desfecho (M20) -- ex.:
+    restaurar o foco para uma janela que morreu durante o repouso.
+    """
+
+    def __init__(self, lib=None):
+        lib = lib if lib is not None else C.CDLL('libX11.so.6')
         P, W, I = C.c_void_p, C.c_ulong, C.c_int
 
         def fn(name, result, *args):
@@ -164,43 +213,102 @@ class Cover:
             f.restype, f.argtypes = result, args
             return f
 
+        self._x_error_handler = None
+        set_handler = getattr(lib, 'XSetErrorHandler', None)
+        if set_handler is not None:
+            handler_type = C.CFUNCTYPE(I, P, P)
+            self._x_error_handler = handler_type(
+                lambda _dpy, _err: (log_once('x-error',
+                                             'erro X ignorado (capa)'), 0)[1])
+            set_handler.restype, set_handler.argtypes = P, [handler_type]
+            set_handler(self._x_error_handler)
+
         self.d = fn('XOpenDisplay', P, C.c_char_p)(None)
         if not self.d:
             raise RuntimeError('No display')
         root = fn('XDefaultRootWindow', W, P)(self.d)
         self.w = fn('XCreateSimpleWindow', W, P, W, I, I, C.c_uint, C.c_uint,
                     C.c_uint, W, W)(self.d, root, 0, 0, 1920, 1920, 0, 0, 0)
+        # Fora do WM: nada reposiciona nem empilha acima da capa.
+        attrs = _XSetWindowAttributes()
+        attrs.override_redirect = 1
+        fn('XChangeWindowAttributes', I, P, W, W,
+           C.POINTER(_XSetWindowAttributes))(
+               self.d, self.w, _CW_OVERRIDE_REDIRECT, C.byref(attrs))
         self.show = fn('XMapRaised', I, P, W)
         self.hide = fn('XUnmapWindow', I, P, W)
         self.sync = fn('XSync', I, P, I)
         self.grab = fn('XGrabPointer', I, P, W, I, C.c_uint, I, I, W, W, W)
         self.release = fn('XUngrabPointer', I, P, W)
+        self.grab_kbd = fn('XGrabKeyboard', I, P, W, I, I, I, W)
+        self.release_kbd = fn('XUngrabKeyboard', I, P, W)
+        self.get_focus = fn('XGetInputFocus', I, P, C.POINTER(W),
+                            C.POINTER(I))
+        self.set_focus = fn('XSetInputFocus', I, P, W, I, W)
+        self._active = False
+        self._saved_focus = None
+        self._saved_revert = _REVERT_TO_PARENT
+
+    def _save_focus(self):
+        focus, revert = C.c_ulong(0), C.c_int(_REVERT_TO_PARENT)
+        self.get_focus(self.d, C.byref(focus), C.byref(revert))
+        # 0=None, 1=PointerRoot: nada concreto para restaurar depois.
+        self._saved_focus = focus.value if focus.value > 1 else None
+        self._saved_revert = revert.value
 
     def enable(self):
+        if self._active:
+            return True
+        self._save_focus()
         self.show(self.d, self.w)
         self.sync(self.d, 1)
-        if self.grab(self.d, self.w, 0, 0, 1, 1, 0, 0, 0):
-            self.disable()
+        self.set_focus(self.d, self.w, _REVERT_TO_PARENT, 0)
+        if self.grab(self.d, self.w, 0, 0, _GRAB_ASYNC, _GRAB_ASYNC,
+                     0, 0, 0):
+            log('XGrabPointer recusado; nao escurecendo')
+            self._rollback()
             return False
+        if self.grab_kbd(self.d, self.w, 0, _GRAB_ASYNC, _GRAB_ASYNC, 0):
+            log('XGrabKeyboard recusado; nao escurecendo')
+            self._rollback()
+            return False
+        self.sync(self.d, 0)
+        self._active = True
         return True
 
-    def disable(self):
+    def _rollback(self):
+        self.release_kbd(self.d, 0)
         self.release(self.d, 0)
         self.hide(self.d, self.w)
-        self.sync(self.d, 1)
+        if self._saved_focus:
+            self.set_focus(self.d, self._saved_focus,
+                           self._saved_revert, 0)
+        self._saved_focus = None
+        self.sync(self.d, 0)
+
+    def disable(self):
+        if not self._active:
+            self.hide(self.d, self.w)
+            self.sync(self.d, 1)
+            return
+        self._active = False
+        self._rollback()
 
 
 class WakeController:
     """Maquina de estados blank/wake, testavel sem hardware."""
 
     def __init__(self, cover, brightness_set, brightness_get, dpms_on,
-                 idle=IDLE, maximum=None):
+                 idle=IDLE, maximum=None, sleep_retry=SLEEP_RETRY,
+                 restore_retry=RESTORE_RETRY):
         self.cover = cover
         self.set_b = brightness_set
         self.get_b = brightness_get
         self.dpms_on = dpms_on
         self.idle = idle
         self.maximum = maximum
+        self.sleep_retry = sleep_retry
+        self.restore_retry = restore_retry
         self.dark = False
         self.saved = DEFAULT_BRIGHTNESS
         self.last = 0.0
@@ -208,6 +316,8 @@ class WakeController:
         self.touching = False
         self.release_at = None
         self.restore_pending = False
+        self._restore_next = 0.0
+        self._restore_logged = False
 
     def sleep(self, now):
         if self.dark:
@@ -220,8 +330,13 @@ class WakeController:
             log('cover.enable falhou: %s' % exc)
             covered = False
         if not covered:
-            log('sem capa preta; nao escurecendo (tela continua utilizavel)')
-            self.last = now
+            # Nao consome o idle inteiro (M20): sem atividade nova,
+            # retenta apos sleep_retry; atividade atualiza `last` e
+            # adia normalmente. Antes, uma falha de hardware so
+            # retentava 600 s depois.
+            log('sem capa preta; nao escurecendo (tela continua '
+                'utilizavel); retentando em %.0f s' % self.sleep_retry)
+            self.last = now - self.idle + self.sleep_retry
             return False
         self.dark = True
         if not self.set_b(1):
@@ -242,14 +357,20 @@ class WakeController:
         if self.set_b(target):
             self.dark = False
             self.restore_pending = False
+            self._restore_logged = False
             self.release_at = now + 0.35
             print('awake', flush=True)
             return True
-        # Nao desiste: continua escuro mas retenta a cada tick/evento,
+        # Nao desiste: continua escuro mas retenta com backoff (o tick
+        # roda a cada 0,25 s; sem isso o helper sudo era martelado),
         # com a capa removida para qualquer luz que volte ser visivel.
+        # Evento novo (action='wake') retenta na hora, sem esperar.
         self.restore_pending = True
+        self._restore_next = now + self.restore_retry
         self._release_cover()
-        log('restaurar brilho falhou; retentando')
+        if not self._restore_logged:
+            self._restore_logged = True
+            log('restaurar brilho falhou; retentando com backoff')
         return False
 
     def _release_cover(self):
@@ -281,7 +402,7 @@ class WakeController:
         return 'wake' if self.dark else None
 
     def tick(self, now, action=None):
-        if self.restore_pending:
+        if self.restore_pending and now >= self._restore_next:
             self.wake(now)
         if (self.release_at is not None and now >= self.release_at
                 and (not self.touching or now > self.release_at + 8)):
@@ -312,10 +433,33 @@ def _dpms_on():
         xset('-dpms')
 
 
+def open_cover(factory=None, tries=30, sleep=time.sleep):
+    """Abre a capa X com retry: o X pode ainda nao estar pronto (M20).
+
+    Antes, qualquer falha aqui matava o processo antes do laco (o
+    supervisor relancava, mas em servico avulso era morte silenciosa
+    sem blank). Esgotadas as tentativas, levanta para o supervisor.
+    """
+    factory = factory or Cover
+    for attempt in range(1, tries + 1):
+        try:
+            return factory()
+        except Exception as exc:
+            log('abrir capa X falhou (%d/%d): %s' % (attempt, tries, exc))
+            if attempt == tries:
+                raise
+            sleep(1.0)
+
+
 def run():
     inputs = open_inputs()
     drop_privileges()
-    cover = Cover()
+    # Sonda pos-drop (M20): sem escrita direta no backlight, o caminho
+    # e o helper sudo -- registrar ja na subida, nao so no 1o blank.
+    if not os.access(LIGHT, os.W_OK):
+        log('sem escrita direta em %s como uid %d; brilho via helper %s '
+            '(sudoers) ou grupo video/udev' % (LIGHT, os.getuid(), HELPER))
+    cover = open_cover()
     xset('s', 'off')
     xset('-dpms')
     ctl = WakeController(
@@ -344,8 +488,8 @@ def run():
             now = time.monotonic()
             try:
                 HEARTBEAT.write_text(str(int(time.time())))
-            except OSError:
-                pass
+            except OSError as exc:
+                log_once('heartbeat', 'heartbeat falhou: %s' % exc)
             action = requests.pop(0) if requests else None
             if action == 'stop':
                 return

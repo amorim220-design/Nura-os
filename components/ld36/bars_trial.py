@@ -7,6 +7,8 @@ import signal
 import threading
 import time
 
+from usb_write import writer as usb_writer
+
 
 def payloads():
     raw = Path(__file__).with_name('bars.h264').read_bytes()
@@ -22,12 +24,16 @@ def payloads():
 def drain(fd):
     # Bounded test only. Drain incoming control traffic without executing commands.
     try:
-        for i in range(128):
+        # Until EOF: the old 128-read cap let the RX endpoint fill and
+        # stall the adapter mid-test (M14).
+        i = 0
+        while True:
             block = os.read(fd, 4096)
             if not block:
                 break
             if i < 5:
                 print('RX bytes', len(block), flush=True)
+            i += 1
     except OSError:
         pass
     finally:
@@ -43,8 +49,9 @@ def send(session, tx, rx):
     signal.alarm(4)
     def emit(buf):
         session.video(buf, int(time.time() * 1000))
+        write = usb_writer(tx, deadline=time.monotonic() + 2)
         while session.pending:
-            if not session.write_once(lambda data: os.write(tx, data)):
+            if not session.write_once(write):
                 raise IOError('VDAT blocked')
     emit(config)
     print('config written', flush=True)

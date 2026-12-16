@@ -8,11 +8,15 @@
 #
 # O que faz:
 #   1. instala python3 + py3-cairo (+ py3-pillow opcional)
-#   2. copia o codigo do NURA para /usr/share/nura
+#   2. copia o codigo do NURA para /usr/share/nura (com backup da
+#      instalacao anterior em /var/lib/nura/backup, se houver)
 #   3. cria /etc/nura (configuracao) e /var/lib/nura (estado)
-#   4. instala a unidade systemd (ou o script OpenRC)
+#   4. instala a unidade systemd (ou o script OpenRC), mais
+#      nura-recovery, nura-test e o helper de brilho + sudoers
+#      (nos dois inits: M11)
 #   5. NAO habilita no boot (isso e um passo separado, autorizado
 #      a parte)
+#   6. registra tudo em /var/log/nura-install.log
 #
 # O que NAO faz:
 #   - nao mexe no bootloader, no initramfs, no kernel nem em particoes
@@ -22,16 +26,49 @@
 
 set -e
 
+usage() {
+    # so builtins: validar argumento nao pode depender do PATH
+    printf '%s\n' \
+        'uso: sh install-nura.sh [--dry-run]' \
+        '' \
+        '  --dry-run   mostra o plano de instalacao e sai, sem exigir root' \
+        '              e sem alterar nada.' \
+        '  -h, --help  mostra esta ajuda.' \
+        '' \
+        'Sem argumentos, instala de verdade (exige root e autorizacao' \
+        'explicita do usuario). Qualquer outro argumento aborta.'
+}
+
+# M10: argumento desconhecido aborta com uso/erro. Antes, so
+# "--dry-run" exato era reconhecido e um erro de digitacao caia
+# direto na instalacao real.
 DRY=0
-[ "$1" = "--dry-run" ] && DRY=1
+for arg in "$@"; do
+    case "$arg" in
+        --dry-run) DRY=1 ;;
+        -h|--help) usage; exit 0 ;;
+        *)
+            echo "ERRO: argumento desconhecido: $arg" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
 
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
 DEST=/usr/share/nura
 CONF=/etc/nura
 STATE=/var/lib/nura
 LOG=/var/log/nura-install.log
+LOGGING=0
+BACKUP=""
 
-say() { echo "[install-nura] $*"; }
+say() {
+    echo "[install-nura] $*"
+    if [ "$LOGGING" = "1" ]; then
+        echo "[install-nura] $*" >> "$LOG" 2>/dev/null || true
+    fi
+}
 run() {
     if [ "$DRY" = "1" ]; then
         say "(dry-run) $*"
@@ -41,7 +78,59 @@ run() {
     fi
 }
 
-[ "$(id -u)" = "0" ] || { say "ERRO: precisa de root"; exit 1; }
+# Origem conferida antes de qualquer alteracao (e tambem no dry-run,
+# que so le): instalar de uma arvore incompleta deixaria o aparelho
+# com servico apontando para arquivo inexistente.
+for f in src/nura_shell.py src/nura_terminal.py src/nura_recovery.py \
+         packaging/nura-recovery packaging/nura-test \
+         packaging/nura-brightness packaging/nura-brightness-sudoers \
+         packaging/nura-shell.service packaging/nura-wake.service \
+         packaging/nura-shell.initd; do
+    if [ ! -f "$SRC/$f" ]; then
+        say "ERRO: origem incompleta: falta $SRC/$f"
+        exit 1
+    fi
+done
+
+# M10: dry-run nao exige root e nao escreve nada (nem o log).
+if [ "$DRY" = "1" ]; then
+    say "=== dry-run: plano de instalacao ==="
+    run apk add python3 py3-cairo
+    run mkdir -p "$DEST" "$CONF" "$STATE/backup"
+    say "(dry-run) backup da instalacao anterior em $STATE/backup (se houver)"
+    run cp -r "$SRC/src" "$DEST/"
+    if [ -d "$SRC/v9/desktop/wake" ]; then
+        run cp "$SRC/v9/desktop/wake/wake.py" "$DEST/desktop/wake/"
+    fi
+    if [ -d /run/systemd/system ]; then
+        say "(dry-run) systemd: nura-shell.service + nura-wake.service em /etc/systemd/system (NAO habilitados)"
+    else
+        say "(dry-run) OpenRC: nura-shell em /etc/init.d (NAO habilitado)"
+    fi
+    run install -o root -g root -m 0755 "$SRC/packaging/nura-recovery" /usr/bin/nura-recovery
+    run install -o root -g root -m 0755 "$SRC/packaging/nura-test" /usr/bin/nura-test
+    run install -o root -g root -m 0755 "$SRC/packaging/nura-brightness" /usr/bin/nura-brightness
+    run install -o root -g root -m 0440 "$SRC/packaging/nura-brightness-sudoers" /etc/sudoers.d/nura-brightness
+    say "(dry-run) log da instalacao real: $LOG"
+    say ""
+    say "dry-run: nenhuma alteracao foi feita."
+    say "para instalar de verdade, rode sem --dry-run (como root)."
+    exit 0
+fi
+
+[ "$(id -u)" = "0" ] || { say "ERRO: precisa de root (ou use --dry-run)"; exit 1; }
+
+# M10: o log prometido passa a ser escrito de verdade.
+if : >> "$LOG" 2>/dev/null; then
+    chmod 0600 "$LOG" 2>/dev/null || true
+    LOGGING=1
+else
+    say "AVISO: nao consegui escrever $LOG; seguindo sem log em arquivo"
+fi
+# set -e sem trap deixava instalacao parcial silenciosa: pelo menos
+# registra a interrupcao (e onde esta o backup) no log e no terminal.
+trap 'rc=$?; if [ "$rc" -ne 0 ]; then say "ERRO: instalacao interrompida (exit $rc); pode estar parcial.${BACKUP:+ Backup da instalacao anterior em $BACKUP}"; fi' EXIT
+say "=== install-nura iniciado em $(date '+%Y-%m-%d %H:%M:%S') (origem: $SRC) ==="
 
 say "=== 1/5  simulando as dependencias de pacotes ==="
 if command -v apk >/dev/null 2>&1; then
@@ -49,14 +138,8 @@ if command -v apk >/dev/null 2>&1; then
     say "--- conferindo o tamanho total do download:"
     apk add --simulate python3 py3-cairo 2>&1 | grep -iE 'OK:|MB' | tail -3 || true
 else
-    say "apk nao encontrado (rode dentro do aparelho)"
-fi
-
-if [ "$DRY" = "1" ]; then
-    say ""
-    say "dry-run: nenhuma alteracao foi feita."
-    say "para instalar de verdade, rode sem --dry-run."
-    exit 0
+    say "ERRO: apk nao encontrado (rode dentro do aparelho)"
+    exit 1
 fi
 
 say "=== 2/5  instalando os pacotes ==="
@@ -79,6 +162,27 @@ for g in video input audio; do
     getent group "$g" >/dev/null 2>&1 || addgroup -S "$g" 2>/dev/null || true
     addgroup dev "$g" 2>/dev/null || true
 done
+# M10: backup do que sera sobrescrito, antes de sobrescrever.
+if [ -d "$DEST/src" ]; then
+    BACKUP="$STATE/backup/pre-install-$(date +%Y%m%d%H%M%S)"
+    mkdir -p "$BACKUP"
+    cp -a "$DEST/src" "$BACKUP/" 2>/dev/null || true
+    if [ -d "$DEST/desktop" ]; then
+        cp -a "$DEST/desktop" "$BACKUP/" 2>/dev/null || true
+    fi
+    for f in /usr/bin/nura-recovery /usr/bin/nura-test \
+             /usr/bin/nura-brightness \
+             /etc/systemd/system/nura-shell.service \
+             /etc/systemd/system/nura-wake.service \
+             /etc/init.d/nura-shell \
+             /etc/sudoers.d/nura-brightness; do
+        if [ -f "$f" ]; then
+            cp -a "$f" "$BACKUP/" 2>/dev/null || true
+        fi
+    done
+    chown -R dev:dev "$BACKUP" 2>/dev/null || true
+    say "backup da instalacao anterior em $BACKUP"
+fi
 cp -r "$SRC/src" "$DEST/"
 # wake (blank/acordar): o desktop supervisiona o processo; a unidade
 # systemd e alternativa para quem sobe o shell por servico.
@@ -86,37 +190,78 @@ if [ -d "$SRC/v9/desktop/wake" ]; then
     mkdir -p "$DEST/desktop/wake"
     cp "$SRC/v9/desktop/wake/wake.py" "$SRC/v9/desktop/wake/README.md" "$DEST/desktop/wake/"
 fi
+# M11: o desktop X11 (v9/desktop) tambem faz parte do aparelho; sem
+# ele o instalado nao reproduz a arvore do dispositivo. (O broker
+# privilegiado continua fora do repo: residuo A2, nao instalavel.)
+if [ -f "$SRC/v9/desktop/desktop.py" ]; then
+    mkdir -p "$DEST/desktop"
+    cp "$SRC/v9/desktop/desktop.py" "$DEST/desktop/"
+    chmod 0755 "$DEST/desktop/desktop.py"
+fi
 [ -d "$SRC/assets" ] && cp -r "$SRC/assets" "$DEST/"
 [ -d "$SRC/docs" ] && cp -r "$SRC/docs" "$DEST/"
 mkdir -p "$DEST/assets/splash"
 cp "$SRC/assets/splash/"*.png "$DEST/assets/splash/" 2>/dev/null || true
+chown -R root:root "$DEST"
 chmod 0755 "$DEST/src/"*.py
 
-say "=== 4/5  instalcando o servico ==="
+say "=== 4/5  instalando o servico ==="
 if [ -d /run/systemd/system ]; then
-    cp "$SRC/packaging/nura-shell.service" /etc/systemd/system/
-    cp "$SRC/packaging/nura-wake.service" /etc/systemd/system/
+    install -o root -g root -m 0644 "$SRC/packaging/nura-shell.service" /etc/systemd/system/nura-shell.service
+    install -o root -g root -m 0644 "$SRC/packaging/nura-wake.service" /etc/systemd/system/nura-wake.service
     systemctl daemon-reload
     say "systemd: unidade instalada (NAO habilitada)"
 else
-    cp "$SRC/packaging/nura-shell.initd" /etc/init.d/nura-shell
-    chmod 0755 /etc/init.d/nura-shell
+    install -o root -g root -m 0755 "$SRC/packaging/nura-shell.initd" /etc/init.d/nura-shell
     say "OpenRC: script instalado (NAO habilitado)"
 fi
-cp "$SRC/packaging/nura-recovery" /usr/bin/nura-recovery
-chmod 0755 /usr/bin/nura-recovery
-if [ -d /run/systemd/system ]; then
-    install -m 0755 "$SRC/packaging/nura-test" /usr/bin/nura-test
-    if [ -d /etc/sudoers.d ] && command -v visudo >/dev/null 2>&1; then
+# M11: recovery, teste manual e helper de brilho nao sao exclusivos
+# do systemd. Antes so o ramo systemd os instalava e o OpenRC ficava
+# sem brilho via sudo e sem nura-test (instalado != aparelho).
+install -o root -g root -m 0755 "$SRC/packaging/nura-recovery" /usr/bin/nura-recovery
+install -o root -g root -m 0755 "$SRC/packaging/nura-test" /usr/bin/nura-test
+install -o root -g root -m 0755 "$SRC/packaging/nura-brightness" /usr/bin/nura-brightness
+if [ -d /etc/sudoers.d ] && command -v sudo >/dev/null 2>&1; then
+    if command -v visudo >/dev/null 2>&1; then
         visudo -cf "$SRC/packaging/nura-brightness-sudoers"
-        install -o root -g root -m 0755 "$SRC/packaging/nura-brightness" /usr/bin/nura-brightness
         install -o root -g root -m 0440 "$SRC/packaging/nura-brightness-sudoers" /etc/sudoers.d/nura-brightness
+        say "sudoers: helper de brilho liberado para dev (allowlist)"
+    else
+        say "AVISO: visudo nao encontrado; sudoers de brilho NAO instalado (o helper foi instalado, mas o sudo nao o liberara)"
     fi
+else
+    say "AVISO: sudo ou /etc/sudoers.d ausente; sudoers de brilho NAO instalado (o helper foi instalado, mas o sudo nao o liberara)"
 fi
 
 say "=== 5/5  verificando a instalacao ==="
-python3 -c "import cairo; print('    pycairo', cairo.version)"
-PYTHONPATH="$DEST/src" python3 -c "import nura_theme, nura_ui, nura_fb, nura_input; print('    modulos NURA: OK')"
+FALHAS=0
+for f in "$DEST/src/nura_shell.py" "$DEST/src/nura_terminal.py" \
+         /usr/bin/nura-recovery /usr/bin/nura-test \
+         /usr/bin/nura-brightness; do
+    if [ ! -e "$f" ]; then
+        say "FALTA: $f"
+        FALHAS=1
+    fi
+done
+if [ -d "$SRC/v9/desktop/wake" ] && [ ! -e "$DEST/desktop/wake/wake.py" ]; then
+    say "FALTA: $DEST/desktop/wake/wake.py"
+    FALHAS=1
+fi
+if [ "$FALHAS" != "0" ]; then
+    say "ERRO: instalacao incompleta (arquivos acima faltando)"
+    exit 1
+fi
+# Importar o codigo recem-copiado como root executaria codigo da
+# origem com privilegio total: a verificacao roda como dev, que e
+# quem vai executar o desktop.
+CODIGO='import os, sys; sys.path.insert(0, os.path.join(os.environ["NURA_DEST"], "src")); import cairo; print("    pycairo", cairo.version); import nura_theme, nura_ui, nura_fb, nura_input; print("    modulos NURA: OK")'
+if command -v runuser >/dev/null 2>&1; then
+    runuser -u dev -- env HOME="$STATE" NURA_DEST="$DEST" /usr/bin/python3 -B -c "$CODIGO"
+elif command -v su >/dev/null 2>&1; then
+    su dev -s /bin/sh -c "HOME='$STATE' NURA_DEST='$DEST' /usr/bin/python3 -B -c '$CODIGO'"
+else
+    say "AVISO: sem runuser/su; verificacao de importacao pulada (nao importar como root)"
+fi
 
 say ""
 say "INSTALADO. O desktop NAO foi habilitado no boot."

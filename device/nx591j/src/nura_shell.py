@@ -35,21 +35,28 @@ from nura_window import App, Window  # noqa: E402
 DESK_W, DESK_H = 1920, 1080
 
 # --- import tolerante: os componentes podem ainda nao existir -------
+# Import tolerante logando a causa (M21): nao so ImportError -- um
+# modulo que levanta outra excecao ao importar nao pode derrubar o
+# shell nem sumir sem registro.
 try:
     import nura_sysinfo
-except ImportError:
+except Exception as _e:
+    print("[nura] nura_sysinfo indisponivel: %s" % _e)
     nura_sysinfo = None
 try:
     import nura_recovery
-except ImportError:
+except Exception as _e:
+    print("[nura] nura_recovery indisponivel: %s" % _e)
     nura_recovery = None
 try:
     from nura_start import StartApp
-except ImportError:
+except Exception as _e:
+    print("[nura] nura_start indisponivel: %s" % _e)
     StartApp = None
 try:
     from nura_keyboard import Keyboard
-except ImportError:
+except Exception as _e:
+    print("[nura] nura_keyboard indisponivel: %s" % _e)
     Keyboard = None
 
 
@@ -135,7 +142,8 @@ class NuraShell(object):
             try:
                 from nura_input import find_touch_device
                 input_device = find_touch_device()
-            except Exception:
+            except Exception as e:
+                self._log_once("find_touch_device", e)
                 input_device = None
         if input_device and os.path.exists(input_device):
             try:
@@ -154,13 +162,15 @@ class NuraShell(object):
         if nura_sysinfo is not None:
             try:
                 self.sysinfo = nura_sysinfo.SysInfo()
-            except Exception:
+            except Exception as e:
+                self._log_once("sysinfo-init", e)
                 self.sysinfo = None
         self.filemgr = None
         try:
             import nura_filemgr
             self.filemgr = nura_filemgr.FileManager()
-        except Exception:
+        except Exception as e:
+            self._log_once("filemgr-init", e)
             self.filemgr = None
 
         self._monitor_at = 0.0
@@ -175,7 +185,8 @@ class NuraShell(object):
         if Keyboard is not None:
             try:
                 self.keyboard = Keyboard(shell=self)
-            except Exception:
+            except Exception as e:
+                self._log_once("keyboard-init", e)
                 self.keyboard = None
         self.key_focus = None      # app que esta receiving keys
 
@@ -191,6 +202,31 @@ class NuraShell(object):
         self.pinned = ["explorer", "terminal", "control", "performance",
                        "games"]
         self.selected_icon = 1
+
+    def _log_once(self, origem, exc):
+        """Loga uma vez por origem+tipo de erro (M21).
+
+        Os `except Exception: pass` criticos (on_tick a cada quadro,
+        inicializacoes, on_close) engoliam a falha sem registro; logar
+        toda vez inundaria o log a 20-45 Hz. Uma vez por origem, e de
+        novo se a origem voltar a funcionar e falhar outra vez
+        (_log_clear). So usa builtins: testes extraem a classe sem o
+        modulo inteiro.
+        """
+        seen = getattr(self, "_logged_once", None)
+        if seen is None:
+            seen = self._logged_once = set()
+        key = (origem, type(exc).__name__)
+        if key in seen or len(seen) >= 64:
+            return False
+        seen.add(key)
+        print("[nura] %s: %s: %s" % (origem, type(exc).__name__, exc))
+        return True
+
+    def _log_clear(self, origem):
+        seen = getattr(self, "_logged_once", None)
+        if seen:
+            seen.difference_update(k for k in list(seen) if k[0] == origem)
 
     # ==================================================================
     # API para os aplicativos
@@ -245,8 +281,8 @@ class NuraShell(object):
             self.focus = self.windows[-1] if self.windows else None
         try:
             win.app.on_close()
-        except Exception:
-            pass
+        except Exception as e:
+            self._log_once("on_close:%s" % getattr(win.app, "title", "app"), e)
         self.dirty = True
 
     def focus_window(self, win):
@@ -684,7 +720,8 @@ class NuraShell(object):
         if self.sysinfo is not None:
             try:
                 return self.sysinfo.battery()
-            except Exception:
+            except Exception as e:
+                self._log_once("battery", e)
                 return None
         try:
             base = "/sys/class/power_supply"
@@ -715,8 +752,8 @@ class NuraShell(object):
                 zones = self.sysinfo.thermal_zones()
                 return next((zone for zone in zones
                              if zone.get("temp_c") is not None), None)
-            except Exception:
-                pass
+            except Exception as e:
+                self._log_once("temperature", e)
         return None
 
     def _has_wifi(self):
@@ -889,8 +926,8 @@ class NuraShell(object):
             if self.start_app is not None:
                 try:
                     self.start_app.on_open()
-                except Exception:
-                    pass
+                except Exception as e:
+                    self._log_once("start-on_open", e)
         self.dirty = True
 
     def _desktop_icon_tap(self, x, y):
@@ -932,10 +969,14 @@ class NuraShell(object):
         if self.notices:
             self.dirty = True
         for win in self.windows:
+            origem = "on_tick:%s" % getattr(win.app, "title", "app")
             try:
                 win.on_tick(dt)
-            except Exception:
-                pass
+                self._log_clear(origem)
+            except Exception as e:
+                # app que falha em on_tick nao derruba o desktop, mas
+                # tambem nao some: log uma vez por app (M21).
+                self._log_once(origem, e)
         if self.reader is not None:
             self._pump_input()
         self.render()
@@ -964,7 +1005,9 @@ class NuraShell(object):
         # arrastar/redimensionar da janela, o estado pressionado da
         # barra de tarefas e o do teclado (o feed() nao gera gesto
         # para down, entao nao ha duplicacao).
-        if ev.type == "down":
+        if ev.type in ("down", "cancel"):
+            # cancel (SYN_DROPPED) precisa encerrar arrasto/pressed
+            # na UI sem virar tap; o feed() ja resetou o gesto.
             self.on_touch(ev)
         # Um tap ja representa o ciclo down+up. Reenviar o "up" bruto
         # poderia acionar a mesma tecla duas vezes. Arrastos ainda precisam
@@ -994,8 +1037,8 @@ class NuraShell(object):
         if mod is not None:
             try:
                 mod.record_success()
-            except Exception:
-                pass
+            except Exception as e:
+                self._log_once("recovery-record_success", e)
 
     def _note_frame_failure(self, exc):
         """Excecao num quadro: registra e devolve falhas seguidas."""
@@ -1004,8 +1047,8 @@ class NuraShell(object):
         if mod is not None:
             try:
                 mod.record_failure("quadro: %s" % (exc,))
-            except Exception:
-                pass
+            except Exception as e:
+                self._log_once("recovery-record_failure", e)
         return self._frame_failures
 
     def _close_resources(self):
@@ -1022,8 +1065,8 @@ class NuraShell(object):
             if fechar is not None:
                 try:
                     fechar()
-                except Exception:
-                    pass
+                except Exception as e:
+                    self._log_once("close:%s" % type(recurso).__name__, e)
 
     def run(self, fps=20, frames=None):
         dt = 1.0 / fps

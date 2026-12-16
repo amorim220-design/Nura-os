@@ -4,7 +4,11 @@ Um aperto curto no botão de energia alterna entre repouso e uso. Em repouso, to
 
 ## Comportamento
 
-Após dez minutos sem atividade detectada no toque ou nos botões físicos, o programa cobre o Desktop com uma janela preta e reduz o brilho ao mínimo. Ao voltar, restaura o brilho anterior. O painel e o sensor continuam ligados. Isso pode consumir mais bateria que o desligamento completo do painel. O recurso não bloqueia a sessão e não exige senha. A atividade de um mouse ou teclado externo não reinicia a contagem.
+Após dez minutos sem atividade detectada no toque ou nos botões físicos, o programa cobre o Desktop com uma janela preta e reduz o brilho ao mínimo. Ao voltar, restaura o brilho anterior. O painel e o sensor continuam ligados. Isso pode consumir mais bateria que o desligamento completo do painel. O recurso não bloqueia a sessão e não exige senha.
+
+Em repouso, a capa preta fica fora do gerenciador de janelas (`override_redirect`), recebe o foco e captura ponteiro e teclado (`XGrabPointer`/`XGrabKeyboard`, M19): um teclado externo não digita no aplicativo focado com a tela escura. Qualquer evento de entrada — toque, botões, mouse ou teclado externo, lidos via `/dev/input` — acorda e reinicia a contagem; o primeiro evento só acorda. Ao acordar, o foco anterior é restaurado. Se a captura de teclado/ponteiro for recusada, a tela não escurece e há nova tentativa em 30 s (M20), em vez de esperar outro ciclo inteiro de inatividade.
+
+Permissões pressupostas: leitura de `/dev/input/event*` (grupo `input`, mantido após a queda de privilégios) e escrita do brilho — direta no sysfs do backlight (grupo `video`/regra udev) ou, sem ela, pelo helper `/usr/bin/nura-brightness` autorizado no sudoers para o usuário `dev`. Sem nenhum dos dois, o brilho não muda, a capa é removida e a restauração é retentada com backoff, com registro em log.
 
 ## Verificação no Nubia
 

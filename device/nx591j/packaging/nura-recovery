@@ -1,8 +1,13 @@
 #!/bin/sh
 # NURA OS — modo de recuperacao (CLI).
 # Uso:  nura-recovery status|enable|disable|backup|restore|reset|doctor
+#
+# M12: -IB isola o interpretador (sem cwd/PYTHONPATH no sys.path, sem
+# variaveis PYTHON* do ambiente, sem .pyc): um json.py plantado no
+# diretorio corrente nao sombreia a stdlib quando rodado via sudo.
+# O unico caminho extra e o do codigo instalado, explicito abaixo.
 
-exec /usr/bin/python3 -c '
+exec /usr/bin/python3 -IB -c '
 import sys
 sys.path.insert(0, "/usr/share/nura/src")
 import nura_recovery

@@ -24,6 +24,14 @@ paisagem 1920x1080, touch-first, tema preto/azul-neon.
  pede confirmacao EXPLICITA via `self.shell.confirm(...)` antes de
  escrever o comando na PTY. Sem confirmacao, o comando nao roda.
 
+ M8: este filtro e um guardrail anti-acidente, NAO uma fronteira de
+ seguranca. Quem tem o terminal tem um shell real do usuario e pode
+ contornar qualquer filtro textual (variavel montada em tempo de
+ execucao, binario copiado/renomeado, escape hexadecimal etc.). A
+ protecao de verdade e o desktop rodar como usuario comum (C1) e a
+ elevacao passar so pelo helper com allowlist no sudoers. O filtro
+ existe para o toque acidental nao virar `rm -rf /usr` sem pergunta.
+
  ---------------------------------------------------------------------------
  CONTRATO DE TECLAS (o shell entrega assim)
  ---------------------------------------------------------------------------
@@ -104,32 +112,51 @@ MONO = "monospace"
 # O app NUNCA eleva privilegio: quando o padrao casa, o usuario tem que
 # confirmar explicitamente antes do comando ser entregue a PTY.
 
+# Prefixo de "posicao de comando" aproximada: inicio, separadores de
+# shell, substituicao, caminho (/usr/bin/sudo) e atribuicao (x=sudo,
+# que depois vira $x). Amplo de proposito: falso positivo custa uma
+# confirmacao; falso negativo custa o acidente que o filtro evita.
+_CMD = r"(?:^|[\s;|&(`$/=])"
+
 BLOCKED_PATTERNS = [
     # --- elevacao de privilegio ---
-    re.compile(r"(?:^|[\s;|&(`$/])(?:sudo|doas|pkexec|runuser)(?![\w-])"),
-    re.compile(r"(?:^|[\s;|&(`$/])su(?![\w-])"),
+    re.compile(_CMD + r"(?:sudo|doas|pkexec|runuser)(?![\w-])"),
+    re.compile(_CMD + r"su(?![\w-])"),
     # --- sistema de arquivos e devices ---
-    re.compile(r"(?:^|[\s;|&(`$/])(?:mount|umount)(?![\w-])"),
-    re.compile(r"(?:^|[\s;|&(`$/])mkfs(?:\.[A-Za-z0-9_]+)?(?![\w-])"),
-    re.compile(r"(?:^|[\s;|&(`$/])(?:mke2fs|mkdosfs|mkswap|newfs)(?![\w-])"),
-    re.compile(r"(?:^|[\s;|&(`$/])dd(?![\w-])(?=[\s\S]*(?:/dev/|of=))"),
-    re.compile(r"(?:^|[\s;|&(`$/])(?:fdisk|sfdisk|cfdisk|gdisk|sgdisk|parted"
+    re.compile(_CMD + r"(?:mount|umount)(?![\w-])"),
+    re.compile(_CMD + r"mkfs(?:\.[A-Za-z0-9_]+)?(?![\w-])"),
+    re.compile(_CMD + r"(?:mke2fs|mkdosfs|mkswap|newfs)(?![\w-])"),
+    re.compile(_CMD + r"dd(?![\w-])(?=[\s\S]*(?:/dev/|of=))"),
+    re.compile(_CMD + r"(?:fdisk|sfdisk|cfdisk|gdisk|sgdisk|parted"
                r"|wipefs|blkdiscard|hdparm)(?![\w-])"),
-    re.compile(r"(?:^|[\s;|&(`$/])(?:chown|chgrp|chattr|setfacl)(?![\w-])"),
-    re.compile(r"(?:^|[\s;|&(`$/])(?:chroot|unshare)(?![\w-])"),
-    re.compile(r"(?:^|[\s;|&(`$/])(?:insmod|rmmod|modprobe)(?![\w-])"),
-    re.compile(r"(?:^|[\s;|&(`$/])(?:systemctl|rc-service|rc-update|telinit)"
+    re.compile(_CMD + r"(?:chmod|chown|chgrp|chattr|setfacl)(?![\w-])"),
+    re.compile(_CMD + r"(?:chroot|unshare)(?![\w-])"),
+    re.compile(_CMD + r"(?:insmod|rmmod|modprobe)(?![\w-])"),
+    re.compile(_CMD + r"(?:systemctl|rc-service|rc-update|telinit)"
                r"(?![\w-])"),
-    re.compile(r"(?:^|[\s;|&(`$/])(?:reboot|poweroff|halt|shutdown)(?![\w-])"),
-    re.compile(r"(?:^|[\s;|&(`$/])(?:passwd|chpasswd|useradd|adduser|userdel"
+    re.compile(_CMD + r"(?:reboot|poweroff|halt|shutdown)(?![\w-])"),
+    re.compile(_CMD + r"(?:passwd|chpasswd|useradd|adduser|userdel"
                r"|deluser|usermod|groupadd|groupdel|groupmod)(?![\w-])"),
-    re.compile(r"(?:^|[\s;|&(`$/])(?:iptables|ip6tables|nft)(?![\w-])"),
-    re.compile(r"(?:^|[\s;|&(`$/])init(?![\w-])"),
+    re.compile(_CMD + r"(?:iptables|ip6tables|nft)(?![\w-])"),
+    re.compile(_CMD + r"init(?![\w-])"),
+    # --- interpretador com codigo inline: esconde o comando real do
+    # filtro (sh -c '...', python3 -c '...'), entao pede confirmacao.
+    # Rodar script de arquivo (sh x.sh, python3 x.py) continua livre.
+    re.compile(_CMD + r"(?:sh|bash|ash|dash|zsh|ksh)(?![\w-])"
+               r"(?:\s+-[A-Za-z]+)*\s+-[A-Za-z]*c(?![\w-])"),
+    re.compile(_CMD + r"python[0-9.]*(?![\w-])"
+               r"(?:\s+-[A-Za-z]+)*\s+-[A-Za-z]*c(?![\w-])"),
+    re.compile(_CMD + r"(?:perl|ruby|node|php|lua)(?![\w-])"
+               r"(?:\s+-[A-Za-z]+)*\s+-[A-Za-z]*[er](?![\w-])"),
+    re.compile(_CMD + r"eval(?![\w-])"),
     # --- redirecionamento para device ---
     re.compile(r">\s*/dev/[A-Za-z0-9]"),
-    # --- remocao destrutiva ---
-    re.compile(r"(?:^|[\s;|&(`$/])rm\s+-[A-Za-z]*[rf][A-Za-z]*\s+"
-               r"(?:/|/\*|~|\$HOME)(?:\s|$)"),
+    # --- remocao destrutiva: raiz, home ou diretorio de sistema
+    # (ele mesmo ou o conteudo direto), com ou sem flags.
+    re.compile(_CMD + r"rm(?![\w-])(?:\s+--?[A-Za-z][\w-]*)*\s+"
+               r"(?:/|/\*|~/?|\$HOME/?"
+               r"|/(?:usr|etc|bin|sbin|lib|lib64|var|boot|dev|proc|sys"
+               r"|root)(?:/\*|/)?)(?:\s|;|$)"),
 ]
 
 BLOCKED_LABELS = [
@@ -140,7 +167,7 @@ BLOCKED_LABELS = [
     "formatacao de disco (mkfs/mkswap)",
     "escrita direta em device (dd)",
     "particionamento de disco",
-    "alteracao de proprietario/permissao de arquivo do sistema",
+    "alteracao de permissao/proprietario de arquivo (chmod/chown)",
     "mudar de raiz (chroot/unshare)",
     "carregar modulo do kernel (insmod/modprobe)",
     "gerenciamento de servico do sistema",
@@ -148,9 +175,27 @@ BLOCKED_LABELS = [
     "gerenciamento de contas do sistema",
     "configuracao de firewall",
     "alterar o init do sistema",
+    "shell com codigo inline (sh -c)",
+    "interpretador com codigo inline (python3 -c)",
+    "interpretador com codigo inline (perl/ruby/node -e)",
+    "avaliacao dinamica de comando (eval)",
     "redirecionamento para device (/dev/...)",
-    "remocao destrutiva (rm -rf /)",
+    "remocao destrutiva (rm -rf / ou diretorio de sistema)",
 ]
+
+
+def _normalize_cmd(cmd):
+    """Desfaz as ofuscacoes textuais obvias antes do filtro (M8).
+
+    `s''udo`, `s"u"do`, `\\sudo` e `sh -c 'sudo ls'` viram texto onde
+    o nome do comando aparece inteiro; `${IFS}`/`$IFS` viram espaco.
+    Nao tenta interpretar o shell: variavel montada em tempo de
+    execucao continua fora do alcance (ver anti-acidente no topo).
+    """
+    text = cmd.replace("${IFS}", " ").replace("$IFS", " ")
+    text = text.replace("'", "").replace('"', "")
+    text = re.sub(r"\\(?=[A-Za-z0-9_])", "", text)
+    return text
 
 
 def is_blocked(cmd):
@@ -158,12 +203,14 @@ def is_blocked(cmd):
 
     >>> is_blocked("sudo ls")
     True
+    >>> is_blocked("s''udo ls")
+    True
     >>> is_blocked("ls -la")
     False
     """
     if not cmd or not isinstance(cmd, str):
         return False
-    text = cmd.strip()
+    text = _normalize_cmd(cmd.strip())
     if not text:
         return False
     for pat in BLOCKED_PATTERNS:
@@ -179,7 +226,7 @@ def blocked_reason(cmd):
     """Motivo (texto) do bloqueio, ou '' se o comando nao for bloqueado."""
     if not cmd or not isinstance(cmd, str):
         return ""
-    text = cmd.strip()
+    text = _normalize_cmd(cmd.strip())
     for pat, label in zip(BLOCKED_PATTERNS, BLOCKED_LABELS):
         try:
             if pat.search(text):
@@ -267,6 +314,25 @@ def _winsize(rows, cols):
                   0, 0, 0, 0))
 
 
+# Variaveis que injetam codigo no shell/interpretadores filhos ou
+# mudam a resolucao de comandos: nao atravessam para a sessao (M8).
+# O resto do ambiente (PATH, HOME, LANG, DISPLAY...) e herdado, como
+# num terminal comum.
+_ENV_REMOVER = (
+    "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "LD_DEBUG",
+    "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH",
+    "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP",
+    "PERL5LIB", "PERL5OPT", "RUBYLIB", "RUBYOPT", "NODE_OPTIONS",
+    "IFS", "ENV", "BASH_ENV", "ZDOTDIR", "CDPATH",
+)
+
+
+def _sanitize_env(env):
+    """Copia do ambiente sem as variaveis de injecao acima."""
+    return {k: v for k, v in dict(env or {}).items()
+            if k not in _ENV_REMOVER}
+
+
 class ShellSession(object):
     """Uma sessao de shell real (o usuario normal, sem privilegio extra).
 
@@ -296,9 +362,9 @@ class ShellSession(object):
         self._wbuf = b""
         self._eof = False
 
-        base = dict(os.environ)
+        base = _sanitize_env(os.environ)
         if env:
-            base.update(env)
+            base.update(_sanitize_env(env))
         base.setdefault("TERM", "xterm-256color")
         base["COLUMNS"] = str(self.cols)
         base["LINES"] = str(self.rows)
@@ -1039,11 +1105,31 @@ class TerminalApp(App):
         try:
             d = os.path.dirname(path)
             if d and not os.path.isdir(d):
-                os.makedirs(d, exist_ok=True)
+                # M8: historico e texto puro do que o usuario digitou
+                # (pode conter segredo colado): diretorio 0700 e
+                # arquivo 0600, sem depender do umask.
+                os.makedirs(d, mode=0o700, exist_ok=True)
+                os.chmod(d, 0o700)
+            elif d and os.path.basename(d) == "nura":
+                # instalacao antiga pode ter criado ~/.config/nura
+                # aberto; e diretorio so do NURA, fecha para 0700.
+                try:
+                    os.chmod(d, 0o700)
+                except OSError:
+                    pass
             tmp = path + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                f.write("\n".join(reversed(self.history[:self.max_history])))
-                f.write("\n")
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+                         0o600)
+            try:
+                os.fchmod(fd, 0o600)   # tmp pre-existente pode ser 0644
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    fd = None
+                    f.write("\n".join(
+                        reversed(self.history[:self.max_history])))
+                    f.write("\n")
+            finally:
+                if fd is not None:
+                    os.close(fd)
             os.replace(tmp, path)
             return True
         except OSError:

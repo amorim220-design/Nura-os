@@ -1,6 +1,8 @@
 """No device, network, display or capture needed."""
+import ctypes
 import io
 import os
+import signal
 import socket
 import struct
 import subprocess
@@ -12,8 +14,13 @@ from pathlib import Path
 from queue import Queue
 from unittest.mock import patch, Mock
 from screen_adaptive import Cadence, FrameGate, fingerprint, star_caps
-from tv_combined import Combined
+from tv_combined import Combined, Poller, action_for
 import audio_reconnect as audio
+import bars_trial
+import screen_adaptive
+import screen_source
+import tv_combined
+import usb_write
 import screen_link
 import trial_ep0
 import auth as ld36_auth
@@ -38,11 +45,11 @@ class CombinedTest(unittest.TestCase):
 
     def test_video_then_audio(self):
         self.assertEqual(self.ui.request('start'),'starting')
-        self.assertEqual(self.ui.request(),'starting')
+        self.assertEqual(self.ui.request('tick'),'starting')
         self.v,self.a = 'live','idle'
-        self.assertEqual(self.ui.request(),'starting')
+        self.assertEqual(self.ui.request('tick'),'starting')
         self.a = 'live'
-        self.assertEqual(self.ui.request(),'both')
+        self.assertEqual(self.ui.request('tick'),'both')
         self.ui.request('stop')
         self.assertEqual(self.log,['video start','sound start','sound stop','video stop'])
 
@@ -404,6 +411,366 @@ class PerformanceTest(unittest.TestCase):
         c = Cadence(max_fps=4, temp_reader=lambda: 30000)
         self.assertEqual(c.fps, 4)
 
+
+
+
+
+class MediumLd36Test(unittest.TestCase):
+    """M14-M18 regressions; each fails on the pre-fix code."""
+
+    # M14: central USB writer
+    def test_usb_write_all_caps_chunks(self):
+        r, w = os.pipe()
+        data = bytes(range(256)) * 40          # 10240 bytes
+        got = []
+        def collect():
+            while sum(map(len, got)) < len(data):
+                chunk = os.read(r, 65536)
+                if not chunk:
+                    break
+                got.append(chunk)
+        reader = threading.Thread(target=collect, daemon=True)
+        reader.start()
+        sizes = []
+        real_write = os.write
+        def recording(fd, chunk):
+            sizes.append(len(chunk))
+            return real_write(fd, chunk)
+        with patch.object(os, 'write', recording):
+            self.assertEqual(usb_write.write_all(w, data), len(data))
+        reader.join(5)
+        os.close(r); os.close(w)
+        self.assertTrue(sizes and max(sizes) <= 4096)
+        self.assertEqual(b''.join(got), data)
+
+    def test_usb_writer_deadline_and_rx_drain_between(self):
+        r, w = os.pipe()
+        os.set_blocking(w, False)
+        try:
+            while True:
+                os.write(w, b'x' * 65536)
+        except BlockingIOError:
+            pass
+        drains = []
+        write = usb_write.writer(w, deadline=time.monotonic() + 0.25,
+                                 between=lambda: drains.append(1))
+        start = time.monotonic()
+        with self.assertRaises(TimeoutError):
+            write(b'y' * 8192)
+        self.assertLess(time.monotonic() - start, 2)
+        self.assertGreaterEqual(len(drains), 2)   # RX drained while blocked
+        os.close(r); os.close(w)
+
+    def test_bars_drain_runs_past_128_reads(self):
+        left, right = socket.socketpair()
+        t = threading.Thread(target=bars_trial.drain,
+                             args=(left.detach(),), daemon=True)
+        t.start()
+        for _ in range(200):                      # old cap was 128 reads
+            right.sendall(b'x')                   # raises if drain closed
+            time.sleep(0.002)
+        right.close()
+        t.join(5)
+        self.assertFalse(t.is_alive())
+
+    # M15: Bluetooth reconnection
+    def test_known_device_name_with_spaces(self):
+        rows = 'Device AA:BB:CC:DD:EE:FF Minha TV Sala\n'
+        self.assertTrue(audio._known_device(
+            rows, 'AA:BB:CC:DD:EE:FF', 'Minha TV Sala'))
+        self.assertFalse(audio._known_device(
+            rows, 'AA:BB:CC:DD:EE:FF', 'Outra TV'))
+
+    def _connect_env(self, td):
+        base = Path(td)
+        (base / 'target').write_text('aa:bb:cc:dd:ee:ff')
+        (base / 'receiver-name').write_text('Minha TV Sala')
+        ctl = base / 'tree/usr/bin/bluetoothctl'
+        ctl.parent.mkdir(parents=True)
+        ctl.write_text('#!/bin/sh\n'); ctl.chmod(0o755)
+        alsa = base / 'alsa.conf'
+        alsa.write_text('AA:BB:CC:DD:EE:FF')
+        env = {'ALSA_CONFIG_PATH': str(alsa),
+               'DBUS_SYSTEM_BUS_ADDRESS': 'unix:path=/run/dbus'}
+        return base, ctl, env
+
+    def test_connect_absolute_paths_and_spaced_name(self):
+        with tempfile.TemporaryDirectory() as td:
+            base, ctl, env = self._connect_env(td)
+            calls = []
+            ready = iter(['', '', 'u 48000'])
+            def fake_run(*args, limit=5):
+                calls.append(args)
+                if args[0].endswith('busctl'):
+                    return next(ready)
+                if 'devices' in args:
+                    return 'Device AA:BB:CC:DD:EE:FF Minha TV Sala'
+                if 'info' in args:
+                    return 'Paired: yes'
+                return ''
+            with patch.dict(os.environ, env), \
+                 patch.object(audio, '_fixed_which',
+                              return_value='/usr/bin/busctl'), \
+                 patch.object(audio, 'run', side_effect=fake_run):
+                self.assertTrue(audio.connect(base=base))
+            ctl_calls = [c for c in calls if c[0] == str(ctl)]
+            self.assertTrue(ctl_calls)            # absolute, verified path
+            self.assertTrue(all(c[0].startswith('/') for c in calls))
+
+    def test_connect_first_pairing_needs_confirmation(self):
+        with tempfile.TemporaryDirectory() as td:
+            base, ctl, env = self._connect_env(td)
+            def make_run(calls):
+                def fake_run(*args, limit=5):
+                    calls.append(args)
+                    if args[0].endswith('busctl'):
+                        return ''
+                    if 'devices' in args:
+                        return 'Device AA:BB:CC:DD:EE:FF Minha TV Sala'
+                    if 'info' in args:
+                        return 'Paired: no'
+                    return ''
+                return fake_run
+            for allow, paired in ((False, False), (True, True)):
+                calls = []
+                with patch.dict(os.environ, env), \
+                     patch.object(audio, '_fixed_which',
+                                  return_value='/usr/bin/busctl'), \
+                     patch.object(audio, 'run', side_effect=make_run(calls)):
+                    audio.connect(base=base, allow_pair=allow)
+                self.assertEqual(any('pair' in c for c in calls), paired)
+
+    def test_connect_global_deadline(self):
+        with tempfile.TemporaryDirectory() as td:
+            base, ctl, env = self._connect_env(td)
+            with patch.dict(os.environ, env), \
+                 patch.object(audio, '_fixed_which',
+                              return_value='/usr/bin/busctl'), \
+                 patch.object(audio, 'run') as run:
+                self.assertFalse(audio.connect(base=base, deadline_s=0))
+            run.assert_not_called()
+
+    def test_cancel_link_sigterm_before_sigkill(self):
+        p = Mock(); p.pid = 4242
+        p.wait.side_effect = [subprocess.TimeoutExpired('x', 1), 0]
+        signals = []
+        with patch.object(audio.os, 'killpg',
+                          side_effect=lambda pid, sig: signals.append(sig)):
+            audio.cancel_link(p, grace=0.01)
+        self.assertEqual(signals, [signal.SIGTERM, signal.SIGKILL])
+
+    # M16: audio server socket/framing/exceptions
+    def test_read_command_fragmented_and_invalid(self):
+        left, right = socket.socketpair()
+        right.sendall(b'sta')
+        threading.Timer(0.05, right.sendall, args=(b'tus',)).start()
+        self.assertEqual(audio._read_command(left), b'status')
+        right.sendall(b'xyz')
+        self.assertEqual(audio._read_command(left), b'')
+        right.sendall(b'sto')
+        right.close()
+        self.assertEqual(audio._read_command(left), b'')
+        left.close()
+
+    def test_peer_uid_short_read(self):
+        conn = Mock()
+        conn.getsockopt.return_value = b'\x01\x02'
+        self.assertIsNone(audio._peer_uid(conn))
+        conn.getsockopt.return_value = struct.pack('3i', 1, 1000, 1000)
+        self.assertEqual(audio._peer_uid(conn), 1000)
+
+    def test_bind_toggle_private_and_umask_restored(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / 'toggle'
+            owner = Mock(st_uid=os.getuid(), st_gid=os.getgid())
+            old = os.umask(0o022)
+            try:
+                with socket.socket(socket.AF_UNIX) as s:
+                    audio._bind_toggle(s, path, owner)
+                    self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(os.umask(0o022), 0o022)  # restored
+            finally:
+                os.umask(old)
+
+    def test_serve_root_owner_is_real_validation(self):
+        owner = Mock(st_uid=0, st_gid=0)
+        with patch.object(Path, 'stat', return_value=owner):
+            with self.assertRaises(RuntimeError):
+                audio.serve(Path('/tmp/app'), Path('/tmp/video'))
+
+    def test_relay_registers_children_and_rolls_back(self):
+        with tempfile.TemporaryDirectory() as td:
+            app = Path(td)
+            (app / 'client').mkdir()
+            source = Mock(); source.stdout = Mock()
+            with patch.object(audio.sp, 'Popen',
+                              side_effect=[source, OSError('no sink')]):
+                with self.assertRaises(OSError):
+                    audio.relay(app, 1000, 1000)
+            source.kill.assert_called_once()
+            self.assertNotIn(source, audio._LIVE_CHILDREN)
+            sink = Mock()
+            with patch.object(audio.sp, 'Popen',
+                              side_effect=[source, sink]):
+                children = audio.relay(app, 1000, 1000)
+            self.assertEqual(children, (source, sink))
+            self.assertIn(source, audio._LIVE_CHILDREN)
+            self.assertIn(sink, audio._LIVE_CHILDREN)
+            source.poll.return_value = sink.poll.return_value = 0
+            audio.stop(children)
+            self.assertNotIn(source, audio._LIVE_CHILDREN)
+            self.assertNotIn(sink, audio._LIVE_CHILDREN)
+
+    # M17: ctypes ALSA/GStreamer/XShm
+    def test_alsa_signatures_declared(self):
+        lib = Mock()
+        audio._alsa_signatures(lib)
+        self.assertIs(lib.snd_pcm_writei.restype, ctypes.c_long)
+        self.assertIs(lib.snd_pcm_writei.argtypes[1], ctypes.c_void_p)
+        self.assertIs(lib.snd_pcm_open.restype, ctypes.c_int)
+        self.assertIs(lib.snd_pcm_close.argtypes[0], ctypes.c_void_p)
+
+    def test_alsa_writei_gets_pointer_not_slice(self):
+        lib = Mock()
+        lib.snd_pcm_open.return_value = 0
+        lib.snd_pcm_set_params.return_value = 0
+        lib.snd_pcm_format_value.return_value = 2
+        lib.snd_pcm_writei.return_value = 960
+        stdin = Mock(); stdin.buffer = io.BytesIO(bytes(3840))
+        with patch.object(audio.C, 'CDLL', return_value=lib), \
+             patch.object(audio.sys, 'stdin', stdin):
+            audio.stream(None)
+        pointer = lib.snd_pcm_writei.call_args.args[1]
+        self.assertIsInstance(pointer, int)
+
+    def test_nal_types_empty_unit_is_framing_error(self):
+        for module in (screen_adaptive, screen_source):
+            self.assertEqual(
+                module.nal_types(b'\0\0\0\1\x67x\0\0\0\1\x68y\0\0\0\1\x65z'),
+                [7, 8, 5])
+            with self.assertRaises(RuntimeError):   # not IndexError
+                module.nal_types(b'\0\0\0\1\x67x\0\0\0\1')
+            with self.assertRaises(RuntimeError):
+                module.nal_types(b'garbage')
+
+    def test_frame_header_eof_is_ioerror(self):
+        with self.assertRaises(IOError):
+            screen_link.read_frame_header(io.BytesIO(b'\x05\x00'))
+        self.assertEqual(
+            screen_link.read_frame_header(io.BytesIO(struct.pack('<I', 42))),
+            42)
+
+    def test_shared_capture_close_idempotent_and_partial(self):
+        obj = screen_adaptive.SharedCapture.__new__(
+            screen_adaptive.SharedCapture)
+        obj.im = 123
+        obj.seg = screen_adaptive.Segment()
+        obj.seg.addr = 456
+        obj.detach, obj.unmap, obj.destroy = Mock(), Mock(), Mock()
+        obj._shmctl = Mock(return_value=0)
+        obj._sid, obj._attached = 7, True
+        obj._mapped, obj._removed = True, True
+        obj.close(999)
+        obj.close(999)                            # second close: no-op
+        obj.detach.assert_called_once()
+        obj.unmap.assert_called_once()
+        obj.destroy.assert_called_once_with(123)
+        partial = screen_adaptive.SharedCapture.__new__(
+            screen_adaptive.SharedCapture)
+        partial.im = None
+        partial.seg = screen_adaptive.Segment()
+        partial.detach, partial.unmap, partial.destroy = Mock(), Mock(), Mock()
+        partial._shmctl = Mock(return_value=0)
+        partial._sid, partial._attached = 8, False
+        partial._mapped, partial._removed = False, False
+        partial.close(999)
+        partial.detach.assert_not_called()
+        partial._shmctl.assert_called_once_with(8, 0, None)  # IPC_RMID
+
+    def test_gst_bus_drain_and_teardown_unrefs(self):
+        g, glib = Mock(), Mock()
+        g.gst_bus_pop_filtered = Mock(side_effect=[111, None])
+        err = screen_adaptive._GError(1, 2, b'encoder exploded')
+        def parse(msg, err_ref, debug_ref):
+            ctypes.cast(err_ref, ctypes.POINTER(ctypes.c_void_p)
+                        ).contents.value = ctypes.addressof(err)
+            ctypes.cast(debug_ref, ctypes.POINTER(ctypes.c_void_p)
+                        ).contents.value = None
+        g.gst_message_parse_error = Mock(side_effect=parse)
+        text = screen_adaptive._drain_bus(g, glib, 55)
+        self.assertEqual(text, 'encoder exploded')
+        g.gst_mini_object_unref.assert_called_once_with(111)
+        glib.g_error_free.assert_called_once()
+        g2 = Mock()
+        screen_adaptive._teardown_gst(g2, 10, 11, 12, 13)
+        g2.gst_element_set_state.assert_called_once_with(10, 1)
+        self.assertEqual(
+            sorted(c.args[0] for c in g2.gst_object_unref.call_args_list),
+            [10, 11, 12, 13])
+
+    # M18: combined ownership
+    def test_status_never_starts_audio(self):
+        ui = Combined(lambda cmd: 'live',
+                      lambda cmd: 'idle' if cmd == 'status' else 'starting')
+        ui.until = time.monotonic() + 30
+        self.assertEqual(ui.request('status'), 'audio')
+        self.assertEqual(ui.request('tick'), 'starting')
+
+    def test_stop_unconfirmed_keeps_video_ownership(self):
+        results = iter(['live', 'stopping'])      # first stop unconfirmed
+        ui = Combined(
+            lambda cmd: 'live' if cmd == 'status' else next(results),
+            lambda cmd: 'idle')
+        ui.owns_video = True
+        self.assertEqual(ui.request('stop'), 'error')
+        self.assertTrue(ui.owns_video)            # retry still possible
+        self.assertEqual(ui.request('stop'), 'stopping')
+        self.assertFalse(ui.owns_video)
+
+    def test_audio_offline_does_not_block_video_stop(self):
+        log = []
+        def video(cmd):
+            log.append('video ' + cmd)
+            return 'live' if cmd == 'status' else 'stopping'
+        ui = Combined(video, lambda cmd: 'offline')
+        ui.owns_video = True
+        self.assertEqual(ui.request('stop'), 'error')   # audio unconfirmed
+        self.assertIn('video stop', log)                # but video stopped
+        self.assertFalse(ui.owns_video)
+        self.assertTrue(ui.owns_audio)
+
+    def test_action_for_error_retries_sound(self):
+        self.assertEqual(action_for('error'), 'sound')
+        self.assertEqual(action_for('idle'), 'start')
+        self.assertEqual(action_for('both'), 'stop')
+
+    def test_read_label_fragmented(self):
+        left, right = socket.socketpair()
+        right.sendall(b'sta')
+        threading.Timer(0.05, right.sendall, args=(b'rting',)).start()
+        self.assertEqual(tv_combined._read_label(left), 'starting')
+        right.sendall(b'garbage!')
+        self.assertEqual(tv_combined._read_label(left), 'offline')
+        left.close(); right.close()
+
+    def test_poller_off_ui_thread(self):
+        seen = []
+        def request(cmd):
+            seen.append(cmd)
+            return 'live'
+        poller = Poller(request, interval=0.01).start()
+        try:
+            deadline = time.monotonic() + 2
+            while poller.state != 'live' and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertEqual(poller.state, 'live')
+            poller.action('stop')
+            while 'stop' not in seen and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertIn('stop', seen)
+            self.assertIn('tick', seen)
+        finally:
+            poller.close()
 
 
 class AuthTest(unittest.TestCase):

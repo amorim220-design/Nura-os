@@ -5,6 +5,7 @@ Nao precisa do aparelho: usa um arquivo comum como framebuffer falso.
 """
 
 import ctypes
+import importlib.util
 import os
 import sys
 
@@ -13,7 +14,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
 
 import cairo  # noqa: E402
 
-from nura_fb import (Framebuffer, _FbFixScreeninfo,
+from nura_fb import (Framebuffer, FramebufferError, _FbFixScreeninfo,
                      _FbVarScreeninfo)  # noqa: E402
 
 DESK_W, DESK_H = 1920, 1080
@@ -188,6 +189,65 @@ def test_swizzle_matches():
     check("layout rgba produz a mesma imagem que bgra", igual)
 
 
+def _load_fb(rotulo, caminho):
+    spec = importlib.util.spec_from_file_location("nura_fb_" + rotulo, caminho)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_close_idempotente_e_sem_vazamento():
+    """M22 nas duas arvores: close repetido nao fecha fd reutilizado,
+    present apos close da erro claro e _open que falha nao vaza fd."""
+    print("\n=== close idempotente / sem vazamento de fd (M22) ===")
+    aqui = os.path.dirname(os.path.abspath(__file__))
+    for rotulo in ("src", "v9"):
+        caminho = os.path.join(
+            aqui, "..", "src" if rotulo == "src" else os.path.join("v9", "src"),
+            "nura_fb.py")
+        mod = _load_fb(rotulo, caminho)
+        path = mock_path("close-" + rotulo)
+        with open(path, "wb") as f:
+            f.truncate(STRIDE * FB_H)
+        fb = mod.Framebuffer(mock=path, layout="bgra")
+        fd_original = fb.fd
+        fb.close()
+        check("%s: close zera fd/map" % rotulo,
+              fb.fd == -1 and fb.map is None)
+        # fd reutilizado por outro dono nao pode ser fechado de novo
+        outro = os.open("/dev/null", os.O_RDONLY)
+        fb.close()
+        try:
+            os.fstat(outro)
+            vivo = True
+        except OSError:
+            vivo = False
+        check("%s: 2o close nao fecha fd reutilizado (%d->%d)"
+              % (rotulo, fd_original, outro), vivo)
+        os.close(outro)
+        try:
+            fb.present(make_pattern(), rotation=90)
+            erro = None
+        except mod.FramebufferError as e:
+            erro = e
+        check("%s: present apos close levanta FramebufferError" % rotulo,
+              erro is not None)
+
+        # arquivo comum nao e framebuffer: ioctl falha, fd nao vaza
+        comum = mock_path("comum-" + rotulo)
+        with open(comum, "wb") as f:
+            f.write(b"x" * 4096)
+        antes = len(os.listdir("/proc/self/fd"))
+        for _ in range(5):
+            try:
+                mod.Framebuffer(path=comum)
+            except Exception:
+                pass
+        depois = len(os.listdir("/proc/self/fd"))
+        check("%s: _open que falha nao vaza fd (%d->%d)"
+              % (rotulo, antes, depois), depois <= antes)
+
+
 if __name__ == "__main__":
     print("NURA OS — teste de framebuffer/rotacao")
     test_ioctl_struct_sizes()
@@ -196,6 +256,7 @@ if __name__ == "__main__":
     test_corner_marker()
     test_touch_mapping()
     test_swizzle_matches()
+    test_close_idempotente_e_sem_vazamento()
     print("\n%s" % ("TODOS OS TESTES PASSARAM" if not falhas
                     else "FALHAS: %s" % falhas))
     sys.exit(1 if falhas else 0)

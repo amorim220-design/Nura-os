@@ -31,7 +31,7 @@ extract(base/'nura_window.py',['Widget','App','Window'])
 nura_window = NS(App=App,Window=Window)
 extract(base/'nura_shell.py',['NuraShell'])
 BaseShell = NuraShell
-extract(here/'desktop.py',['Clients','X11Backend','patch_window_controls','ChromiumEmbedApp','UnifiedWindowsShell','_chromium_profile','_chromium_env','_chromium_sandbox','_chromium_sandbox_helper','_userns_disponivel','_chromium_args'])
+extract(here/'desktop.py',['Clients','X11Backend','patch_window_controls','ChromiumEmbedApp','UnifiedWindowsShell','_terminate_later','_reap_closing','_shutdown_procs','_chromium_profile','_chromium_env','_chromium_sandbox','_chromium_sandbox_helper','_userns_disponivel','_chromium_args'])
 patch_window_controls(nura_window,64)
 s=object.__new__(UnifiedWindowsShell)
 backend=object.__new__(X11Backend)
@@ -61,6 +61,7 @@ w.app_key="chromium"
 s.windows=[w]
 s.focus=w
 c.children.return_value={11,12}
+c.group_windows.return_value=set()
 c.find.side_effect=lambda ids,pid,keyboard=False: 456 if keyboard else 123
 c.place.return_value=True
 subprocess=Mock()

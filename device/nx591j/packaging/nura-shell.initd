@@ -6,7 +6,7 @@ name="nura-shell"
 description="NURA OS Desktop (shell nativo em paisagem)"
 
 command="/usr/bin/python3"
-command_args="/usr/share/nura/src/nura_shell.py"
+command_args="-B /usr/share/nura/src/nura_shell.py"
 command_background="yes"
 # C1: desktop como usuario comum (mesmo padrao do systemd/nura-test),
 # nunca root. Grupos suplementares vem da conta dev (video/input/audio).
@@ -23,7 +23,7 @@ depend() {
 
 start_pre() {
     # modo recuperacao: se a interface falhou demais, nao suba
-    if /usr/bin/python3 -c "
+    if /usr/bin/python3 -IB -c "
 import sys; sys.path.insert(0,'/usr/share/nura/src')
 import nura_recovery
 sys.exit(0 if nura_recovery.should_fallback() else 1)"; then
@@ -31,12 +31,12 @@ sys.exit(0 if nura_recovery.should_fallback() else 1)"; then
         return 1
     fi
     ebegin "Tocando a animacao de boot"
-    /usr/bin/python3 /usr/share/nura/src/nura_splash.py --duration 3.2
+    /usr/bin/python3 -B /usr/share/nura/src/nura_splash.py --duration 3.2
     eend $?
 }
 
 stop_post() {
-    /usr/bin/python3 -c "
+    /usr/bin/python3 -IB -c "
 import sys; sys.path.insert(0,'/usr/share/nura/src')
 import nura_recovery
 n = nura_recovery.consecutive_failures()

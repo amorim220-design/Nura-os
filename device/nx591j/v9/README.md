@@ -39,3 +39,7 @@ Manter o limite de quatro núcleos até validar a alimentação do cluster maior
 2. Verificar perda de foco com dedo, acentos, alternância entre aplicativos e falhas de inicialização do teclado. Tratar encerramento prematuro do pipe do Matchbox.
 3. Rever `--no-sandbox` e o acesso local ao Xorg. O protótipo não é adequado para dados privados.
 4. Investigar Bluetooth, áudio e vídeo externo separadamente. Manter registro de cada alteração, teste e retorno.
+
+## Fonte única e árvore legada (M24)
+
+`v9/src/` é a árvore que roda no NX591J e a referência para correções do aparelho. `../src/` é a árvore legada do protótipo/VM, ainda usada pelo instalador genérico e pela prévia do CI; ela não foi apagada nem arquivada — essa decisão é do Johnny. Enquanto as duas coexistirem, vale o teste `../tests/test_paridade_src_v9.py`: os 8 arquivos byte a byte idênticos têm que continuar idênticos (correção em um exige a mesma correção no outro), os 10 divergidos estão declarados, os 3 exclusivos da v9 (boot e carga) idem, e arquivo novo em qualquer árvore precisa ser classificado no teste.

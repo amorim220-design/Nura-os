@@ -78,6 +78,67 @@ write_files:
       rm /etc/fstab.nura
       systemctl mask --now snapd.service snapd.socket snapd.seeded.service \
         ModemManager.service udisks2.service
+  # M13: o disco exportado e o da primeira boot. Sem limpeza, todos
+  # os downloads compartilhariam machine-id e chaves SSH de host.
+  # Este script roda uma unica vez, na boot de build (marcador
+  # criado no runcmd e removido aqui), depois do cloud-init e do
+  # desktop subirem; o build so exporta apos o marcador serial.
+  - path: /usr/local/bin/nura-vm-export-clean
+    permissions: '0755'
+    content: |
+      #!/bin/sh
+      set -eu
+      rm -f /etc/ssh/ssh_host_*
+      : > /etc/machine-id
+      rm -f /var/lib/dbus/machine-id
+      cloud-init clean --logs || true
+      # Sem isto o cloud-init rerodaria na boot do usuario (sem seed)
+      # e poderia atrasar/reconfigurar a VM ja pronta.
+      touch /etc/cloud/cloud-init.disabled
+      journalctl --rotate >/dev/null 2>&1 || true
+      journalctl --vacuum-time=1s >/dev/null 2>&1 || true
+      rm -rf /var/log/journal/* /var/lib/cloud/instances /var/lib/cloud/instance
+      for f in /var/log/*.log; do
+        if [ -f "$f" ]; then : > "$f"; fi
+      done
+      : > /var/log/wtmp || true
+      : > /var/log/btmp || true
+      rm -f /root/.bash_history /home/nura/.bash_history
+      rm -f /var/lib/nura-vm/export-clean-pending
+      sync
+      echo NURA_VM_CLEANED > /dev/ttyS0
+  - path: /etc/systemd/system/nura-vm-export-clean.service
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=Remove first-boot identity before disk export
+      After=cloud-final.service nura-vm.service
+      ConditionPathExists=/var/lib/nura-vm/export-clean-pending
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/bin/nura-vm-export-clean
+
+      [Install]
+      WantedBy=multi-user.target
+  # Na boot do usuario as chaves de host removidas acima sao
+  # regeneradas unicas (machine-id o systemd regenera sozinho a
+  # partir do arquivo vazio).
+  - path: /etc/systemd/system/nura-vm-identity.service
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=Generate unique SSH host keys on first user boot
+      Before=ssh.service sshd.service
+      ConditionPathExists=!/etc/ssh/ssh_host_ed25519_key
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/bin/ssh-keygen -A
+      RemainAfterExit=yes
+
+      [Install]
+      WantedBy=multi-user.target
 runcmd:
   - [/usr/local/bin/nura-vm-mobile-setup]
   - [adduser, --disabled-password, --gecos, '', nura]
@@ -85,8 +146,14 @@ runcmd:
   - [mount, -o, ro, LABEL=cidata, /mnt/nura-seed]
   - [tar, -xzf, /mnt/nura-seed/nura.tgz, -C, /opt/nura]
   - [umount, /mnt/nura-seed]
+  - [mkdir, -p, /var/lib/nura-vm]
+  - [touch, /var/lib/nura-vm/export-clean-pending]
   - [systemctl, daemon-reload]
+  - [systemctl, enable, nura-vm-identity.service, nura-vm-export-clean.service]
   - [systemctl, enable, --now, nura-vm.service]
+  # --no-block: o job espera o After=cloud-final.service sem travar
+  # o proprio runcmd que o enfileirou.
+  - [systemctl, --no-block, start, nura-vm-export-clean.service]
 EOF
 genisoimage -quiet -output seed.iso -volid cidata -joliet -rock user-data meta-data nura.tgz
 
@@ -112,6 +179,17 @@ wait_for_desktop() {
   tail -100 serial.log
   return 1
 }
+wait_for_cleaned() {
+  # M13: nao exportar antes de a identidade da primeira boot ser
+  # removida dentro do guest (marcador serial do export-clean).
+  for ((i=0;i<180;i++)); do
+    if grep -q NURA_VM_CLEANED serial.log 2>/dev/null; then return; fi
+    kill -0 "$pid"
+    sleep 3
+  done
+  tail -100 serial.log
+  return 1
+}
 poweroff_vm() {
   printf 'system_powerdown\n' | socat - UNIX-CONNECT:monitor.sock
   for ((i=0;i<90;i++)); do
@@ -122,6 +200,8 @@ poweroff_vm() {
 }
 wait_for_desktop
 echo "First boot rendered the desktop"
+wait_for_cleaned
+echo "First-boot identity cleaned for export"
 poweroff_vm
 qemu-img convert -c -O qcow2 work.qcow2 "$out/nura-os.qcow2"
 qemu-img check "$out/nura-os.qcow2"

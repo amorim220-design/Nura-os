@@ -4,12 +4,28 @@ import os
 from pathlib import Path
 import signal
 import re
+import shutil
 import socket
 import stat
 import struct
 import subprocess as sp
 import sys
 import time
+
+
+# Children are registered at creation so a SIGTERM landing between
+# Popen and the caller's assignment cannot orphan them (M16).
+_LIVE_CHILDREN = []
+
+
+def _register(proc):
+    _LIVE_CHILDREN.append(proc)
+    return proc
+
+
+def _unregister(proc):
+    if proc in _LIVE_CHILDREN:
+        _LIVE_CHILDREN.remove(proc)
 
 
 def fresh(root, now):
@@ -37,8 +53,28 @@ def _live_fresh(live_path, since, now, window=4):
     return since <= stamp <= now and now - stamp < window
 
 
+def _alsa_signatures(lib):
+    """Declared ctypes signatures (M17): without them pointers and
+    snd_pcm_sframes_t returns are truncated on 64-bit by default."""
+    lib.snd_pcm_open.argtypes = [C.POINTER(C.c_void_p), C.c_char_p,
+                                 C.c_int, C.c_int]
+    lib.snd_pcm_open.restype = C.c_int
+    lib.snd_pcm_format_value.argtypes = [C.c_char_p]
+    lib.snd_pcm_format_value.restype = C.c_int
+    lib.snd_pcm_set_params.argtypes = ([C.c_void_p] + [C.c_int] * 5
+                                       + [C.c_uint])
+    lib.snd_pcm_set_params.restype = C.c_int
+    lib.snd_pcm_writei.argtypes = [C.c_void_p, C.c_void_p, C.c_ulong]
+    lib.snd_pcm_writei.restype = C.c_long
+    lib.snd_pcm_recover.argtypes = [C.c_void_p, C.c_int, C.c_int]
+    lib.snd_pcm_recover.restype = C.c_int
+    lib.snd_pcm_close.argtypes = [C.c_void_p]
+    lib.snd_pcm_close.restype = C.c_int
+
+
 def stream(live_path=None):
     lib = C.CDLL('libasound.so.2')
+    _alsa_signatures(lib)
     pcm = C.c_void_p()
     def check(result):
         if result < 0:
@@ -53,9 +89,13 @@ def stream(live_path=None):
             data = sys.stdin.buffer.read(3840)
             if len(data) != 3840:
                 return
+            # One buffer, offset pointer per partial write: no slice
+            # copies and the declared c_void_p signature is honoured.
+            buf = (C.c_char * len(data)).from_buffer_copy(data)
+            base = C.addressof(buf)
             count = 0
             while count < 960:
-                n = lib.snd_pcm_writei(pcm, data[count*4:], C.c_ulong(960-count))
+                n = lib.snd_pcm_writei(pcm, base + count*4, 960-count)
                 if n <= 0:
                     # XRUN/suspend is recoverable; only give up after a
                     # bounded run of failures without any progress.
@@ -99,16 +139,18 @@ def relay(app, uid, gid):
         pass
     log = _log_file(app)
     try:
-        source = sp.Popen([str(app/'usr/bin/parec'), '--device=tv.monitor', '--raw',
+        source = _register(sp.Popen([str(app/'usr/bin/parec'), '--device=tv.monitor', '--raw',
                            '--format=s16le', '--rate=48000', '--channels=2',
                            '--latency-msec=60'], cwd=c, env=env, user=uid, group=gid,
-                          extra_groups=[], stdout=sp.PIPE, stderr=log)
+                          extra_groups=[], stdout=sp.PIPE, stderr=log))
         try:
-            sink = sp.Popen([sys.executable,'-IB',__file__,'play',str(live)],
-                            stdin=source.stdout, stderr=log)
-        except Exception:
+            sink = _register(sp.Popen(
+                [sys.executable,'-IB',__file__,'play',str(live)],
+                stdin=source.stdout, stderr=log))
+        except BaseException:
             source.kill()
             source.wait()
+            _unregister(source)
             raise
         finally:
             source.stdout.close()
@@ -120,6 +162,7 @@ def relay(app, uid, gid):
 def stop(children):
     """Kill and reap children; never raise into the server loop."""
     for p in children:
+        _unregister(p)
         try:
             if p.poll() is None:
                 p.kill()
@@ -138,10 +181,14 @@ def stop(children):
 
 
 def run(*args, limit=5):
+    if limit <= 0:
+        return ''
     try:
         result = sp.run(args, stdout=sp.PIPE, stderr=sp.PIPE, text=True,
-                        timeout=limit, check=False)
-    except (OSError, sp.TimeoutExpired) as e:
+                        timeout=limit, check=False,
+                        env=dict(os.environ,
+                                 PATH='/usr/sbin:/usr/bin:/sbin:/bin'))
+    except (OSError, ValueError, sp.TimeoutExpired) as e:
         print('run failed', args[0], repr(e), file=sys.stderr, flush=True)
         return ''
     if result.returncode and result.stderr:
@@ -150,42 +197,119 @@ def run(*args, limit=5):
     return result.stdout
 
 
-def connect():
-    # The paired receiver is pinned in the private session, never in the sources.
-    address = Path('target').read_text().strip().upper()
+def _fixed_which(name):
+    """Resolve a system tool on a fixed PATH, never the inherited one."""
+    return shutil.which(name, path='/usr/sbin:/usr/bin:/sbin:/bin')
+
+
+def _known_device(rows, address, name):
+    """bluetoothctl devices row; the receiver name may contain spaces."""
+    return any(row.split(None, 2) == ['Device', address, name]
+               for row in rows.splitlines())
+
+
+def connect(base=None, deadline_s=30, allow_pair=None):
+    """Reconnect the pinned receiver, bounded by a global deadline.
+
+    All session files are resolved once under an absolute base
+    (LD36_SESSION_DIR or the launch cwd), busctl comes from a fixed
+    PATH and bluetoothctl must exist and be executable there (M15).
+    First pairing (Just Works, no confirmation possible on this
+    channel) only happens with explicit LD36_ALLOW_FIRST_PAIR=1.
+    """
+    base = Path(base or os.environ.get('LD36_SESSION_DIR')
+                or Path.cwd()).resolve()
+    end = time.monotonic() + deadline_s
+
+    def budget(limit):
+        return min(limit, end - time.monotonic())
+
+    try:
+        address = (base / 'target').read_text().strip().upper()
+    except OSError:
+        return False
     if not re.fullmatch(r'(?:[0-9A-F]{2}:){5}[0-9A-F]{2}', address):
         return False
-    if address not in Path(os.environ['ALSA_CONFIG_PATH']).read_text().upper():
+    alsa_path = os.environ.get('ALSA_CONFIG_PATH')
+    bus_address = os.environ.get('DBUS_SYSTEM_BUS_ADDRESS')
+    if not alsa_path or not bus_address:
+        return False
+    try:
+        if address not in Path(alsa_path).read_text().upper():
+            return False
+    except OSError:
         return False
     path = '/org/bluealsa/hci0/dev_'+address.replace(':','_')+'/a2dpsrc/sink'
+    busctl = _fixed_which('busctl')
+
     def ready():
-        result = run('busctl','--address='+os.environ['DBUS_SYSTEM_BUS_ADDRESS'],
-                     'get-property','org.bluealsa',path,'org.bluealsa.PCM1','Rate')
+        if not busctl or budget(5) <= 0:
+            return False
+        result = run(busctl, '--address='+bus_address,
+                     'get-property', 'org.bluealsa', path,
+                     'org.bluealsa.PCM1', 'Rate', limit=budget(5))
         return result.strip() == 'u 48000'
+
     if ready():
         return True
-    ctl = str(Path.cwd()/'tree/usr/bin/bluetoothctl')
+    ctl_path = base / 'tree/usr/bin/bluetoothctl'
+    if not (ctl_path.is_file() and os.access(ctl_path, os.X_OK)):
+        return False
+    ctl = str(ctl_path)
+    try:
+        name = (base / 'receiver-name').read_text().strip()
+    except OSError:
+        return False
+    if not name:
+        return False
+
     def known():
-        return any(row.split() == ['Device',address,Path('receiver-name').read_text().strip()]
-                   for row in run(ctl,'devices').splitlines())
-    if not known():
-        run(ctl,'--timeout','7','scan','bredr',limit=10)
+        return (budget(5) > 0
+                and _known_device(run(ctl, 'devices', limit=budget(5)),
+                                  address, name))
+
+    if not known() and budget(10) > 0:
+        run(ctl, '--timeout', '7', 'scan', 'bredr', limit=budget(10))
     if not known():
         return False
-    info = run(ctl,'info',address)
-    if not re.search(r'(?m)^\s*Paired: yes',info):
-        run(ctl,'--agent','NoInputNoOutput','--timeout','10','pair',address,limit=13)
-    if not ready():
-        run(ctl,'--timeout','9','connect',address,'a2dp-sink',limit=12)
+    info = run(ctl, 'info', address, limit=budget(5)) if budget(5) > 0 else ''
+    if not re.search(r'(?m)^\s*Paired: yes', info):
+        if allow_pair is None:
+            allow_pair = os.environ.get('LD36_ALLOW_FIRST_PAIR') == '1'
+        if not allow_pair:
+            print('first pairing refused: set LD36_ALLOW_FIRST_PAIR=1 '
+                  'to confirm the receiver', file=sys.stderr, flush=True)
+            return False
+        if budget(13) > 0:
+            run(ctl, '--agent', 'NoInputNoOutput', '--timeout', '10',
+                'pair', address, limit=budget(13))
+    if not ready() and budget(12) > 0:
+        run(ctl, '--timeout', '9', 'connect', address, 'a2dp-sink',
+            limit=budget(12))
     for _ in range(6):
         if ready():
             return True
-        time.sleep(.3)
+        if budget(1) <= 0:
+            break
+        time.sleep(min(.3, budget(1)))
     return False
 
 
-def cancel_link(p):
-    """Kill a linking process group; never raise into the server loop."""
+def cancel_link(p, grace=0.5):
+    """Stop a linking process group; never raise into the server loop.
+
+    SIGTERM first so bluetoothctl can drop the attempt cleanly;
+    SIGKILL only after the grace period (M15).
+    """
+    try:
+        os.killpg(p.pid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError, OSError):
+        pass
+    try:
+        p.wait(timeout=grace)
+        return
+    except Exception:
+        pass
     try:
         os.killpg(p.pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError, OSError):
@@ -220,9 +344,71 @@ def _remove_stale_socket(path):
     raise RuntimeError('toggle socket already served: %s' % path)
 
 
+COMMANDS = (b'status', b'start', b'stop')
+
+
+def _peer_uid(conn):
+    """SO_PEERCRED uid, or None on a short/failed credential read."""
+    try:
+        data = conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
+    except OSError:
+        return None
+    if len(data) < 12:
+        return None
+    return struct.unpack_from('3i', data)[1]
+
+
+def _read_command(conn, deadline_s=0.5):
+    """Read one toggle command with framing (M16).
+
+    A single recv(16) assumed the command arrives whole; a fragmented
+    'sta'+'tus' was silently ignored. Accumulate until a known
+    command is complete, the bytes stop being a prefix of one, EOF,
+    or the deadline passes. Returns b'' for anything invalid.
+    """
+    buf = b''
+    end = time.monotonic() + deadline_s
+    while buf not in COMMANDS:
+        if buf and not any(cmd.startswith(buf) for cmd in COMMANDS):
+            return b''
+        remaining = end - time.monotonic()
+        if remaining <= 0:
+            return b''
+        try:
+            conn.settimeout(remaining)
+            chunk = conn.recv(16 - len(buf))
+        except OSError:
+            return b''
+        if not chunk:
+            return b''
+        buf += chunk
+        if len(buf) > 16:
+            return b''
+    return buf
+
+
+def _bind_toggle(s, path, owner):
+    """Bind the toggle socket private from birth (M16).
+
+    Restrictive umask before bind closes the window where the socket
+    existed with default permissions until the chmod landed.
+    """
+    old_umask = os.umask(0o077)
+    try:
+        s.bind(str(path))
+    finally:
+        os.umask(old_umask)
+    bound_inode = os.lstat(path).st_ino
+    os.chmod(path, 0o600)
+    os.chown(path, owner.st_uid, owner.st_gid)
+    return bound_inode
+
+
 def serve(app, video):
     owner = (app/'client').stat()
-    assert owner.st_uid != 0
+    if owner.st_uid == 0:
+        # Real validation, not assert: it must survive python -O (M16).
+        raise RuntimeError('toggle owner must not be root')
     children = ()
     state = 'idle'
     last = 0
@@ -236,12 +422,28 @@ def serve(app, video):
     path = app/'toggle'
     _remove_stale_socket(path)
     with socket.socket(socket.AF_UNIX) as s:
-        s.bind(str(path))
-        bound_inode = os.lstat(path).st_ino
-        os.chmod(path, 0o600)
-        os.chown(path, owner.st_uid, owner.st_gid)
+        bound_inode = _bind_toggle(s, path, owner)
         s.listen(3)
         s.settimeout(0.35)
+
+        def start_relay(now):
+            # A relay failure (missing parec, fork error) is a state,
+            # not a server crash (M16).
+            nonlocal children, relay_since, live_since, state
+            nonlocal restart_at, backoff
+            try:
+                children = relay(app, owner.st_uid, owner.st_gid)
+            except Exception as e:
+                print('relay failed', repr(e), file=sys.stderr, flush=True)
+                children, live_since = (), None
+                state = 'error'
+                restart_at = now + backoff
+                backoff = min(backoff * 2, 30)
+                return False
+            relay_since, live_since = now, None
+            state = 'starting'  # live only after PCM flows
+            return True
+
         try:
             while True:
                 now = time.monotonic()
@@ -249,14 +451,14 @@ def serve(app, video):
                 if linking is not None:
                     if not ok or now-last > 3:
                         cancel_link(linking)
+                        _unregister(linking)
                         linking, state = None, 'idle'
                     elif linking.poll() is not None:
                         if linking.returncode == 0:
-                            children = relay(app,owner.st_uid,owner.st_gid)
-                            relay_since, live_since = now, None
-                            state = 'starting'  # live only after PCM flows
+                            start_relay(now)
                         else:
                             state = 'error'
+                        _unregister(linking)
                         linking = None
                 if children:
                     flowing = _live_fresh(live, relay_since, now)
@@ -282,43 +484,52 @@ def serve(app, video):
                 if (restart_at is not None and now >= restart_at and ok
                         and not children and linking is None and now-last < 2):
                     restart_at = None
-                    children = relay(app,owner.st_uid,owner.st_gid)
-                    relay_since, live_since = now, None
-                    state = 'starting'
+                    start_relay(now)
                 try:
                     conn, _ = s.accept()
                     with conn:
-                        conn.settimeout(0.1)
-                        if struct.unpack('3i',conn.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,12))[1] != owner.st_uid:
+                        if _peer_uid(conn) != owner.st_uid:
                             continue
-                        msg = conn.recv(16)
-                        if msg == b'status':
-                            last = time.monotonic()
-                        elif msg == b'stop':
-                            if linking is not None:
-                                cancel_link(linking)
-                                linking = None
-                            children = stop(children)
-                            live_since = None
-                            restart_at = None
-                            backoff = 1
-                            state = 'idle'
-                        elif msg == b'start' and ok and not children and linking is None and now-last < 2:
-                            restart_at = None
-                            log = _log_file(app)
-                            try:
-                                linking = sp.Popen([sys.executable,'-IB',__file__,'connect'],
-                                                   start_new_session=True,stderr=log)
-                            finally:
-                                log.close()
-                            state = 'starting'
-                        conn.sendall(state.encode() if ok else b'blocked')
+                        msg = _read_command(conn)
+                        reply = None
+                        try:
+                            if msg == b'status':
+                                last = time.monotonic()
+                            elif msg == b'stop':
+                                if linking is not None:
+                                    cancel_link(linking)
+                                    _unregister(linking)
+                                    linking = None
+                                children = stop(children)
+                                live_since = None
+                                restart_at = None
+                                backoff = 1
+                                state = 'idle'
+                            elif msg == b'start' and ok and not children and linking is None and time.monotonic()-last < 2:
+                                restart_at = None
+                                log = _log_file(app)
+                                try:
+                                    linking = _register(sp.Popen(
+                                        [sys.executable,'-IB',__file__,'connect'],
+                                        start_new_session=True,stderr=log))
+                                finally:
+                                    log.close()
+                                state = 'starting'
+                            elif not msg:
+                                reply = b'error'
+                        except Exception as e:
+                            print('toggle failed', repr(e),
+                                  file=sys.stderr, flush=True)
+                            state = 'error'
+                        conn.sendall(reply or
+                                     (state.encode() if ok else b'blocked'))
                 except OSError:
                     continue
         finally:
             if linking is not None:
                 cancel_link(linking)
             stop(children)
+            stop(tuple(_LIVE_CHILDREN))  # anything registered mid-flight
             try:
                 if os.lstat(path).st_ino == bound_inode:
                     os.unlink(path)

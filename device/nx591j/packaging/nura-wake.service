@@ -11,7 +11,7 @@ Type=simple
 User=dev
 SupplementaryGroups=input video
 Environment=DISPLAY=:0
-ExecStart=/usr/bin/python3 /usr/share/nura/desktop/wake/wake.py
+ExecStart=/usr/bin/python3 -B /usr/share/nura/desktop/wake/wake.py
 # Se cair com a tela escura, volta sozinho: nunca deixar o painel
 # apagado sem processo de wake.
 Restart=always
