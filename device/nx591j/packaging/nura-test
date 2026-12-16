@@ -9,8 +9,14 @@ fi
 
 if [ "${1:-}" != '--session' ]; then
     user=${SUDO_USER:-dev}
-    exec /usr/bin/systemd-run --unit=nura-manual --collect \
-        /usr/bin/nura-test --session "$user"
+    # M11: instalado tambem no OpenRC. Sem systemd, a sessao roda
+    # direto neste processo (sem unidade transitoria); o restante
+    # (pausar X/teclado, restaurar no EXIT) e igual nos dois inits.
+    if [ -d /run/systemd/system ] && [ -x /usr/bin/systemd-run ]; then
+        exec /usr/bin/systemd-run --unit=nura-manual --collect \
+            /usr/bin/nura-test --session "$user"
+    fi
+    exec /usr/bin/nura-test --session "$user"
 fi
 
 user=$2
@@ -24,7 +30,7 @@ paused=''
 vt=''
 vt_mode=''
 set_vt_mode() {
-    /usr/bin/python3 -B - "$@" <<'PY'
+    /usr/bin/python3 -IB - "$@" <<'PY'
 import array
 import fcntl
 import sys
@@ -53,19 +59,23 @@ restore_services() {
             kill -CONT "$pid" 2>/dev/null || true
         fi
     done
-    for unit in $restore; do
-        /usr/bin/systemctl start "$unit" || true
-    done
+    if [ -d /run/systemd/system ] && command -v /usr/bin/systemctl >/dev/null 2>&1; then
+        for unit in $restore; do
+            /usr/bin/systemctl start "$unit" || true
+        done
+    fi
 }
 trap restore_services EXIT
 trap 'exit 1' HUP INT TERM
 
-for unit in nxgui.service nxkb.service buffyboard.service; do
-    if /usr/bin/systemctl is-active --quiet "$unit"; then
-        restore="$unit $restore"
-        /usr/bin/systemctl stop "$unit"
-    fi
-done
+if [ -d /run/systemd/system ] && command -v /usr/bin/systemctl >/dev/null 2>&1; then
+    for unit in nxgui.service nxkb.service buffyboard.service; do
+        if /usr/bin/systemctl is-active --quiet "$unit"; then
+            restore="$unit $restore"
+            /usr/bin/systemctl stop "$unit"
+        fi
+    done
+fi
 
 # Pausa tambem os processos que iniciaram fora das unidades conhecidas.
 # O nome em /proc/PID/comm trunca matchbox-keyboard, entao use o executavel.
