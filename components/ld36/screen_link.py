@@ -12,17 +12,42 @@ from queue import Queue, Full
 
 
 def heartbeats(fd, pending):
+    """Forward every bulk byte to the session, whatever the read size.
+
+    USB reads do not respect packet boundaries: a PING may arrive split
+    or coalesced with the next packet, so nothing is filtered here --
+    Stream.feed() reassembles. The thread runs until EOF/error; it does
+    not die on a read counter or a full queue. PING-only chunks coalesce
+    under pressure (liveness needs one), anything else backpressures
+    rather than corrupting the framing by dropping bytes.
+    """
+    dropped = 0
     try:
-        for _ in range(128):
+        while True:
             data = os.read(fd, 4096)
             if not data:
                 return
-            if data == bytes(4):
+            try:
                 pending.put_nowait(data)
-    except (OSError, Full):
+            except Full:
+                if len(data) % 4 == 0 and not any(data):
+                    dropped += 1
+                    if dropped % 100 == 1:
+                        print('heartbeats coalesced', dropped, flush=True)
+                    continue
+                while True:
+                    try:
+                        pending.put(data, timeout=1)
+                        break
+                    except Full:
+                        print('heartbeats backpressure', flush=True)
+    except OSError:
         pass
     finally:
-        os.close(fd)
+        try:
+            os.close(fd)
+        except OSError:
+            pass
 
 
 def send(session, tx, rx):
@@ -84,5 +109,8 @@ def send(session, tx, rx):
     finally:
         if process.poll() is None:
             process.kill()
-            process.wait(timeout=2)
+            try:
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                print('capture process did not die', flush=True)
         process.stdout.close()
