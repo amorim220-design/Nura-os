@@ -28,6 +28,28 @@ def main():
     assert not sh._agent_orb_tap(900, 500)
     estado = sh.agent_state()
     assert "online" in estado and estado["name"]
+    assert estado["label"] in ("Modo local", "Muse conectado",
+                               "Pronto para ajudar"), estado
+    # avatar real do Muse decodifica do asset .b64 do repo
+    surf = sh._muse_avatar_surface()
+    assert surf is not None and surf.get_width() >= 128, surf
+    # estado honesto: Muse conectado so anthropic + chave
+    import nura_assistant
+    orig = nura_assistant.load_config
+    try:
+        for cfg, esperado in (
+                ({"provider": "anthropic", "api_key": "x"},
+                 "Muse conectado"),
+                ({"provider": "anthropic", "api_key": ""},
+                 "Modo local"),
+                ({"provider": "openai", "api_key": "x"},
+                 "Pronto para ajudar")):
+            nura_assistant.load_config = lambda c=cfg: dict(c)
+            sh._agent_state_cache = None
+            assert sh.agent_state()["label"] == esperado, cfg
+    finally:
+        nura_assistant.load_config = orig
+        sh._agent_state_cache = None
     print("agent orb OK", estado)
 
 
