@@ -170,6 +170,55 @@ def main():
     except ImportError:
         print("  [pulado] cairo ausente neste ambiente")
 
+    # teclado: tocar no campo abre o teclado nativo e registra o
+    # Jarvis como alvo; digitar entra no campo; Enter envia e fecha
+    # (bug confirmado no aparelho em 17/12/2026)
+    class FakeShell(object):
+        def __init__(self):
+            self.key_focus = None
+            self.teclado_aberto = False
+
+        def set_key_focus(self, app):
+            self.key_focus = app
+            self.teclado_aberto = app is not None
+
+    class FakeKey(object):
+        def __init__(self, key):
+            self.key = key
+            self.text = ""
+
+    class FakeTouch(object):
+        def __init__(self, x, y):
+            self.x, self.y = x, y
+
+    fake_shell = FakeShell()
+    app_kb = A.AssistantApp(shell=fake_shell, assistant=off)
+    app_kb._input_rect = (300, 500, 300, 52)
+    check("toque fora do campo nao abre teclado",
+          app_kb.on_touch(FakeTouch(10, 10)) is False
+          and not fake_shell.teclado_aberto)
+    check("toque no campo abre teclado e registra alvo",
+          app_kb.on_touch(FakeTouch(400, 520)) is True
+          and fake_shell.key_focus is app_kb
+          and fake_shell.teclado_aberto)
+    for tecla in "status":
+        app_kb.on_key(FakeKey(tecla))
+    app_kb.on_key(FakeKey("BackSpace"))
+    app_kb.on_key("s")
+    check("digitacao do teclado chega ao campo",
+          app_kb.input_text == "status", app_kb.input_text)
+    app_kb.on_key(FakeKey("Return"))
+    check("Enter envia e fecha o teclado",
+          app_kb.input_text == ""
+          and app_kb.messages[-2] == ("voce", "status")
+          and fake_shell.key_focus is None
+          and not fake_shell.teclado_aberto)
+    app_kb.on_touch(FakeTouch(400, 520))
+    app_kb.on_close()
+    check("fechar a janela fecha o teclado",
+          fake_shell.key_focus is None
+          and not fake_shell.teclado_aberto)
+
     # catalogo e shell conhecem o app
     import nura_apps
     check("catalogo tem Jarvis",
