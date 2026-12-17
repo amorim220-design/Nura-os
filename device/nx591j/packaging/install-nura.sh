@@ -471,7 +471,7 @@ NURA_SU_BACKUP="${BACKUP:-$STATE/backup}" sh "$SRC/packaging/nura-fix-su.sh"
 say "=== 5/5  verificando a instalacao ==="
 FALHAS=0
 for f in "$DEST/src/nura_shell.py" "$DEST/src/nura_terminal.py" \
-         /usr/bin/nura-assistant "$DEST/v9/src/nura_assistant.py" \
+         /usr/bin/nura-assistant "$DEST/src/nura_assistant.py" \
          /usr/bin/nura-recovery /usr/bin/nura-test \
          /usr/bin/nura-brightness /usr/bin/nura-update \
          /usr/bin/nura-power /usr/bin/nura-charge-control \
