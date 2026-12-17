@@ -48,7 +48,7 @@ class FakeService:
                 cmd = conn.recv(32).decode().strip()
                 self.commands.append(cmd)
                 if cmd == "start":
-                    self.state = "starting"
+                    self.state = getattr(self, "start_state", "starting")
                 elif cmd == "stop":
                     self.state = "idle"
                 conn.sendall(self.state.encode())
@@ -94,12 +94,41 @@ for tree in (os.path.join("v9", "src"),):
               and svc.commands[-1] == "stop")
         check(label + " so comandos fixos",
               set(svc.commands) <= {"status", "start", "stop"})
+
+        # TV + som: sem rele = offline honesto; com rele, orquestra
+        probe = cc.probe_tv_audio(path, os.path.join(td, "sem-audio.sock"))
+        check(label + " tv+som sem rele = offline",
+              probe["state"] == "offline" and not probe["available"])
+        audio = FakeService(os.path.join(td, "audio.sock"))
+        audio.state = "idle"
+        probe = cc.probe_tv_audio(path, audio.path)
+        check(label + " tv+som idle/Iniciar",
+              probe["available"] and probe["label"] == "Iniciar")
+        svc.start_state = "live"
+        svc.state = "live"
+        check(label + " tv+som acao inicia audio com video live",
+              cc._tv_audio_action("idle", path, audio.path, wait_s=2)() is None
+              and audio.commands[-1] == "start")
+        audio.state = "live"
+        probe = cc.probe_tv_audio(path, audio.path)
+        check(label + " tv+som live so com os dois live",
+              probe["state"] == "live" and probe["label"] == "Parar")
+        check(label + " tv+som acao para audio e video",
+              cc._tv_audio_action("live", path, audio.path)() is None
+              and audio.commands[-1] == "stop" and svc.commands[-1] == "stop")
+        audio.srv.close()
+
         svc.srv.close()
 
     # cartao registrado em build_controls (servico real ausente aqui:
     # tem que existir, indisponivel, sem acao)
     cards = cc.build_controls(None)
     tv = [c for c in cards if c.name == "Espelhar na TV"]
+    som = [c for c in cards if c.name == "TV + som"]
+    check(label + " cartao TV + som registrado", len(som) == 1)
+    if som:
+        check(label + " cartao TV + som sem servico indisponivel",
+              not som[0].available and som[0].action is None)
     check(label + " cartao registrado", len(tv) == 1)
     if tv:
         check(label + " cartao kind button com estado",

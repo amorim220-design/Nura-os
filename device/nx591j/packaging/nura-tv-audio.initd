@@ -1,0 +1,19 @@
+#!/sbin/openrc-run
+# NurArm OS — TV + som (OpenRC) — alternativa ao systemd.
+# Audio Bluetooth do espelhamento LD36; desktop so fala com o socket.
+
+name="nura-tv-audio"
+description="NurArm OS TV + som (audio Bluetooth LD36)"
+
+command="/usr/bin/python3"
+command_args="-B /usr/share/nura/ld36/tv_audio_service.py"
+command_background="yes"
+pidfile="/run/${RC_SVCNAME}.pid"
+output_log="/var/log/nura-tv-audio.log"
+error_log="/var/log/nura-tv-audio.log"
+export LD36_DESKTOP_USER=dev
+
+depend() {
+    need localmount
+    after bluetooth dbus nura-ld36
+}

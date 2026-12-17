@@ -99,6 +99,8 @@ for f in v9/src/nura_shell.py v9/src/nura_terminal.py v9/src/nura_recovery.py \
          packaging/nura-power-broker.service packaging/nura-power-broker.initd \
          packaging/nura-shell.service packaging/nura-wake.service \
          packaging/nura-ld36.service packaging/nura-ld36.initd \
+         packaging/nura-tv-audio.service packaging/nura-tv-audio.initd \
+         packaging/tv-audio.conf.exemplo \
          packaging/nura-shell.initd packaging/nura-xauth.py packaging/nura-xorg \
          packaging/nura-xorg-glamor.conf; do
     if [ ! -f "$SRC/$f" ]; then
@@ -108,7 +110,8 @@ for f in v9/src/nura_shell.py v9/src/nura_terminal.py v9/src/nura_recovery.py \
 done
 
 LD36_OK=1
-for f in ld36_service.py trial_ep0.py screen_link.py screen_adaptive.py \
+for f in ld36_service.py tv_audio_service.py audio_reconnect.py \
+         trial_ep0.py screen_link.py screen_adaptive.py \
          mirror.py stream.py stream_ep0.py auth.py usb_write.py \
          tv_control.py; do
     if [ ! -f "$LD36_SRC/$f" ]; then
@@ -198,6 +201,7 @@ if [ "$DRY" = "1" ]; then
     say "=== dry-run: plano de instalacao ==="
     run apk add --no-cache python3 py3-cairo
     run apk add --no-cache xf86-input-evdev xf86-video-modesetting
+    say "(dry-run) TV + som: apk add --no-cache pulseaudio bluez bluez-systemd bluez-alsa bluez-alsa-systemd bluez-alsa-utils alsa-utils alsa-utils-systemd alsa-plugins-pulse (falha = aviso, video segue)"
     run mkdir -p "$DEST" "$CONF" "$STATE/backup"
     say "(dry-run) backup da instalacao anterior em $STATE/backup (se houver)"
     run cp -r "$SRC/v9/src" "$DEST/"
@@ -213,14 +217,16 @@ if [ "$DRY" = "1" ]; then
         say "(dry-run) systemd: nura-shell.service + nura-wake.service + nura-power-broker.service em $UNIT_DESTINOS (NAO habilitados)"
         if [ "$LD36_OK" = "1" ]; then
             say "(dry-run) systemd: nura-ld36.service em $UNIT_DESTINOS, daemon-reload e HABILITADO (botao Espelhar na TV persistente)"
+            say "(dry-run) systemd: nura-tv-audio.service em $UNIT_DESTINOS e HABILITADO (cartao TV + som; sem receptor em $CONF/tv-audio.conf o som fica indisponivel)"
         else
-            say "(dry-run) systemd: nura-ld36 NAO instalado (fonte ausente)"
+            say "(dry-run) systemd: nura-ld36/nura-tv-audio NAO instalados (fonte ausente)"
         fi
     else
-        say "(dry-run) OpenRC: nura-shell em /etc/init.d (NAO habilitado); nura-ld36 no runlevel default se a fonte estiver presente"
+        say "(dry-run) OpenRC: nura-shell em /etc/init.d (NAO habilitado); nura-ld36 e nura-tv-audio no runlevel default se a fonte estiver presente"
     fi
     run install -o root -g root -m 0755 "$SRC/packaging/nura-assistant" /usr/bin/nura-assistant
     say "(dry-run) assistente: exemplo de config em $CONF/assistant.json.exemplo (chave real fica em ~/.config/nura/assistant.json 0600, fora do repo)"
+    say "(dry-run) TV + som: exemplo em $CONF/tv-audio.conf.exemplo; config real $CONF/tv-audio.conf NUNCA sobrescrita"
     run install -o root -g root -m 0755 "$SRC/packaging/nura-recovery" /usr/bin/nura-recovery
     run install -o root -g root -m 0755 "$SRC/packaging/nura-test" /usr/bin/nura-test
     run install -o root -g root -m 0755 "$SRC/packaging/nura-brightness" /usr/bin/nura-brightness
@@ -293,6 +299,20 @@ else
     say "AVISO: nao consegui instalar xf86-input-evdev/xf86-video-modesetting (offline ou repo sem os pacotes); config glamor instalada inerte, sessao glamor NAO pronta ate os drivers existirem"
 fi
 
+# TV + som: pacotes do caminho provado (PulseAudio isolado +
+# BlueALSA A2DP). Nome certo no Alpine e bluez-alsa, nao bluealsa.
+# Falha (offline) nao derruba o desktop nem o video: aviso alto e o
+# cartao mostra som indisponivel.
+TV_AUDIO_PKG_OK=1
+if command -v pulseaudio >/dev/null 2>&1 && command -v bluealsad >/dev/null 2>&1 && command -v parec >/dev/null 2>&1; then
+    say "pacotes TV + som ja presentes; apk pulado"
+elif apk add --no-cache pulseaudio bluez bluez-systemd bluez-alsa bluez-alsa-systemd bluez-alsa-utils alsa-utils alsa-utils-systemd alsa-plugins-pulse; then
+    say "pacotes TV + som instalados: pulseaudio bluez bluez-alsa alsa-utils"
+else
+    TV_AUDIO_PKG_OK=0
+    say "AVISO: nao consegui instalar pacotes TV + som (offline ou repo); espelhamento de video segue, som indisponivel ate os pacotes existirem"
+fi
+
 say "=== 3/5  copiando o codigo ==="
 mkdir -p "$DEST" "$CONF" "$STATE/backup"
 # C1: o servico roda como dev (nunca root). Estado gravavel so por ele;
@@ -326,6 +346,7 @@ if [ -d "$DEST/src" ]; then
              /etc/systemd/system/nura-shell.service \
              /etc/systemd/system/nura-wake.service \
              /etc/systemd/system/nura-ld36.service /etc/init.d/nura-ld36 \
+             /etc/systemd/system/nura-tv-audio.service /etc/init.d/nura-tv-audio \
              /etc/init.d/nura-shell \
              /etc/sudoers.d/nura-brightness \
              /usr/bin/nura-update /etc/sudoers.d/nura-update \
@@ -344,7 +365,7 @@ if [ -d "$DEST/src" ]; then
     if [ "$UNIT_PRIMARIO" != "/etc/systemd/system" ]; then
         mkdir -p "$BACKUP/unitpath-custom"
         for unidade in nura-shell.service nura-wake.service \
-                       nura-ld36.service nura-power-broker.service; do
+                       nura-ld36.service nura-tv-audio.service nura-power-broker.service; do
             if [ -f "$UNIT_PRIMARIO/$unidade" ]; then
                 cp -a "$UNIT_PRIMARIO/$unidade" \
                     "$BACKUP/unitpath-custom/" 2>/dev/null || true
@@ -360,7 +381,7 @@ cp -r "$SRC/v9/src" "$DEST/"
 if [ "$LD36_OK" = "1" ]; then
     mkdir -p "$DEST/ld36"
     cp "$LD36_SRC"/*.py "$LD36_SRC/README.md" "$DEST/ld36/"
-    chmod 0755 "$DEST/ld36/ld36_service.py"
+    chmod 0755 "$DEST/ld36/ld36_service.py" "$DEST/ld36/tv_audio_service.py"
 fi
 # wake (blank/acordar): o desktop supervisiona o processo; a unidade
 # systemd e alternativa para quem sobe o shell por servico.
@@ -410,12 +431,13 @@ if [ "$SYSTEMD_PRESENTE" = "1" ]; then
             fi
         done
         if [ "$LD36_OK" = "1" ]; then
-            if ! install -o root -g root -m 0644 \
-                    "$SRC/packaging/nura-ld36.service" \
-                    "$dir/nura-ld36.service"; then
-                ENABLE_FALHOU=1
-                say "AVISO: nao consegui instalar nura-ld36.service em $dir; o resto continua"
-            fi
+            for unidade in nura-ld36.service nura-tv-audio.service; do
+                if ! install -o root -g root -m 0644 \
+                        "$SRC/packaging/$unidade" "$dir/$unidade"; then
+                    ENABLE_FALHOU=1
+                    say "AVISO: nao consegui instalar $unidade em $dir; o resto continua"
+                fi
+            done
         fi
     done
     say "systemd: unidades NURA instaladas em $UNIT_DESTINOS"
@@ -438,17 +460,34 @@ if [ "$SYSTEMD_PRESENTE" = "1" ]; then
             ENABLE_FALHOU=1
             say "AVISO: nao consegui habilitar nura-ld36.service; o resto da instalacao continua e a falha sera reportada no fim"
         fi
+        if systemctl enable nura-tv-audio.service || \
+           systemctl enable "$UNIT_PRIMARIO/nura-tv-audio.service" || \
+           systemctl enable /etc/systemd/system/nura-tv-audio.service; then
+            say "systemd: nura-tv-audio habilitado (cartao TV + som)"
+        else
+            ENABLE_FALHOU=1
+            say "AVISO: nao consegui habilitar nura-tv-audio.service; o resto continua"
+        fi
+        # Bluetooth/BlueALSA do sistema, se as unidades existirem.
+        for unidade in bluetooth.service bluealsa.service; do
+            if systemctl cat "$unidade" >/dev/null 2>&1; then
+                systemctl enable "$unidade" >/dev/null 2>&1 || \
+                    say "AVISO: nao consegui habilitar $unidade (TV + som pode ficar indisponivel)"
+            fi
+        done
     else
-        say "systemd: desktop NAO habilitado; nura-ld36 NAO instalado (fonte ausente)"
+        say "systemd: desktop NAO habilitado; nura-ld36/nura-tv-audio NAO instalados (fonte ausente)"
     fi
 else
     install -o root -g root -m 0755 "$SRC/packaging/nura-shell.initd" /etc/init.d/nura-shell
     if [ "$LD36_OK" = "1" ]; then
         install -o root -g root -m 0755 "$SRC/packaging/nura-ld36.initd" /etc/init.d/nura-ld36
+        install -o root -g root -m 0755 "$SRC/packaging/nura-tv-audio.initd" /etc/init.d/nura-tv-audio
         rc-update add nura-ld36 default 2>/dev/null || true
-        say "OpenRC: desktop NAO habilitado; nura-ld36 no runlevel default"
+        rc-update add nura-tv-audio default 2>/dev/null || true
+        say "OpenRC: desktop NAO habilitado; nura-ld36 e nura-tv-audio no runlevel default"
     else
-        say "OpenRC: desktop NAO habilitado; nura-ld36 NAO instalado (fonte ausente)"
+        say "OpenRC: desktop NAO habilitado; nura-ld36/nura-tv-audio NAO instalados (fonte ausente)"
     fi
     install -o root -g root -m 0755 "$SRC/packaging/nura-power-broker.initd" /etc/init.d/nura-power-broker
 fi
@@ -459,6 +498,12 @@ fi
 # do repositorio; fica em ~/.config/nura/assistant.json (0600).
 install -o root -g root -m 0755 "$SRC/packaging/nura-assistant" /usr/bin/nura-assistant
 install -o root -g root -m 0644 "$SRC/packaging/assistant.json.exemplo" "$CONF/assistant.json.exemplo"
+install -o root -g root -m 0644 "$SRC/packaging/tv-audio.conf.exemplo" "$CONF/tv-audio.conf.exemplo"
+if [ -f "$CONF/tv-audio.conf" ]; then
+    say "TV + som: config real $CONF/tv-audio.conf preservada"
+else
+    say "TV + som: sem receptor configurado; copie $CONF/tv-audio.conf.exemplo para $CONF/tv-audio.conf e preencha o receptor"
+fi
 install -o root -g root -m 0755 "$SRC/packaging/nura-recovery" /usr/bin/nura-recovery
 install -o root -g root -m 0755 "$SRC/packaging/nura-test" /usr/bin/nura-test
 install -o root -g root -m 0755 "$SRC/packaging/nura-brightness" /usr/bin/nura-brightness
@@ -514,7 +559,7 @@ for f in "$DEST/src/nura_shell.py" "$DEST/src/nura_terminal.py" \
     fi
 done
 if [ "$LD36_OK" = "1" ]; then
-    for f in "$DEST/ld36/ld36_service.py" "$DEST/ld36/trial_ep0.py"; do
+    for f in "$DEST/ld36/ld36_service.py" "$DEST/ld36/tv_audio_service.py" "$DEST/ld36/audio_reconnect.py" "$DEST/ld36/trial_ep0.py" "$CONF/tv-audio.conf.exemplo"; do
         if [ ! -e "$f" ]; then
             say "FALTA: $f"
             FALHAS=1
@@ -544,14 +589,18 @@ if [ "$SYSTEMD_PRESENTE" = "1" ]; then
                 FALHAS=1
             fi
         done
-        if [ "$LD36_OK" = "1" ] && [ ! -e "$dir/nura-ld36.service" ]; then
-            say "FALTA: $dir/nura-ld36.service"
-            FALHAS=1
+        if [ "$LD36_OK" = "1" ]; then
+            for unidade in nura-ld36.service nura-tv-audio.service; do
+                if [ ! -e "$dir/$unidade" ]; then
+                    say "FALTA: $dir/$unidade"
+                    FALHAS=1
+                fi
+            done
         fi
     done
 fi
 if [ "$ENABLE_FALHOU" = "1" ]; then
-    say "FALTA: habilitar nura-ld36.service (destinos: $UNIT_DESTINOS; tente: systemctl daemon-reload && systemctl enable nura-ld36.service)"
+    say "FALTA: habilitar nura-ld36/nura-tv-audio (destinos: $UNIT_DESTINOS; tente: systemctl daemon-reload && systemctl enable nura-ld36.service nura-tv-audio.service)"
     FALHAS=1
 fi
 if [ "$FALHAS" != "0" ]; then
@@ -576,6 +625,10 @@ say "para iniciar manualmente:  python3 $DEST/src/nura_shell.py"
 say "para habilitar no boot (passo autorizado a parte):"
 say "    systemctl enable nura-shell.service"
 say "glamor+toque NAO habilitado: config inerte em $DEST/xorg/nura-xorg-glamor.conf"
+say "TV + som: servico nura-tv-audio habilitado; som so com receptor em $CONF/tv-audio.conf e pacotes instalados"
+if [ "$TV_AUDIO_PKG_OK" != "1" ]; then
+    say "AVISO: pacotes TV + som ausentes; instale pulseaudio bluez bluez-alsa alsa-utils antes de testar o som"
+fi
 say "sessao de teste explicita (com rollback a mao): nura-xorg :0 -config $DEST/xorg/nura-xorg-glamor.conf"
 if [ "$GLAMOR_DRIVER_OK" != "1" ]; then
     say "AVISO: drivers evdev/modesetting ausentes; instale xf86-input-evdev e xf86-video-modesetting antes de qualquer teste glamor"

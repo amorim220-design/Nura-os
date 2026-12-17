@@ -306,7 +306,7 @@ def test_instalador_robustez():
           and depois_enable.index("nura-update\" /usr/bin/nura-update")
           < depois_enable.index("nura-fix-su.sh"))
     check("falha de enable reportada na verificacao final",
-          "FALTA: habilitar nura-ld36.service" in s)
+          "FALTA: habilitar nura-ld36/nura-tv-audio" in s)
     check("diretorio de unidades garantido",
           "mkdir -p /etc/systemd/system" in s)
     # Funcional: espaco simulado insuficiente aborta limpo no dry-run.
@@ -333,12 +333,13 @@ def test_instalador_robustez():
           "for dir in $UNIT_DESTINOS" in s
           and "nura-shell.service nura-wake.service" in s
           and "nura-power-broker.service" in s
-          and '"$dir/nura-ld36.service"' in s)
+          and "nura-ld36.service nura-tv-audio.service" in s
+          and '"$dir/$unidade"' in s)
     check("enable tenta o caminho primario detectado",
           'systemctl enable "$UNIT_PRIMARIO/nura-ld36.service"' in s)
     check("verificacao final confere unidade por destino",
           'FALTA: $dir/$unidade' in s
-          and 'FALTA: $dir/nura-ld36.service' in s)
+          and "nura-ld36.service nura-tv-audio.service" in s)
     env = dict(os.environ, NURA_INSTALL_FREE_KB="999999999",
                NURA_INSTALL_UNITPATH="/run/nura/units")
     r = subprocess.run(
@@ -363,6 +364,20 @@ def test_instalador_robustez():
           and "customizado" not in r.stdout,
           "rc=%d saida=%r" % (r.returncode, r.stdout[:300]))
 
+
+    check("TV + som pacotes bluez-alsa (nao bluealsa)",
+          "bluez-alsa" in s and "pulseaudio" in s)
+    check("TV + som unidade systemd habilitada",
+          "systemctl enable nura-tv-audio.service" in s)
+    check("TV + som OpenRC no default",
+          "rc-update add nura-tv-audio default" in s)
+    check("TV + som config real nunca sobrescrita",
+          "tv-audio.conf preservada" in s
+          and "tv-audio.conf.exemplo" in s)
+    for nome in ("nura-tv-audio.service", "nura-tv-audio.initd",
+                 "tv-audio.conf.exemplo"):
+        check("packaging tem " + nome,
+              os.path.isfile(os.path.join(PKG, nome)))
 
 def test_sintaxe_shell():
     print("\n=== sintaxe dos scripts shell alterados ===")

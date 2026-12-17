@@ -121,3 +121,20 @@ em sessão longa. Testes em simulação: `test_ld36_service.py` e
 
 
 <!-- CI reexecucao: validacao do runner Alpine ARM64. -->
+
+## TV + som persistente (17/12/2026)
+
+O áudio Bluetooth deixou de ser só ensaio em RAM: `tv_audio_service.py`
+é o serviço `nura-tv-audio` (systemd/OpenRC, habilitado pelo
+instalador), que prepara o runtime em `/run/nura/tv-audio`, sobe o
+PulseAudio isolado como `dev` (null-sink `tv`, socket privado que o
+Chromium usa via `PULSE_SERVER`) e reaproveita `audio_reconnect.py`
+como relé (parec `tv.monitor` → PCM `mira` → BlueALSA A2DP). O cartão
+**TV + som** no Control Center orquestra vídeo+áudio e só mostra
+ativo com os dois serviços live; sem receptor em
+`/etc/nura/tv-audio.conf` (exemplo em `packaging/tv-audio.conf.exemplo`)
+ou sem os pacotes (`pulseaudio bluez bluez-alsa alsa-utils` — no
+Alpine o pacote é `bluez-alsa`, não `bluealsa`), o som fica
+indisponível com motivo e o vídeo segue normal. Primeiro pareamento
+só com `allow_first_pair=1`. Sincronismo, reconexão e CPU sob
+vídeo+áudio só o aparelho valida.
