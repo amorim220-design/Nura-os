@@ -28,7 +28,7 @@ import tempfile
 import time
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_SRC = os.path.join(_HERE, "..", "src")
+_SRC = os.path.join(_HERE, "..", "v9", "src")
 _SRC = os.path.normpath(_SRC)
 if _SRC not in sys.path:
     sys.path.insert(0, _SRC)

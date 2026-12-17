@@ -10,7 +10,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                "..", "src"))
+                                "..", "v9", "src"))
 
 import cairo  # noqa: E402
 
@@ -197,13 +197,13 @@ def _load_fb(rotulo, caminho):
 
 
 def test_close_idempotente_e_sem_vazamento():
-    """M22 nas duas arvores: close repetido nao fecha fd reutilizado,
+    """M22 na arvore v9: close repetido nao fecha fd reutilizado,
     present apos close da erro claro e _open que falha nao vaza fd."""
     print("\n=== close idempotente / sem vazamento de fd (M22) ===")
     aqui = os.path.dirname(os.path.abspath(__file__))
-    for rotulo in ("src", "v9"):
+    for rotulo in ("v9",):
         caminho = os.path.join(
-            aqui, "..", "src" if rotulo == "src" else os.path.join("v9", "src"),
+            aqui, "..", os.path.join("v9", "src"),
             "nura_fb.py")
         mod = _load_fb(rotulo, caminho)
         path = mock_path("close-" + rotulo)

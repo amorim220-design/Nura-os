@@ -224,7 +224,6 @@ def test_chromium():
 
 if __name__ == "__main__":
     print("NurArm OS — regressao A1/M1/M2/A3/M9 (seguranca)")
-    test_filemgr("src")
     test_filemgr("v9/src")
     test_chromium()
     print("\n%s" % ("TODOS OS TESTES PASSARAM" if not falhas

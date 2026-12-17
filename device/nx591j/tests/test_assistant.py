@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_SRC = os.path.normpath(os.path.join(_HERE, "..", "src"))
+_SRC = os.path.normpath(os.path.join(_HERE, "..", "v9", "src"))
 sys.path.insert(0, _SRC)
 
 import nura_assistant as A  # noqa: E402

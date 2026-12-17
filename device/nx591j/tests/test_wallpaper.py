@@ -30,7 +30,7 @@ except ImportError:
     stub.Error = Exception
     sys.modules["cairo"] = stub
 
-for arvore in ("src", "v9/src"):
+for arvore in ("v9/src",):
     sys.path.insert(0, os.path.join(ROOT, arvore))
     for mod in list(sys.modules):
         if mod.startswith("nura_"):

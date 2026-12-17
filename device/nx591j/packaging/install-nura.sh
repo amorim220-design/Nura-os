@@ -83,9 +83,9 @@ run() {
 # Origem conferida antes de qualquer alteracao (e tambem no dry-run,
 # que so le): instalar de uma arvore incompleta deixaria o aparelho
 # com servico apontando para arquivo inexistente.
-for f in src/nura_shell.py src/nura_terminal.py src/nura_recovery.py \
+for f in v9/src/nura_shell.py v9/src/nura_terminal.py v9/src/nura_recovery.py \
          packaging/nura-assistant packaging/assistant.json.exemplo \
-         src/nura_assistant.py \
+         v9/src/nura_assistant.py \
          packaging/nura-recovery packaging/nura-test \
          packaging/nura-brightness packaging/nura-brightness-sudoers \
          packaging/nura-update packaging/nura-update-sudoers \
@@ -194,7 +194,7 @@ if [ "$DRY" = "1" ]; then
     run apk add --no-cache python3 py3-cairo
     run mkdir -p "$DEST" "$CONF" "$STATE/backup"
     say "(dry-run) backup da instalacao anterior em $STATE/backup (se houver)"
-    run cp -r "$SRC/src" "$DEST/"
+    run cp -r "$SRC/v9/src" "$DEST/"
     if [ "$LD36_OK" = "1" ]; then
         run cp -r "$LD36_SRC" "$DEST/ld36"
     else
@@ -330,7 +330,7 @@ if [ -d "$DEST/src" ]; then
     chown -R dev:dev "$BACKUP" 2>/dev/null || true
     say "backup da instalacao anterior em $BACKUP"
 fi
-cp -r "$SRC/src" "$DEST/"
+cp -r "$SRC/v9/src" "$DEST/"
 # LD36 persistente: servico + sessao + botao. Antes o espelhamento
 # so existia em RAM e sumia ao reiniciar.
 if [ "$LD36_OK" = "1" ]; then
