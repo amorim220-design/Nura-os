@@ -276,6 +276,56 @@ def test_m13_vm():
     check("logs/journal limpos", "/var/log/journal" in s)
 
 
+def test_instalador_robustez():
+    print("\n=== instalador: espaco, apk sem cache, enable nao fatal ===")
+    s = ler(PKG, "install-nura.sh")
+    # Espaco conferido antes de apk/copia (overlay RAM 256 MB encheu).
+    check("conferencia de espaco antes do apk",
+          0 < s.index("conferir_espaco") < s.index("apk add --no-cache"))
+    check("aborto limpo por espaco, sem alterar nada",
+          "espaco livre insuficiente" in s and "Nada foi alterado" in s)
+    check("apk sem cache (nao enche o overlay)",
+          "apk add --no-cache python3 py3-cairo" in s
+          and "apk add python3" not in s)
+    check("apk pulado se python3+cairo ja presentes",
+          "ja presentes; apk pulado" in s)
+    # daemon-reload antes do enable; enable falhando nao aborta o
+    # resto (nura-update/su/sudoers nao podem ser pulados).
+    check("daemon-reload antes do enable",
+          s.index("systemctl daemon-reload")
+          < s.index("systemctl enable nura-ld36.service"))
+    check("enable com fallback por caminho completo",
+          "systemctl enable /etc/systemd/system/nura-ld36.service" in s)
+    trecho = s[s.index("systemctl enable nura-ld36.service"):]
+    check("falha de enable registrada, nao fatal (set -e nao mata)",
+          "ENABLE_FALHOU=1" in trecho.split("else")[0] + trecho[:600]
+          or "ENABLE_FALHOU=1" in trecho[:800])
+    depois_enable = s[s.index("systemctl enable nura-ld36.service"):]
+    check("etapas posteriores vem depois do enable",
+          "nura-update\" /usr/bin/nura-update" in depois_enable
+          and depois_enable.index("nura-update\" /usr/bin/nura-update")
+          < depois_enable.index("nura-fix-su.sh"))
+    check("falha de enable reportada na verificacao final",
+          "FALTA: habilitar nura-ld36.service" in s)
+    check("diretorio de unidades garantido",
+          "mkdir -p /etc/systemd/system" in s)
+    # Funcional: espaco simulado insuficiente aborta limpo no dry-run.
+    env = dict(os.environ, NURA_INSTALL_FREE_KB="1024")
+    r = subprocess.run(
+        ["/bin/sh", os.path.join(PKG, "install-nura.sh"), "--dry-run"],
+        capture_output=True, text=True, env=env, timeout=30)
+    check("espaco insuficiente aborta com mensagem clara",
+          r.returncode == 1 and "espaco livre insuficiente" in r.stdout,
+          "rc=%d saida=%r" % (r.returncode, r.stdout[:200]))
+    env = dict(os.environ, NURA_INSTALL_FREE_KB="999999999")
+    r = subprocess.run(
+        ["/bin/sh", os.path.join(PKG, "install-nura.sh"), "--dry-run"],
+        capture_output=True, text=True, env=env, timeout=30)
+    check("espaco suficiente segue o dry-run",
+          r.returncode == 0 and "espaco livre OK" in r.stdout,
+          "rc=%d" % r.returncode)
+
+
 def test_sintaxe_shell():
     print("\n=== sintaxe dos scripts shell alterados ===")
     for nome, caminho in [
@@ -298,6 +348,7 @@ if __name__ == "__main__":
     test_m11_empacotamento()
     test_m12_recovery()
     test_m13_vm()
+    test_instalador_robustez()
     test_sintaxe_shell()
     print("\n%s" % ("TODOS OS TESTES PASSARAM" if not falhas
                     else "FALHAS (%d): %s" % (len(falhas), falhas)))
