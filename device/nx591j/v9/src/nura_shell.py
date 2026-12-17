@@ -701,6 +701,22 @@ class NuraShell(object):
         return estado
 
     def draw_agent_orb(self, p):
+        # cache: orb redesenha so quando estado/monitor mudam
+        estado0 = self.agent_state()
+        mon = self.monitor or {}
+        sensor0 = mon.get("temperature") or {}
+        chave = (self.theme, estado0["online"], estado0["name"],
+                 sensor0.get("temp_c"), mon.get("ram_txt"))
+        cache = getattr(self, "_orb_cache", None)
+        if cache and cache[0] == chave:
+            p.ctx.set_source_surface(cache[1], DESK_W - 466, 0)
+            p.ctx.paint()
+            return
+        destino = p
+        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 466, 380)
+        ctx = cairo.Context(surface)
+        ctx.translate(-(DESK_W - 466), 0)
+        p = Painter(ctx, self.theme)
         th = self.theme
         x, y, w, h = self.agent_orb_rect()
         cx, cy, r = x + w / 2, y + 118, 104
@@ -740,6 +756,10 @@ class NuraShell(object):
         ram = (self.monitor or {}).get("ram_txt") or "--"
         p.text("%s · RAM %s" % (temp, ram), x - 18, card_y + 88,
                th.font_small, cor)
+        surface.flush()
+        self._orb_cache = (chave, surface)
+        destino.ctx.set_source_surface(surface, DESK_W - 466, 0)
+        destino.ctx.paint()
 
     def _agent_orb_tap(self, x, y):
         ox, oy, ow, oh = self.agent_orb_rect()
