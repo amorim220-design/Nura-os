@@ -200,8 +200,8 @@ class NuraShell(object):
             ("Configuracoes", "gear", "control"),
             ("Jogos", "gamepad", "games"),
         ]
-        self.pinned = ["explorer", "terminal", "control", "performance",
-                       "games"]
+        self.pinned = ["explorer", "terminal", "assistant", "control",
+                       "performance", "games"]
         self.selected_icon = 1
 
     def _log_once(self, origem, exc):
@@ -490,8 +490,7 @@ class NuraShell(object):
         # brilhos a cada quadro custaria ~50 ms
         self.paint_background(p)
         self.draw_desktop_icons(p)
-        self.draw_clock_widget(p)
-        self.draw_monitor_widget(p)
+        self.draw_agent_orb(p)
         self.draw_windows(p)
         self.draw_taskbar(p)
         if self.start_open:
@@ -609,6 +608,103 @@ class NuraShell(object):
                        pct if pct is not None else 0.0, col,
                        th.panel_hi)
             ry += 52
+
+    # --- NurArm AI: bola flutuante do agente -------------------------
+    # Referencia do Johnny (17/12/2026): orb no canto superior
+    # direito, fiscalizando temperatura/memoria, toque abre o painel
+    # do assistente existente. Sem animacao continua: redesenha so
+    # quando o monitor muda (cache de widgets) ou por minuto.
+    def agent_orb_rect(self):
+        return (DESK_W - 300, 24, 270, 270)
+
+    def agent_state(self):
+        """Estado real do agente, cacheado 30 s (sem expor chave)."""
+        now = time.monotonic()
+        cache = getattr(self, "_agent_state_cache", None)
+        if cache and now - cache[0] < 30:
+            return cache[1]
+        estado = {"online": False, "name": "NurArm AI"}
+        try:
+            import nura_assistant
+            cfg = nura_assistant.load_config()
+            estado["online"] = bool(cfg.get("api_key"))
+            nome = str(cfg.get("name") or "").strip()
+            if nome and nome != "Jarvis":
+                estado["name"] = nome
+        except Exception as e:
+            self._log_once("agent-state", e)
+        self._agent_state_cache = (now, estado)
+        return estado
+
+    def draw_agent_orb(self, p):
+        # cache: orb redesenha so quando estado/monitor mudam
+        estado0 = self.agent_state()
+        mon = self.monitor or {}
+        sensor0 = mon.get("temperature") or {}
+        chave = (self.theme, estado0["online"], estado0["name"],
+                 sensor0.get("temp_c"), mon.get("ram_txt"))
+        cache = getattr(self, "_orb_cache", None)
+        if cache and cache[0] == chave:
+            p.ctx.set_source_surface(cache[1], DESK_W - 466, 0)
+            p.ctx.paint()
+            return
+        destino = p
+        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 466, 380)
+        ctx = cairo.Context(surface)
+        ctx.translate(-(DESK_W - 466), 0)
+        p = Painter(ctx, self.theme)
+        th = self.theme
+        x, y, w, h = self.agent_orb_rect()
+        cx, cy, r = x + w / 2, y + 118, 104
+        estado = self.agent_state()
+        online = estado["online"]
+        cor = th.accent if online else th.dim
+        # aneis neon (estaticos; sem custo por quadro alem do cache)
+        for rr, alpha, width in ((r + 14, 0.20, 10), (r + 6, 0.45, 3),
+                                 (r, 0.95, 3), (r - 12, 0.35, 2)):
+            p.circle(cx, cy, rr, cor, alpha, filled=False, width=width)
+        p.circle(cx, cy, r - 14, th.panel, 0.92)
+        # avatar de capuz simplificado
+        p.circle(cx, cy - 18, 46, cor, 0.28)
+        p.circle(cx, cy - 8, 34, (0.92, 0.76, 0.62), 1.0)
+        p.circle(cx - 13, cy - 14, 4, th.bg, 1.0)
+        p.circle(cx + 13, cy - 14, 4, th.bg, 1.0)
+        p.line(cx - 10, cy + 8, cx + 10, cy + 8, th.bg, 3, 0.9)
+        p.round(cx - 42, cy + 24, 84, 44, 20, th.panel_hi, 0.95)
+        # ondas de voz dos dois lados
+        for lado in (-1, 1):
+            for i, altura in enumerate((14, 30, 44, 30, 14)):
+                bx = cx + lado * (58 + i * 9)
+                p.line(bx, cy - altura / 2, bx, cy + altura / 2,
+                       cor, 4, 0.85)
+        # cartao de estado abaixo da bola
+        card_y = y + 238
+        p.panel(x - 40, card_y, w + 10, 104, th.panel, 0.92,
+                r=14, border=True)
+        p.text(estado["name"], x - 18, card_y + 34, th.font_title,
+               th.text, "bold")
+        p.circle(x + w - 42, card_y + 26, 7,
+                 th.ok if online else th.dim, 1.0)
+        p.text("Pronto para ajudar" if online else "Modo local",
+               x - 18, card_y + 62, th.font_small, th.dim)
+        sensor = (self.monitor or {}).get("temperature")
+        temp = ("%.0f °C" % sensor["temp_c"]) if sensor else "-- °C"
+        ram = (self.monitor or {}).get("ram_txt") or "--"
+        p.text("%s · RAM %s" % (temp, ram), x - 18, card_y + 88,
+               th.font_small, cor)
+        surface.flush()
+        self._orb_cache = (chave, surface)
+        destino.ctx.set_source_surface(surface, DESK_W - 466, 0)
+        destino.ctx.paint()
+
+    def _agent_orb_tap(self, x, y):
+        ox, oy, ow, oh = self.agent_orb_rect()
+        if ox - 40 <= x <= ox + ow and oy <= y <= oy + oh + 110:
+            abrir = getattr(self, "activate_app", None) or self.open_app
+            abrir("assistant")
+            self.dirty = True
+            return True
+        return False
 
     def draw_windows(self, p):
         for win in self.windows:
@@ -929,6 +1025,11 @@ class NuraShell(object):
                     self.start_open = False
                     self.dirty = True
                 return
+
+        # 4b) bola flutuante NurArm AI: depois das janelas, para
+        # nao roubar toque de janela sobreposta; antes dos icones
+        if ev.type == "tap" and self._agent_orb_tap(ev.x, ev.y):
+            return
 
         # 5) area de trabalho: icones
         if ev.type == "tap":
