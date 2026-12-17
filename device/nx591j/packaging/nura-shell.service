@@ -22,6 +22,10 @@ PrivateTmp=true
 # Sem NoNewPrivileges de proposito: ele bloquearia o sudo do helper
 # nura-brightness (unico caminho privilegiado, allowlist no sudoers).
 # Sem PrivateDevices/ProtectKernelTunables: quebrariam fb/input/sys.
+# A4: cookie de sessao do Xorg; clientes legitimos leem XAUTHORITY.
+Environment=DISPLAY=:0
+Environment=XAUTHORITY=/run/nura/xauthority
+ExecStartPre=+/usr/bin/python3 /usr/share/nura/nura-xauth.py --path /run/nura/xauthority --owner dev
 ExecStart=/usr/bin/python3 -B /usr/share/nura/src/nura_shell.py
 ExecStartPre=/usr/bin/python3 -B /usr/share/nura/src/nura_splash.py --duration 3.2
 Restart=on-failure

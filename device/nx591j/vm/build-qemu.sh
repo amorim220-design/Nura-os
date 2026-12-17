@@ -60,7 +60,7 @@ write_files:
       RestartSec=5
       ExecStartPre=/usr/bin/install -d -m 0700 -o nura -g nura /run/nura-vm
       ExecStartPre=/usr/bin/rm -f /run/nura-vm/ready
-      ExecStart=/usr/bin/xinit /usr/local/bin/nura-vm-session -- /usr/bin/Xorg :0 vt7 -keeptty -nolisten tcp -ac
+      ExecStart=/usr/bin/xinit /usr/local/bin/nura-vm-session -- /usr/bin/Xorg :0 vt7 -keeptty -nolisten tcp -auth /run/nura/xauthority
       StandardOutput=journal+console
       StandardError=journal+console
       ExecStartPost=/bin/sh -c 'for i in $(seq 1 480); do if [ -f /run/nura-vm/ready ]; then echo NURA_VM_READY > /dev/ttyS0; exit 0; fi; sleep 1; done; exit 1'

@@ -90,7 +90,7 @@ for f in src/nura_shell.py src/nura_terminal.py src/nura_recovery.py \
          packaging/nura-charge-control packaging/nura-power-sudoers \
          packaging/nura-power-broker.service packaging/nura-power-broker.initd \
          packaging/nura-shell.service packaging/nura-wake.service \
-         packaging/nura-shell.initd; do
+         packaging/nura-shell.initd packaging/nura-xauth.py packaging/nura-xorg; do
     if [ ! -f "$SRC/$f" ]; then
         say "ERRO: origem incompleta: falta $SRC/$f"
         exit 1
@@ -123,6 +123,9 @@ if [ "$DRY" = "1" ]; then
     run install -o root -g root -m 0755 "$SRC/packaging/nura-charge-control" /usr/bin/nura-charge-control
     run install -o root -g root -m 0440 "$SRC/packaging/nura-power-sudoers" /etc/sudoers.d/nura-power
     say "(dry-run) broker de energia: unidade nura-power-broker instalada (NAO habilitada)"
+    run install -o root -g root -m 0644 "$SRC/packaging/nura-xauth.py" "$DEST/nura-xauth.py"
+    run install -o root -g root -m 0755 "$SRC/packaging/nura-xorg" /usr/bin/nura-xorg
+    say "(dry-run) Xorg A4: cookie de sessao em /run/nura/xauthority (0600 dev), wrapper /usr/bin/nura-xorg com -auth, sem -ac"
     say "(dry-run) su local: instalar /etc/pam.d/su (base-*) e garantir setuid de /bin/su e /usr/bin/su, com backup"
     say "(dry-run) log da instalacao real: $LOG"
     say ""
@@ -194,7 +197,7 @@ if [ -d "$DEST/src" ]; then
              /etc/sudoers.d/nura-power \
              /etc/systemd/system/nura-power-broker.service \
              /etc/init.d/nura-power-broker \
-             /etc/pam.d/su; do
+             /etc/pam.d/su /usr/bin/nura-xorg; do
         if [ -f "$f" ]; then
             cp -a "$f" "$BACKUP/" 2>/dev/null || true
         fi
@@ -247,6 +250,9 @@ install -o root -g root -m 0755 "$SRC/packaging/nura-update" /usr/bin/nura-updat
 install -o root -g root -m 0644 "$SRC/packaging/power_broker.py" "$DEST/power_broker.py"
 install -o root -g root -m 0755 "$SRC/packaging/nura-power" /usr/bin/nura-power
 install -o root -g root -m 0755 "$SRC/packaging/nura-charge-control" /usr/bin/nura-charge-control
+# A4: autenticacao do Xorg (cookie de sessao + wrapper com -auth).
+install -o root -g root -m 0644 "$SRC/packaging/nura-xauth.py" "$DEST/nura-xauth.py"
+install -o root -g root -m 0755 "$SRC/packaging/nura-xorg" /usr/bin/nura-xorg
 if [ -d /etc/sudoers.d ] && command -v sudo >/dev/null 2>&1; then
     if command -v visudo >/dev/null 2>&1; then
         visudo -cf "$SRC/packaging/nura-brightness-sudoers"
@@ -275,7 +281,7 @@ for f in "$DEST/src/nura_shell.py" "$DEST/src/nura_terminal.py" \
          /usr/bin/nura-recovery /usr/bin/nura-test \
          /usr/bin/nura-brightness /usr/bin/nura-update \
          /usr/bin/nura-power /usr/bin/nura-charge-control \
-         "$DEST/power_broker.py"; do
+         "$DEST/power_broker.py" "$DEST/nura-xauth.py" /usr/bin/nura-xorg; do
     if [ ! -e "$f" ]; then
         say "FALTA: $f"
         FALHAS=1
