@@ -352,6 +352,10 @@ if [ -f "$SRC/v9/desktop/desktop.py" ]; then
     cp "$SRC/v9/desktop/desktop.py" "$DEST/desktop/"
     chmod 0755 "$DEST/desktop/desktop.py"
 fi
+# Papel de parede: remove PNG antigo instalado (NURA) para nao vencer
+# o asset NurArm .b64 na busca do shell (foto de 17/12/2026).
+rm -f "$DEST/assets/wallpaper/neon-reference.png" \
+      "$DEST/assets/wallpaper/neon-reference.png.b64"
 [ -d "$SRC/assets" ] && cp -r "$SRC/assets" "$DEST/"
 [ -d "$SRC/docs" ] && cp -r "$SRC/docs" "$DEST/"
 mkdir -p "$DEST/assets/splash"

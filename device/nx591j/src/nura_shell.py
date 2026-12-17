@@ -50,6 +50,25 @@ def _muse_avatar_path():
 
 MUSE_AVATAR = _muse_avatar_path()
 
+
+def _wallpaper_path():
+    # NurArm e o padrao; neon-reference e legado. Aceita .png e
+    # .png.b64 (asset do repo): sem checar o .b64, a busca caia no
+    # caminho inexistente e um PNG antigo instalado vencia (17/12).
+    here = os.path.dirname(os.path.abspath(__file__))
+    bases = (os.path.join(here, "..", "assets", "wallpaper"),
+             os.path.join(here, "..", "..", "assets", "wallpaper"),
+             "/usr/share/nura/assets/wallpaper")
+    for nome in ("nurarm-wallpaper.png", "neon-reference.png"):
+        for base in bases:
+            cand = os.path.join(base, nome)
+            if os.path.isfile(cand) or os.path.isfile(cand + ".b64"):
+                return cand
+    return os.path.join(bases[1], "nurarm-wallpaper.png")
+
+
+WALLPAPER = _wallpaper_path()
+
 # --- import tolerante: os componentes podem ainda nao existir -------
 # Import tolerante logando a causa (M21): nao so ImportError -- um
 # modulo que levanta outra excecao ao importar nao pode derrubar o
@@ -523,13 +542,33 @@ class NuraShell(object):
                                                  DESK_W, DESK_H)
             bc = cairo.Context(self.bg_surface)
             bp = Painter(bc, self.theme)
-            draw_wallpaper(bp, DESK_W, DESK_H, 0.0)
-            self.draw_logo_center(bp)
+            if not self.paint_wallpaper(bc):
+                draw_wallpaper(bp, DESK_W, DESK_H, 0.0)
+                self.draw_logo_center(bp)
             self.bg_surface.flush()
         c = self.ctx
         c.set_operator(cairo.OPERATOR_OVER)
         c.set_source_surface(self.bg_surface, 0, 0)
         c.paint()
+
+    def paint_wallpaper(self, ctx):
+        try:
+            if os.path.isfile(WALLPAPER):
+                wallpaper = cairo.ImageSurface.create_from_png(WALLPAPER)
+            else:
+                import base64 as _b64
+                import io as _io
+                with open(WALLPAPER + ".b64", "rb") as fh:
+                    raw = _b64.b64decode(fh.read())
+                wallpaper = cairo.ImageSurface.create_from_png(_io.BytesIO(raw))
+        except (cairo.Error, OSError, ValueError):
+            return False
+        ctx.save()
+        ctx.scale(DESK_W / wallpaper.get_width(), DESK_H / wallpaper.get_height())
+        ctx.set_source_surface(wallpaper, 0, 0)
+        ctx.paint()
+        ctx.restore()
+        return True
 
     def draw_logo_center(self, p):
         """Logo NURA OS no centro da area de trabalho."""
