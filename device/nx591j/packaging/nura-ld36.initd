@@ -1,0 +1,20 @@
+#!/sbin/openrc-run
+# NURA OS — espelhamento LD36 (OpenRC) — alternativa ao systemd.
+# Root de proposito e so aqui: configfs do gadget USB exige root.
+# O desktop (dev) so fala com /run/nura/ld36-live.sock.
+
+name="nura-ld36"
+description="NURA OS espelhamento LD36 (botao Espelhar na TV)"
+
+command="/usr/bin/python3"
+command_args="-B /usr/share/nura/ld36/ld36_service.py"
+command_background="yes"
+pidfile="/run/${RC_SVCNAME}.pid"
+output_log="/var/log/nura-ld36.log"
+error_log="/var/log/nura-ld36.log"
+export LD36_DESKTOP_UID=10000
+
+depend() {
+    need localmount
+    after bootmisc
+}
