@@ -1,5 +1,5 @@
 #!/bin/sh
-# NURA OS — instala o NURA Desktop no aparelho.
+# NurArm OS — instala o NURA Desktop no aparelho.
 #
 # ATENCAO: este script faz ALTERACOES PERSISTENTES.
 # Só deve ser executado APOS AUTORIZACAO EXPLICITA do usuario.

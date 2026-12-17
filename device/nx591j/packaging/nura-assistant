@@ -1,5 +1,5 @@
 #!/bin/sh
-# NURA OS — assistente pessoal (Jarvis) no terminal.
+# NurArm OS — assistente pessoal (Jarvis) no terminal.
 # Uso: nura-assistant [--status|--voz|--falar] [pergunta...]
 # A chave da API fica em ~/.config/nura/assistant.json (0600),
 # nunca no repositorio. Sem chave, roda em modo local honesto.

@@ -1,5 +1,5 @@
 #!/bin/sh
-# NURA OS — atualizacao local pelo dono, sem root geral.
+# NurArm OS — atualizacao local pelo dono, sem root geral.
 # Ver docs/ADMIN-LOCAL.md. Liberado ao dev por sudoers estreito,
 # SEM argumentos: qualquer argumento aborta.
 # So instala do staging fixo, apos conferir docs/SHA256SUMS da
