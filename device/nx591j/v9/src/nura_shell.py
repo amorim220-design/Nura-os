@@ -34,6 +34,21 @@ from nura_ui import Painter, draw_wallpaper, draw_nura_wordmark  # noqa: E402
 from nura_window import App, Window  # noqa: E402
 
 DESK_W, DESK_H = 1920, 1080
+
+def _muse_avatar_path():
+    here = os.path.dirname(os.path.abspath(__file__))
+    for cand in (os.path.join(here, "..", "assets", "avatar",
+                              "muse-avatar.png"),
+                 os.path.join(here, "..", "..", "assets", "avatar",
+                              "muse-avatar.png"),
+                 "/usr/share/nura/assets/avatar/muse-avatar.png"):
+        if os.path.isfile(cand) or os.path.isfile(cand + ".b64"):
+            return cand
+    return os.path.join(here, "..", "..", "assets", "avatar",
+                        "muse-avatar.png")
+
+
+MUSE_AVATAR = _muse_avatar_path()
 def _wallpaper_path():
     here = os.path.dirname(os.path.abspath(__file__))
     for cand in (os.path.join(here, "..", "assets", "wallpaper",
@@ -706,11 +721,20 @@ class NuraShell(object):
         cache = getattr(self, "_agent_state_cache", None)
         if cache and now - cache[0] < 30:
             return cache[1]
-        estado = {"online": False, "name": "NurArm AI"}
+        estado = {"online": False, "name": "NurArm AI",
+                      "label": "Modo local"}
         try:
             import nura_assistant
             cfg = nura_assistant.load_config()
-            estado["online"] = bool(cfg.get("api_key"))
+            # Honesto, sem rede e sem expor chave: "Muse conectado"
+            # so com provedor Muse (anthropic) E chave presente.
+            provedor = str(cfg.get("provider") or "").lower()
+            tem_chave = bool(cfg.get("api_key"))
+            estado["online"] = tem_chave
+            if tem_chave and provedor == "anthropic":
+                estado["label"] = "Muse conectado"
+            elif tem_chave:
+                estado["label"] = "Pronto para ajudar"
             nome = str(cfg.get("name") or "").strip()
             if nome and nome != "Jarvis":
                 estado["name"] = nome
@@ -719,12 +743,55 @@ class NuraShell(object):
         self._agent_state_cache = (now, estado)
         return estado
 
+    def _muse_avatar_surface(self):
+        """Avatar real do Muse, decodificado uma vez (cache)."""
+        cached = getattr(self, "_muse_avatar_cache", None)
+        if cached is not None:
+            return cached or None
+        surface = None
+        try:
+            if os.path.isfile(MUSE_AVATAR):
+                surface = cairo.ImageSurface.create_from_png(MUSE_AVATAR)
+            else:
+                import base64 as _b64
+                import io as _io
+                with open(MUSE_AVATAR + ".b64", "rb") as fh:
+                    raw = _b64.b64decode(fh.read())
+                surface = cairo.ImageSurface.create_from_png(
+                    _io.BytesIO(raw))
+            if surface.get_width() < 8 or surface.get_height() < 8:
+                surface = None
+        except Exception as e:
+            self._log_once("muse-avatar", e)
+            surface = None
+        self._muse_avatar_cache = surface or False
+        return surface
+
+    def _draw_muse_avatar(self, p, cx, cy, radius):
+        surface = self._muse_avatar_surface()
+        if surface is None:
+            return False
+        ctx = p.ctx
+        ctx.save()
+        ctx.arc(cx, cy, radius, 0, 6.283185307179586)
+        ctx.clip()
+        escala = (2 * radius) / max(surface.get_width(),
+                                     surface.get_height())
+        ctx.translate(cx - surface.get_width() * escala / 2,
+                      cy - surface.get_height() * escala / 2)
+        ctx.scale(escala, escala)
+        ctx.set_source_surface(surface, 0, 0)
+        ctx.paint()
+        ctx.restore()
+        return True
+
     def draw_agent_orb(self, p):
         # cache: orb redesenha so quando estado/monitor mudam
         estado0 = self.agent_state()
         mon = self.monitor or {}
         sensor0 = mon.get("temperature") or {}
         chave = (self.theme, estado0["online"], estado0["name"],
+                 estado0.get("label"),
                  sensor0.get("temp_c"), mon.get("ram_txt"))
         cache = getattr(self, "_orb_cache", None)
         if cache and cache[0] == chave:
@@ -747,13 +814,14 @@ class NuraShell(object):
                                  (r, 0.95, 3), (r - 12, 0.35, 2)):
             p.circle(cx, cy, rr, cor, alpha, filled=False, width=width)
         p.circle(cx, cy, r - 14, th.panel, 0.92)
-        # avatar de capuz simplificado
-        p.circle(cx, cy - 18, 46, cor, 0.28)
-        p.circle(cx, cy - 8, 34, (0.92, 0.76, 0.62), 1.0)
-        p.circle(cx - 13, cy - 14, 4, th.bg, 1.0)
-        p.circle(cx + 13, cy - 14, 4, th.bg, 1.0)
-        p.line(cx - 10, cy + 8, cx + 10, cy + 8, th.bg, 3, 0.9)
-        p.round(cx - 42, cy + 24, 84, 44, 20, th.panel_hi, 0.95)
+        if not self._draw_muse_avatar(p, cx, cy, r - 14):
+            # fallback: avatar de capuz simplificado
+            p.circle(cx, cy - 18, 46, cor, 0.28)
+            p.circle(cx, cy - 8, 34, (0.92, 0.76, 0.62), 1.0)
+            p.circle(cx - 13, cy - 14, 4, th.bg, 1.0)
+            p.circle(cx + 13, cy - 14, 4, th.bg, 1.0)
+            p.line(cx - 10, cy + 8, cx + 10, cy + 8, th.bg, 3, 0.9)
+            p.round(cx - 42, cy + 24, 84, 44, 20, th.panel_hi, 0.95)
         # ondas de voz dos dois lados
         for lado in (-1, 1):
             for i, altura in enumerate((14, 30, 44, 30, 14)):
@@ -768,7 +836,7 @@ class NuraShell(object):
                th.text, "bold")
         p.circle(x + w - 42, card_y + 26, 7,
                  th.ok if online else th.dim, 1.0)
-        p.text("Pronto para ajudar" if online else "Modo local",
+        p.text(estado.get("label") or "Modo local",
                x - 18, card_y + 62, th.font_small, th.dim)
         sensor = (self.monitor or {}).get("temperature")
         temp = ("%.0f °C" % sensor["temp_c"]) if sensor else "-- °C"
