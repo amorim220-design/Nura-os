@@ -6,7 +6,7 @@ name="nura-shell"
 description="NURA OS Desktop (shell nativo em paisagem)"
 
 command="/usr/bin/python3"
-command_args="-B /usr/share/nura/src/nura_shell.py"
+command_args="-B /usr/share/nura/src/nura_shell.py --boot-progress"
 command_background="yes"
 # C1: desktop como usuario comum (mesmo padrao do systemd/nura-test),
 # nunca root. Grupos suplementares vem da conta dev (video/input/audio).
@@ -30,9 +30,7 @@ sys.exit(0 if nura_recovery.should_fallback() else 1)"; then
         ewarn "NURA shell: falhas repetidas -> modo recuperacao (console)"
         return 1
     fi
-    ebegin "Tocando a animacao de boot"
-    /usr/bin/python3 -B /usr/share/nura/src/nura_splash.py --duration 3.2
-    eend $?
+    # Intro NurArm + barra real: dentro do shell (--boot-progress).
 }
 
 stop_post() {

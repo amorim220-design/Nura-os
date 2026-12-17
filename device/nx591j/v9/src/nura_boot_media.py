@@ -11,7 +11,18 @@ import cairo
 
 from nura_splash import Splash
 
-INTRO = Path("/usr/share/nura/assets/boot-intro")
+def _intro_dir():
+    here = Path(__file__).resolve().parent
+    for cand in (Path("/usr/share/nura/assets/splash"),
+                 Path("/usr/share/nura/assets/boot-intro"),
+                 here / ".." / ".." / "assets" / "splash",
+                 here / ".." / "assets" / "splash"):
+        if (cand / "clip.json").is_file():
+            return cand
+    return Path("/usr/share/nura/assets/splash")
+
+
+INTRO = _intro_dir()
 AUDIO_APPROVAL = Path("/var/lib/nura/boot-audio-approved")
 CARD = Path("/proc/asound/NX591J/id")
 
@@ -189,7 +200,7 @@ def main():
     playing = [None]
     def audio():
         try:
-            playing[0] = start_audio("/usr/share/nura/assets/nura-boot-audio.wav")
+            playing[0] = start_audio(str(INTRO.parent / "nura-boot-audio.wav"))
         except OSError as exc:
             print("[nura-media] audio unavailable: %s" % exc)
     try:

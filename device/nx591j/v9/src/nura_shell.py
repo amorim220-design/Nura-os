@@ -34,8 +34,20 @@ from nura_ui import Painter, draw_wallpaper, draw_nura_wordmark  # noqa: E402
 from nura_window import App, Window  # noqa: E402
 
 DESK_W, DESK_H = 1920, 1080
-NEON_WALLPAPER = os.path.join(os.path.dirname(__file__), "..", "assets",
-                              "wallpaper", "neon-reference.png")
+def _wallpaper_path():
+    here = os.path.dirname(os.path.abspath(__file__))
+    for cand in (os.path.join(here, "..", "assets", "wallpaper",
+                              "neon-reference.png"),
+                 os.path.join(here, "..", "..", "assets", "wallpaper",
+                              "neon-reference.png"),
+                 "/usr/share/nura/assets/wallpaper/neon-reference.png"):
+        if os.path.isfile(cand):
+            return cand
+    return os.path.join(here, "..", "assets", "wallpaper",
+                        "neon-reference.png")
+
+
+NEON_WALLPAPER = _wallpaper_path()
 
 # --- import tolerante: os componentes podem ainda nao existir -------
 # Import tolerante logando a causa (M21): nao so ImportError -- um
