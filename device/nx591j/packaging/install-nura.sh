@@ -114,10 +114,40 @@ if [ "$LD36_OK" != "1" ]; then
     say "AVISO: components/ld36 nao encontrado em $LD36_SRC; espelhamento NAO sera instalado (instale da arvore completa do repo)"
 fi
 
+# Espaco conferido ANTES de qualquer alteracao (falha real no Nubia
+# em 17/12/2026: overlay em RAM de 256 MB encheu com cache do apk e
+# a instalacao morreu no meio, parcial). Precisa caber a origem mais
+# uma margem; sem df/du nao da para conferir e segue com aviso.
+# NURA_INSTALL_FREE_KB sobrescreve a leitura (teste).
+conferir_espaco() {
+    livre_kb="${NURA_INSTALL_FREE_KB:-}"
+    if [ -z "$livre_kb" ]; then
+        if command -v df >/dev/null 2>&1 && command -v awk >/dev/null 2>&1; then
+            livre_kb=$(df -Pk / 2>/dev/null | awk 'NR==2 {print $4}')
+        fi
+    fi
+    case "$livre_kb" in
+        ''|*[!0-9]*)
+            say "AVISO: nao consegui ler o espaco livre; seguindo sem conferir"
+            return 0 ;;
+    esac
+    origem_kb=0
+    if command -v du >/dev/null 2>&1 && command -v awk >/dev/null 2>&1; then
+        origem_kb=$(du -sk "$SRC" "$LD36_SRC" 2>/dev/null | awk '{s+=$1} END {print s+0}')
+    fi
+    necessario_kb=$((origem_kb + 32768))
+    if [ "$livre_kb" -lt "$necessario_kb" ]; then
+        say "ERRO: espaco livre insuficiente: ${livre_kb} KB livres, precisa de ~${necessario_kb} KB (origem + margem). Nada foi alterado; libere espaco (ex.: cache do apk) e rode de novo."
+        exit 1
+    fi
+    say "espaco livre OK: ${livre_kb} KB (precisa de ~${necessario_kb} KB)"
+}
+conferir_espaco
+
 # M10: dry-run nao exige root e nao escreve nada (nem o log).
 if [ "$DRY" = "1" ]; then
     say "=== dry-run: plano de instalacao ==="
-    run apk add python3 py3-cairo
+    run apk add --no-cache python3 py3-cairo
     run mkdir -p "$DEST" "$CONF" "$STATE/backup"
     say "(dry-run) backup da instalacao anterior em $STATE/backup (se houver)"
     run cp -r "$SRC/src" "$DEST/"
@@ -188,7 +218,13 @@ else
 fi
 
 say "=== 2/5  instalando os pacotes ==="
-apk add python3 py3-cairo
+# --no-cache: o cache do apk encheu o overlay em RAM de 256 MB no
+# Nubia (17/12/2026). E se python3+cairo ja existem, nao baixa nada.
+if python3 -B -c 'import cairo' >/dev/null 2>&1; then
+    say "python3 + py3-cairo ja presentes; apk pulado"
+else
+    apk add --no-cache python3 py3-cairo
+fi
 
 say "=== 3/5  copiando o codigo ==="
 mkdir -p "$DEST" "$CONF" "$STATE/backup"
@@ -268,21 +304,33 @@ chown -R root:root "$DEST"
 chmod 0755 "$DEST/src/"*.py
 
 say "=== 4/5  instalando o servico ==="
+ENABLE_FALHOU=0
 if [ -d /run/systemd/system ]; then
+    mkdir -p /etc/systemd/system
     install -o root -g root -m 0644 "$SRC/packaging/nura-shell.service" /etc/systemd/system/nura-shell.service
     install -o root -g root -m 0644 "$SRC/packaging/nura-wake.service" /etc/systemd/system/nura-wake.service
     if [ "$LD36_OK" = "1" ]; then
         install -o root -g root -m 0644 "$SRC/packaging/nura-ld36.service" /etc/systemd/system/nura-ld36.service
     fi
     install -o root -g root -m 0644 "$SRC/packaging/nura-power-broker.service" /etc/systemd/system/nura-power-broker.service
-    systemctl daemon-reload
+    # daemon-reload ANTES de qualquer enable/start de unidade recem-
+    # copiada. Falha aqui ou no enable NAO aborta a instalacao
+    # (17/12/2026: "Unit nura-ld36.service does not exist" matou o
+    # script e pulou nura-update, su/PAM e sudoers): registra, segue
+    # todas as etapas e reporta no fim com exit != 0.
+    systemctl daemon-reload || say "AVISO: systemctl daemon-reload falhou; tentando enable mesmo assim"
     # O desktop NAO e habilitado aqui (passo a parte), mas o servico
     # do espelhamento sim: sem ele o botao nasce morto a cada boot,
     # que era exatamente o problema. Habilitar nao inicia a sessao;
     # espelhar continua exigindo o toque no botao.
     if [ "$LD36_OK" = "1" ]; then
-        systemctl enable nura-ld36.service
-        say "systemd: desktop NAO habilitado; nura-ld36 habilitado (botao persistente)"
+        if systemctl enable nura-ld36.service || \
+           systemctl enable /etc/systemd/system/nura-ld36.service; then
+            say "systemd: desktop NAO habilitado; nura-ld36 habilitado (botao persistente)"
+        else
+            ENABLE_FALHOU=1
+            say "AVISO: nao consegui habilitar nura-ld36.service; o resto da instalacao continua e a falha sera reportada no fim"
+        fi
     else
         say "systemd: desktop NAO habilitado; nura-ld36 NAO instalado (fonte ausente)"
     fi
@@ -372,8 +420,12 @@ for bin in /bin/su /usr/bin/su; do
         FALHAS=1
     fi
 done
+if [ "$ENABLE_FALHOU" = "1" ]; then
+    say "FALTA: habilitar nura-ld36.service (arquivos instalados; tente: systemctl daemon-reload && systemctl enable nura-ld36.service)"
+    FALHAS=1
+fi
 if [ "$FALHAS" != "0" ]; then
-    say "ERRO: instalacao incompleta (arquivos acima faltando)"
+    say "ERRO: instalacao incompleta (itens acima); o restante foi instalado e verificado"
     exit 1
 fi
 # Importar o codigo recem-copiado como root executaria codigo da
