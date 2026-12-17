@@ -1,0 +1,29 @@
+#!/sbin/openrc-run
+# NurArm OS — SSH rede local (OpenRC) — alternativa ao systemd.
+# Servico e sshd filho como dev, sem root; nasce desligado, quem
+# liga e o toggle "SSH rede local" do Control Center.
+
+name="nura-ssh-rede"
+description="NurArm OS SSH rede local (toggle, so wlan0, so dev)"
+command="/usr/bin/python3"
+command_args="-B /usr/share/nura/ssh_rede_service.py"
+command_user="dev:dev"
+command_background="yes"
+pidfile="/run/${RC_SVCNAME}.pid"
+output_log="/var/log/nura-ssh-rede.log"
+error_log="/var/log/nura-ssh-rede.log"
+export NURA_SSH_REDE_DESKTOP_UID=10000
+
+depend() {
+    need localmount
+    after net
+}
+
+start_pre() {
+    # Socket do toggle: diretorio do dev, grupo dev (desktop fala).
+    checkpath -d -o dev:dev -m 0750 /run/nura/ssh-rede
+    checkpath -d -o dev:dev -m 0700 /var/lib/nura/ssh-rede
+    # Diretorio de privilege separation do sshd (varia por build).
+    checkpath -d -o root:root -m 0755 /run/sshd
+    checkpath -d -o root:root -m 0755 /var/empty
+}
