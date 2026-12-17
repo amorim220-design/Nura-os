@@ -313,6 +313,7 @@ class NuraShell(object):
             "control": ("nura_controlcenter", "ControlCenterApp"),
             "performance": ("nura_performance", "PerformanceApp"),
             "games": ("nura_gamehub", "GameHub"),
+            "assistant": ("nura_assistant", "AssistantApp"),
             "start": ("nura_start", "StartApp"),
         }
         if key not in table:

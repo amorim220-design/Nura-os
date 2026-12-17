@@ -26,6 +26,7 @@ V9 = os.path.join(HERE, "..", "v9", "src")
 
 IDENTICOS = [
     "nura_apps.py",
+    "nura_assistant.py",
     "nura_explorer.py",
     "nura_filemgr.py",
     "nura_input.py",
