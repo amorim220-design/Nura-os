@@ -78,7 +78,11 @@ def send(session, tx, rx):
     account = pwd.getpwuid(int(os.environ['LD36_DESKTOP_UID']))
     if not account.pw_uid:
         raise ValueError('expected desktop account')
-    signal.alarm(46)
+    # Sessao persistente (botao do desktop): sem teto de quadros nem
+    # alarme total; quem encerra e o servico, via SIGTERM no pai.
+    continuous = os.environ.get('LD36_CONTINUOUS') == '1'
+    if not continuous:
+        signal.alarm(46)
     pending = Queue(8)
     threading.Thread(target=heartbeats, args=(os.dup(rx), pending), daemon=True).start()
     display = os.environ.get('LD36_DISPLAY', ':0')
@@ -89,8 +93,14 @@ def send(session, tx, rx):
                LD36_DISPLAY=display,
                GST_REGISTRY_UPDATE='no', GST_REGISTRY_FORK='no', LD36_SHM='1',
                LD36_STAR_FPS=str(mode.fps), LD36_STAR_BITRATE=str(mode.bitrate))
-    count = 180
-    with Path(__file__).with_name('screen_source.py').open('rb') as source:
+    if continuous:
+        # Captura adaptativa em modo continuo (count=0 + LD36_CONTROL):
+        # quadro estatico nao gasta encode, cadencia cai sob CPU/calor.
+        env['LD36_CONTROL'] = '1'
+        count, capture = 0, 'screen_adaptive.py'
+    else:
+        count, capture = 180, 'screen_source.py'
+    with Path(__file__).with_name(capture).open('rb') as source:
         process = subprocess.Popen(['/usr/sbin/python3', '-IB', '-', str(count), 'pipe'],
                                    stdin=source, stdout=subprocess.PIPE, env=env, cwd='/',
                                    user=account.pw_uid, group=account.pw_gid, extra_groups=[])
@@ -99,7 +109,8 @@ def send(session, tx, rx):
         def drain_rx():
             while not pending.empty():
                 session.feed(pending.get_nowait())
-        for i in range(count):
+        import itertools
+        for i in (itertools.count() if continuous else range(count)):
             n = read_frame_header(process.stdout)
             frame = process.stdout.read(n)
             if len(frame) != n:

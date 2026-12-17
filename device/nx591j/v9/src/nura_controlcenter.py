@@ -566,6 +566,56 @@ def probe_soc(proc=PROC_ROOT):
         return None
 
 
+# ---------------- Espelhar na TV (LD36) ----------------
+# Botao persistente: o servico nura-ld36 (root, so gadget USB) escuta
+# em /run/nura/ld36-live.sock; o desktop (dev, sem sudo) so manda
+# status/start/stop. Sem servico, o cartao mostra indisponivel com o
+# motivo real -- nada e inventado e nenhum shell e chamado.
+LD36_SOCKET = "/run/nura/ld36-live.sock"
+LD36_STATES = {
+    "idle": ("desligado", "Iniciar"),
+    "starting": ("conectando a TV", "Parar"),
+    "live": ("TV ativa - 720p", "Parar"),
+    "stopping": ("encerrando", ""),
+    "blocked": ("verificar USB", "Tentar"),
+    "error": ("erro no LD36", "Tentar"),
+    "offline": ("servico indisponivel", ""),
+}
+
+
+def ld36_request(cmd="status", path=LD36_SOCKET):
+    """Uma palavra fixa ao servico; devolve o estado ou 'offline'."""
+    import socket as _socket
+    try:
+        with _socket.socket(_socket.AF_UNIX) as s:
+            s.settimeout(0.3)
+            s.connect(path)
+            s.sendall(cmd.encode("ascii"))
+            value = s.recv(32).decode("ascii").strip()
+            return value if value in LD36_STATES else "offline"
+    except (OSError, UnicodeError):
+        return "offline"
+
+
+def probe_ld36(path=LD36_SOCKET):
+    state = ld36_request("status", path)
+    value, label = LD36_STATES[state]
+    return {"available": state != "offline", "state": state,
+            "value": value, "label": label,
+            "reason": "" if state != "offline" else
+            "servico nura-ld36 nao responde em " + path}
+
+
+def _ld36_action(state, path=LD36_SOCKET):
+    def act():
+        cmd = "stop" if state in ("starting", "live") else "start"
+        result = ld36_request(cmd, path)
+        if result in ("error", "blocked", "offline"):
+            return "espelhamento: " + LD36_STATES[result][0]
+        return None
+    return act
+
+
 def probe_system(si):
     """Informacoes do sistema via nura_sysinfo (None se nao houver)."""
     if si is None:
@@ -1032,6 +1082,21 @@ def build_controls(si, root=SYS_ROOT, proc=PROC_ROOT):
         extra={"governors": gov.get("governors") or [],
                "cpus": len(gov.get("cpus") or [])}))
 
+    # ---------------- Espelhar na TV (LD36) ----------------
+    ld36 = probe_ld36()
+    out.append(Control(
+        name="Espelhar na TV", icon="info",
+        available=bool(ld36["available"] and mod_ok),
+        reason=_reason(ld36, mod_ok),
+        value=ld36["value"] if mod_ok else "indisponivel",
+        action=(_ld36_action(ld36["state"])
+                if (ld36["available"] and mod_ok and ld36["label"])
+                else None),
+        kind="button",
+        detail=("LD36 - compartilha a tela inteira em 720p. "
+                "Feche conteudo privado antes de transmitir."),
+        extra={"ld36_state": ld36["state"], "ld36_label": ld36["label"]}))
+
     # ---------------- Orientacao ----------------
     out.append(Control(
         name="Orientacao", icon="grid",
@@ -1349,7 +1414,8 @@ class ControlDeck(object):
         th = self.theme
         x, y, w, h = rect
         pressed = self.pressed is not None and self.pressed[1] is ctrl
-        p.button(x, y, w, h, "trocar", pressed=pressed, size=th.font_small)
+        label = ctrl.extra.get("ld36_label") or "trocar"
+        p.button(x, y, w, h, label, pressed=pressed, size=th.font_small)
 
     # ---------------- toque ----------------
 
