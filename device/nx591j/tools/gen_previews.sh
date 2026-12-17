@@ -1,5 +1,5 @@
 #!/bin/bash
-# NURA OS — gera as previews visuais e salva em docs/previews/
+# NurArm OS — gera as previews visuais e salva em docs/previews/
 set -e
 # B13: caminho relativo ao repo (sem caminho pessoal absoluto).
 BASE="$(cd "$(dirname "$0")/.." && pwd)"

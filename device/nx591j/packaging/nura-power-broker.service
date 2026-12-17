@@ -1,5 +1,5 @@
 [Unit]
-Description=NURA OS broker de energia/carga (A2)
+Description=NurArm OS broker de energia/carga (A2)
 Documentation=file:/usr/share/nura/docs/BROKER-ENERGIA.md
 After=local-fs.target
 

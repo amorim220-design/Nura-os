@@ -84,7 +84,7 @@ export function DesktopWallpaper({ theme }: DesktopWallpaperProps) {
         />
       </svg>
 
-      {/* Centerpiece Triangle + Concentric Orbital Rings + Varino NURA OS */}
+      {/* Centerpiece Triangle + Concentric Orbital Rings + Varino NurArm OS */}
       <div className="absolute inset-0 flex flex-col items-center justify-center pb-12">
         <NuraCenterpiece scale={centerScale} showWordmark isLight={theme.isLight} />
       </div>

@@ -17,7 +17,7 @@ from nura_shell import DESK_H, DESK_W, NuraShell, _SimpleKey
 
 def main():
     root = tk.Tk()
-    root.title("NURA OS")
+    root.title("NurArm OS")
     root.attributes("-fullscreen", True)
     view = tk.Label(root, background="black", borderwidth=0, highlightthickness=0)
     view.pack(fill="both", expand=True)

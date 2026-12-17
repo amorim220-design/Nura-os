@@ -31,7 +31,7 @@ export function TerminalApp({
     {
       id: 'boot-1',
       type: 'accent',
-      text: 'NURA Terminal · Shell demonstrativo (Alpine Linux / postmarketOS sandbox)',
+      text: 'NurArm Terminal · Shell demonstrativo (Alpine Linux / postmarketOS sandbox)',
     },
     {
       id: 'boot-2',
@@ -101,7 +101,7 @@ export function TerminalApp({
               '  echo texto  Imprime texto na saída padrão',
               '  date        Mostra data e hora atual',
               '  uname [-a]  Informações simuladas do kernel Alpine/postmarketOS',
-              '  neofetch    Resumo visual do protótipo NURA OS',
+              '  neofetch    Resumo visual do protótipo NurArm OS',
             ].join('\n'),
           },
         ]);
@@ -225,7 +225,7 @@ export function TerminalApp({
             type: 'output',
             text: args.includes('-a')
               ? 'Linux nubia-z17-lite 6.6.0-postmarketos-qcom #1-Alpine SMP PREEMPT aarch64 GNU/Linux (Simulação)'
-              : 'Linux (NURA OS Virtual)',
+              : 'Linux (NurArm OS Virtual)',
           },
         ]);
         break;
@@ -241,7 +241,7 @@ export function TerminalApp({
             text: [
               '      /\\        nura@nubia-z17-lite (Protótipo Web)',
               '     /  \\       -----------------------------------',
-              '    / /\\ \\      OS: NURA OS 0.4 Desktop (Alpine/postmarketOS)',
+              '    / /\\ \\      OS: NurArm OS 0.4 Desktop (Alpine/postmarketOS)',
               '   / /  \\ \\     Host: ZTE Nubia Z17 Lite (Referência)',
               '  /_/    \\_\\    Kernel: 6.6-postmarketos (Simulado)',
               `                Theme: ${themeId}`,

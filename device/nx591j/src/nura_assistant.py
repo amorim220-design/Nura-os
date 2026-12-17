@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""NURA OS — assistente pessoal do desktop (estilo Jarvis).
+"""NurArm OS — assistente pessoal do desktop (estilo Jarvis).
 
 Conversa por texto e voz (push-to-talk), responde em painel visual e
 falando (TTS), e executa acoes do sistema SOMENTE pelas fronteiras
@@ -36,7 +36,7 @@ Nome e personalidade configuraveis; padrao "Jarvis", pt-BR,
 prestativo e espirituoso, sem copiar personagem de ninguem.
 
 Administrador do sistema (pedido do Johnny): o provedor padrao e o
-Muse (API Anthropic, chave no aparelho 0600; a conexao e do NURA
+Muse (API Anthropic, chave no aparelho 0600; a conexao e do NurArm
 para a API, iniciada pelo aparelho — nao e acesso remoto ao
 aparelho). Monitor continuo de desempenho com alertas no painel,
 autocorrecao SOMENTE de lista permitida e reversivel, tudo logado,
@@ -81,7 +81,7 @@ MAX_HISTORY = 12
 MAX_TEXT = 4000
 
 PERSONALITY = (
-    "Voce e {name}, o assistente pessoal do NURA OS, o computador "
+    "Voce e {name}, o assistente pessoal do NurArm OS, o computador "
     "desktop do Johnny feito de um celular reaproveitado. Responda em "
     "portugues brasileiro, prestativo, direto e com humor leve, como "
     "um mordomo tecnologico de confianca. Seja breve: respostas serao "
@@ -190,7 +190,7 @@ class Provider(object):
             raise ConfigError("sem chave de API configurada")
         if self.kind == "anthropic":
             # API de Mensagens do Muse. A conexao parte DO APARELHO
-            # para a API; nao e acesso remoto de ninguem ao NURA.
+            # para a API; nao e acesso remoto de ninguem ao NurArm.
             system = "\n".join(m["content"] for m in messages
                                  if m["role"] == "system")
             convo = [m for m in messages if m["role"] != "system"]
@@ -764,7 +764,7 @@ class SelfHeal(object):
                         except OSError:
                             pass
             result = {"ok": True,
-                      "message": "Cache do NURA limpo (%d arquivos)"
+                      "message": "Cache do NurArm limpo (%d arquivos)"
                                  % removed}
         else:                                   # reaplicar_brilho
             try:
@@ -1024,7 +1024,7 @@ class AssistantApp(App):
 
     def _open_keyboard(self):
         """Tocar no campo abre o teclado nativo e registra o Jarvis
-        como alvo das teclas (mesmo padrao do NURA Start/Terminal).
+        como alvo das teclas (mesmo padrao do NurArm Start/Terminal).
         Sem isso o campo era so desenho: bug confirmado no aparelho
         em 17/12/2026."""
         sh = getattr(self, "shell", None)

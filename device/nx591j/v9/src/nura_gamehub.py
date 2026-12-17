@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""NURA OS — NURA Game Hub (central de jogos do desktop).
+"""NurArm OS — NURA Game Hub (central de jogos do desktop).
 
 O Game Hub e um *catalogo honesto* do que existe de fato no aparelho:
 
@@ -871,7 +871,7 @@ def graphics_status():
 # --------------------------------------------------------------------
 
 class GameHub(App):
-    """Central de jogos do NURA OS."""
+    """Central de jogos do NurArm OS."""
 
     title = "NURA Game Hub"
     icon = "gamepad"

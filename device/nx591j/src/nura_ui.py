@@ -1,4 +1,4 @@
-"""NURA OS — toolkit de interface (widgets, icones, papel de parede).
+"""NurArm OS — toolkit de interface (widgets, icones, papel de parede).
 
 Tudo desenhado em cairo: nenhum PNG, nenhuma fonte embutida, nenhuma
 aceleracao de hardware. Serve tanto para o desktop quanto para as
@@ -543,7 +543,7 @@ def draw_wallpaper(p, w, h, t=0.0):
             (w, base), (w, h)], (0.0, 0.0, 0.0), 0.55)
 
 
-def draw_logo_text(p, cx, cy, size, text="NURA OS", alpha=1.0):
+def draw_logo_text(p, cx, cy, size, text="NurArm OS", alpha=1.0):
     """'NURA' em branco metalico + 'OS' em ciano neon, com o triangulo
     atras — igual a referencia visual."""
     th = p.theme

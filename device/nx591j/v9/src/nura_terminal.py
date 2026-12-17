@@ -1,4 +1,4 @@
-"""NURA OS — NURA Terminal (terminal grafico nativo do NURA).
+"""NurArm OS — NURA Terminal (terminal grafico nativo do NURA).
 
 Um terminal completo desenhado em cairo, pensado para o NX591J em
 paisagem 1920x1080, touch-first, tema preto/azul-neon.

@@ -1,5 +1,5 @@
 #%PAM-1.0
-# NURA OS: su local (recuperacao do dono). Mesma base do sshd do
+# NurArm OS: su local (recuperacao do dono). Mesma base do sshd do
 # aparelho; sem pam_permit/nullok: senha do root continua exigida.
 auth     include  base-auth
 account  include  base-account

@@ -1,4 +1,4 @@
-# NURA OS — contrato da API interna (NURA Desktop)
+# NurArm OS — contrato da API interna (NurArm Desktop)
 
 Documento normativo para todos os componentes. Qualquer código novo
 **deve** respeitar estas assinaturas.

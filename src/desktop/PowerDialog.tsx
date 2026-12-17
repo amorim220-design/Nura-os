@@ -42,7 +42,7 @@ export function PowerDialog({
           Desligamento Simulado Concluído
         </h2>
         <p className="text-sm text-slate-400 max-w-md mt-2 leading-relaxed">
-          Esta é apenas uma simulação da interface web NURA OS Desktop. Nenhum sistema operacional
+          Esta é apenas uma simulação da interface web NurArm OS Desktop. Nenhum sistema operacional
           real ou hardware do dispositivo foi desligado.
         </p>
         <button
@@ -59,7 +59,7 @@ export function PowerDialog({
             color: 'var(--nura-accent-contrast)',
           }}
         >
-          Ligar NURA OS (Simulação)
+          Ligar NurArm OS (Simulação)
         </button>
       </div>
     );
@@ -101,7 +101,7 @@ export function PowerDialog({
                 {isShutdown ? 'Simular Desligamento' : 'Simular Reinicialização'}
               </h3>
               <p className="text-xs" style={{ color: 'var(--nura-text-muted)' }}>
-                Ação demonstrativa do protótipo NURA OS
+                Ação demonstrativa do protótipo NurArm OS
               </p>
             </div>
           </div>
@@ -117,8 +117,8 @@ export function PowerDialog({
 
         <p className="text-sm mt-4 leading-relaxed" style={{ color: 'var(--nura-text-muted)' }}>
           {isShutdown
-            ? 'Este botão demonstra o fluxo de desligamento do NURA OS Desktop no navegador. Ele não desliga seu aparelho nem executa comandos reais de energia.'
-            : 'Este botão demonstra a reinicialização da sessão gráfica do NURA OS no navegador (fechando janelas abertas). Nenhum dispositivo físico será reiniciado.'}
+            ? 'Este botão demonstra o fluxo de desligamento do NurArm OS Desktop no navegador. Ele não desliga seu aparelho nem executa comandos reais de energia.'
+            : 'Este botão demonstra a reinicialização da sessão gráfica do NurArm OS no navegador (fechando janelas abertas). Nenhum dispositivo físico será reiniciado.'}
         </p>
 
         <div className="mt-5 flex items-center justify-end gap-2.5">

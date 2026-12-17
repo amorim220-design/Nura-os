@@ -1,4 +1,4 @@
-"""NURA OS — base de widgets, aplicativos e janelas.
+"""NurArm OS — base de widgets, aplicativos e janelas.
 
 O shell (nura_shell.py) gerencia uma pilha de janelas: foco, ordem,
 arrastar e redimensionar. Cada aplicativo e um `App` que desenha

@@ -1,5 +1,5 @@
 #!/sbin/openrc-run
-# NURA OS broker de energia/carga (A2) — OpenRC.
+# NurArm OS broker de energia/carga (A2) — OpenRC.
 description="NURA broker de energia/carga"
 command="/usr/bin/python3"
 command_args="-IB /usr/share/nura/power_broker.py"

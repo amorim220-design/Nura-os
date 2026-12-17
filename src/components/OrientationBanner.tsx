@@ -36,7 +36,7 @@ export function OrientationBanner() {
         />
         <p className="text-xs leading-snug">
           <span className="font-semibold">Modo horizontal recomendado:</span> gire o smartphone
-          para aproveitar a área de trabalho NURA OS em tela ampla.
+          para aproveitar a área de trabalho NurArm OS em tela ampla.
         </p>
       </div>
       <button

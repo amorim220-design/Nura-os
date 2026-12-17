@@ -48,11 +48,11 @@ export const INITIAL_VFS_NODES: VfsNode[] = [
     modifiedAt: '2026-11-14 08:00',
     mimeType: 'text/plain',
     readonly: true,
-    content: `NAME="NURA OS Desktop (Protótipo Web)"
+    content: `NAME="NurArm OS Desktop (Protótipo Web)"
 ID=nura
 ID_LIKE="postmarketos alpine"
 VERSION_ID="0.4-proto"
-PRETTY_NAME="NURA OS 0.4 Desktop Prototype"
+PRETTY_NAME="NurArm OS 0.4 Desktop Prototype"
 TARGET_DEVICE="ZTE Nubia Z17 Lite (nx591j)"
 NOTE="Ambiente virtual demonstrativo no navegador"`,
   },
@@ -130,7 +130,7 @@ radius = 12px`,
     sizeBytes: 640,
     modifiedAt: '2026-11-14 09:11',
     mimeType: 'text/plain',
-    content: `NURA OS Desktop — Notas de Protótipo
+    content: `NurArm OS Desktop — Notas de Protótipo
 
 Este é um sistema de arquivos virtual armazenado apenas na memória local do navegador.
 Nenhum arquivo real do seu dispositivo é acessado ou modificado.
@@ -148,7 +148,7 @@ Base de referência planejada:
     sizeBytes: 910,
     modifiedAt: '2026-11-14 09:14',
     mimeType: 'text/markdown',
-    content: `# Arquitetura NURA OS (Referência de Desenvolvimento)
+    content: `# Arquitetura NurArm OS (Referência de Desenvolvimento)
 
 1. Camada Base: Kernel mainline / postmarketOS + Alpine musl
 2. Sessão Gráfica: Compositor Wayland adaptado para toque horizontal

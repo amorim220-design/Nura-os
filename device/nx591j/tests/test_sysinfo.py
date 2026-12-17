@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""NURA OS — testes da camada de metricas do sistema (nura_sysinfo).
+"""NurArm OS — testes da camada de metricas do sistema (nura_sysinfo).
 
 Roda sem o aparelho: as metricas sao lidas de uma arvore de arquivos
 falsa montada num diretorio temporario. No fim, o mesmo codigo e
@@ -614,7 +614,7 @@ def test_real_system():
 # ----------------------------------------------------------------------
 
 def main():
-    print("NURA OS — teste de metricas do sistema (nura_sysinfo)")
+    print("NurArm OS — teste de metricas do sistema (nura_sysinfo)")
     base = tempfile.mkdtemp(prefix="nura-sysinfo-")
     try:
         tree = build_fake_tree(base)

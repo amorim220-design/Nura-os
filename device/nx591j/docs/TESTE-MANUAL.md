@@ -1,10 +1,10 @@
-# NURA OS — teste manual no aparelho (passo 8)
+# NurArm OS — teste manual no aparelho (passo 8)
 
 Guia curto para quem estiver com o NX591J na mão. Nada aqui é
 destrutivo: nenhuma partição é tocada, nenhum serviço é habilitado
 permanentemente.
 
-> O **NURA Desktop não é o padrão** após a instalação do passo 7.
+> O **NurArm Desktop não é o padrão** após a instalação do passo 7.
 > O aparelho continua booteando no X11 (`nxgui.service`), como antes.
 > Este guia é para **experimentar** a sessão nova.
 
@@ -39,7 +39,7 @@ python3 /usr/share/nura/src/nura_shell.py
 ```
 
 **Esperado:** a tela fica preta e depois aparece a **área de trabalho
-em paisagem** (1920×1080): triângulo neon, "NURA OS" no centro, os 7
+em paisagem** (1920×1080): triângulo neon, "NurArm OS" no centro, os 7
 ícones à esquerda, o relógio e o monitor de sistema à direita, e a
 barra de tarefas embaixo.
 
@@ -116,16 +116,16 @@ sudo systemctl start nxgui
 ## 6. Se algo der errado
 
 ```sh
-nura-recovery status      # estado do NURA (falhas, auto-start, backups)
+nura-recovery status      # estado do NurArm (falhas, auto-start, backups)
 nura-recovery doctor      # diagnóstico completo
 ```
 
 **Perdeu a tela?** O console continua disponível: o `getty@tty1` tem
-autologin e não depende do NURA. Se a tela estiver presa, use
+autologin e não depende do NurArm. Se a tela estiver presa, use
 `Ctrl+Alt+F1` (ou o botão de volume, como o aparelho já faz) para
 voltar ao console.
 
-**Quer desligar o NURA do boot?** (ele nem está habilitado, mas
+**Quer desligar o NurArm do boot?** (ele nem está habilitado, mas
 caso você tenha feito isso)
 
 ```sh
@@ -146,7 +146,7 @@ nura-recovery disable
 ## 7.1 Teclado USB — não tente, não vai funcionar
 
 Se você plugar um teclado USB (ou um adaptador OTG), **nada acontece** —
-e isso não é defeito do NURA. A porta deste aparelho, no kernel atual:
+e isso não é defeito do NurArm. A porta deste aparelho, no kernel atual:
 
 * está em **`dr_mode = "peripheral"`** (só modo dispositivo);
 * **não fornece 5 V** (VBUS) para alimentar o teclado;

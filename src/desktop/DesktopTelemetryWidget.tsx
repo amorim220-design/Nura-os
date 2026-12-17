@@ -76,7 +76,7 @@ export function DesktopTelemetryWidget({
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
       className="flex flex-col gap-2 sm:gap-2.5 fixed top-3 right-3 sm:top-4 sm:right-4 z-10 w-[216px] sm:w-[262px] md:w-[292px] select-none"
-      aria-label="Widgets da área de trabalho NURA OS"
+      aria-label="Widgets da área de trabalho NurArm OS"
     >
       {/* Top Card: Clock, Date & Simulated Weather */}
       <div
@@ -144,8 +144,8 @@ export function DesktopTelemetryWidget({
           boxShadow: '0 14px 36px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.08)',
           color: 'var(--nura-text)',
         }}
-        title="Dados demonstrativos · Clique para abrir NURA Performance"
-        aria-label="Widget de CPU, RAM e Armazenamento simulados. Clique para abrir NURA Performance."
+        title="Dados demonstrativos · Clique para abrir NurArm Performance"
+        aria-label="Widget de CPU, RAM e Armazenamento simulados. Clique para abrir NurArm Performance."
       >
         <div
           className="absolute top-0 left-5 right-5 h-[1px] pointer-events-none"

@@ -1,4 +1,4 @@
-"""NURA OS — toolkit de interface (widgets, icones, papel de parede).
+"""NurArm OS — toolkit de interface (widgets, icones, papel de parede).
 
 Tudo desenhado em cairo: nenhum PNG, nenhuma fonte embutida, nenhuma
 aceleracao de hardware. Serve tanto para o desktop quanto para as

@@ -16,13 +16,13 @@
 
 1. **Novembro.** O desktop inicial desenhava diretamente no framebuffer. O protótipo e a VM foram preservados na árvore anterior.
 2. **Dezembro, V9.** USB NCM e SSH permitiram observar o sistema em execução. A proteção do armazenamento foi mantida. A disponibilidade de Wi-Fi foi comprovada por conexão e navegação.
-3. **L v5.** O Chromium passou a coexistir com janelas do NURA sobre X11. A otimização de pintura podia deixar a moldura sem atualização após maximizar. O teclado era recriado a cada abertura.
+3. **L v5.** O Chromium passou a coexistir com janelas do NurArm sobre X11. A otimização de pintura podia deixar a moldura sem atualização após maximizar. O teclado era recriado a cada abertura.
 4. **L6 e L6.1.** O shell passou a tratar Expose, reutilizar o teclado e separar o foco do shell do foco do X11. No aparelho, restaurar a janela deixava o foco na raiz do servidor. A correção recupera esse caso e preserva janelas de diálogo.
 5. **L6.2.** O Matchbox inicia oculto com a opção `-xid` em paralelo com o Chromium. Se o identificador não estiver disponível, há retorno ao modo convencional. Um pedido imediato ainda pode esperar pelo fim do carregamento.
 
 ## Como interpretar os resultados
 
-O código em [desktop](desktop) foi usado em sessão temporária, com um perfil descartável. Os arquivos de [src](src) vieram de uma cópia local do sistema de arquivos. Os hashes de nura_shell.py e nura_window.py foram confrontados com o aparelho. O ambiente completo requer serviços do NURA em /run/nura, Xorg, libX11, Python, pycairo, Matchbox e Chromium. Os testes simulados não medem a latência do aparelho.
+O código em [desktop](desktop) foi usado em sessão temporária, com um perfil descartável. Os arquivos de [src](src) vieram de uma cópia local do sistema de arquivos. Os hashes de nura_shell.py e nura_window.py foram confrontados com o aparelho. O ambiente completo requer serviços do NurArm em /run/nura, Xorg, libX11, Python, pycairo, Matchbox e Chromium. Os testes simulados não medem a latência do aparelho.
 
 - Na L6.1, a primeira abertura demorou 2.573 ms. Na L6.2 o preparo levou 2.523 e 2.605 ms em segundo plano. Com o teclado já preparado, o primeiro pedido levou 198 e 237 ms até a confirmação de geometria pelo X11. São duas sessões, sem garantia de desempenho geral.
 - Cliques X11 sobre as teclas virtuais produziram quatro letras e zero eventos de perda de foco no campo de diagnóstico. Após minimizar e restaurar, a barra de endereço aceitou a letra seguinte.

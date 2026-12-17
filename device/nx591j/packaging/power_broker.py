@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -IB
-"""Broker de energia/carga do NURA OS (A2).
+"""Broker de energia/carga do NurArm OS (A2).
 
 Roda como root (configfs/sysfs de carga e reboot exigem), mas expoe
 uma fronteira estreita e auditavel:

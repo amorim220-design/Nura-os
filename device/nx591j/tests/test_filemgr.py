@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""NURA OS — testes do gerenciador de arquivos (nura_filemgr).
+"""NurArm OS — testes do gerenciador de arquivos (nura_filemgr).
 
 Roda sem o aparelho e sem pytest:
 
@@ -468,7 +468,7 @@ def test_human_size():
 # ---------------------------------------------------------------------------
 
 def main():
-    print("NURA OS — teste do gerenciador de arquivos (nura_filemgr)")
+    print("NurArm OS — teste do gerenciador de arquivos (nura_filemgr)")
     tmp = tempfile.mkdtemp(prefix="nura-fm-")
     # raiz da instancia (modo sandbox) e arvore de fora dela
     raiz = os.path.join(tmp, "raiz")

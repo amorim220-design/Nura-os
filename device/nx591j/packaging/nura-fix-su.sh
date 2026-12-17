@@ -1,5 +1,5 @@
 #!/bin/sh
-# NURA OS — repara o caminho de recuperacao local via su.
+# NurArm OS — repara o caminho de recuperacao local via su.
 #
 # Causa confirmada no Nubia (2026-12-16): /etc/pam.d/su inexistente
 # e /bin/su + /usr/bin/su sem bit setuid (-rwxr-xr-x). Sem setuid o

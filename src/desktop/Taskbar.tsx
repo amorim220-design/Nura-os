@@ -77,9 +77,9 @@ export function Taskbar({
         boxShadow: '0 -12px 36px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06)',
         color: 'var(--nura-text)',
       }}
-      aria-label="Barra de tarefas do NURA OS"
+      aria-label="Barra de tarefas do NurArm OS"
     >
-      {/* Left: NURA Start & App Dock */}
+      {/* Left: NurArm Start & App Dock */}
       <div className="flex items-center gap-1.5 min-w-0 overflow-x-auto nura-scroll">
         <button
           type="button"
@@ -98,11 +98,11 @@ export function Taskbar({
             boxShadow: startMenuOpen ? '0 0 18px var(--nura-glow)' : 'none',
           }}
           aria-expanded={startMenuOpen}
-          aria-label="Abrir Menu Iniciar NURA Start"
+          aria-label="Abrir Menu Iniciar NurArm Start"
         >
           <NuraLogo size={20} />
           <span className="font-display text-xs font-semibold tracking-wide hidden sm:inline whitespace-nowrap">
-            NURA Start
+            NurArm Start
           </span>
         </button>
 
@@ -193,7 +193,7 @@ export function Taskbar({
           onClick={onOpenControlCenter}
           className="h-[40px] px-2.5 rounded-xl flex items-center gap-2 hover:bg-white/10 transition-colors"
           style={{ color: 'var(--nura-text)' }}
-          title="Abrir NURA Control Center (Indicadores simulados)"
+          title="Abrir NurArm Control Center (Indicadores simulados)"
           aria-label="Indicadores simulados de Wi-Fi, Bluetooth e Bateria"
         >
           {settings.wifiEnabled ? (

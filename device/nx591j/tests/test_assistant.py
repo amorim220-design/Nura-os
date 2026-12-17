@@ -31,7 +31,7 @@ def fake_runner_factory(log):
 
 
 def main():
-    print("NURA OS — assistente pessoal (simulado)")
+    print("NurArm OS — assistente pessoal (simulado)")
 
     # config: chave em arquivo exige 0600
     with tempfile.TemporaryDirectory() as td:

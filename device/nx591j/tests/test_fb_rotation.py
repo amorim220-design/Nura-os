@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""NURA OS — testes isolados do framebuffer e da rotacao.
+"""NurArm OS — testes isolados do framebuffer e da rotacao.
 
 Nao precisa do aparelho: usa um arquivo comum como framebuffer falso.
 """
@@ -249,7 +249,7 @@ def test_close_idempotente_e_sem_vazamento():
 
 
 if __name__ == "__main__":
-    print("NURA OS — teste de framebuffer/rotacao")
+    print("NurArm OS — teste de framebuffer/rotacao")
     test_ioctl_struct_sizes()
     test_rotation("bgra")
     test_rotation("rgba")

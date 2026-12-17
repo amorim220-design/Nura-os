@@ -236,7 +236,7 @@ export default function App() {
         onRefreshDesktop={() =>
           os.pushNotification({
             title: 'Área de trabalho atualizada',
-            message: 'Grade de ícones e compositor gráfico NURA sincronizados.',
+            message: 'Grade de ícones e compositor gráfico NurArm sincronizados.',
             kind: 'system',
           })
         }
