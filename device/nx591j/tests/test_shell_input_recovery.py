@@ -366,7 +366,7 @@ def test_input_m23(rotulo, tree_dir):
 
 
 if __name__ == "__main__":
-    print("NURA OS — regressao C2/C3/C4 (entrada e recuperacao do shell)")
+    print("NurArm OS — regressao C2/C3/C4 (entrada e recuperacao do shell)")
     for rotulo, tree_dir in TREES:
         test_down_e_arrasto(rotulo, tree_dir)
         test_tap_sem_duplicar(rotulo, tree_dir)

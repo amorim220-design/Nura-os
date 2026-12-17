@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-# NURA OS — camada de operacoes de arquivo do "NURA Explorer"
+# NurArm OS — camada de operacoes de arquivo do "NURA Explorer"
 
 """
-nura_filemgr — a camada de regras do gerenciador de arquivos do NURA OS.
+nura_filemgr — a camada de regras do gerenciador de arquivos do NurArm OS.
 
 Este modulo faz o trabalho pesado do "NURA Explorer" (listar, copiar, mover,
 renomear, apagar, medir, procurar) e devolve dados ja prontos para a camada

@@ -1,6 +1,6 @@
-"""NURA OS — acesso ao framebuffer com rotação de 90 graus.
+"""NurArm OS — acesso ao framebuffer com rotação de 90 graus.
 
-O painel do NX591J é retrato (1080x1920) e o NURA OS é paisagem
+O painel do NX591J é retrato (1080x1920) e o NurArm OS é paisagem
 (1920x1080). O MSM8953 não tem rotator de hardware (o MDP5 não), e o
 driver fbdev do Xorg não expõe RandR rotation — então a rotação é feita
 por software, aqui mesmo.

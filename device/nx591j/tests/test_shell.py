@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""NURA OS — teste de integracao do NURA Shell.
+"""NurArm OS — teste de integracao do NURA Shell.
 
 Roda sem aparelho: usa um arquivo como framebuffer falso.
 """
@@ -236,7 +236,7 @@ def test_recuperacao():
 
 
 if __name__ == "__main__":
-    print("NURA OS — teste de integracao do shell")
+    print("NurArm OS — teste de integracao do shell")
     test_render()
     test_temas()
     test_toques()

@@ -1,4 +1,4 @@
-"""NURA OS — entrada por toque (evdev) e reconhecimento de gestos.
+"""NurArm OS — entrada por toque (evdev) e reconhecimento de gestos.
 
 Le o touchscreen direto do /dev/input/event* (sem libinput, sem X11),
 normaliza as coordenadas para o espaco paisagem (1920x1080) e
