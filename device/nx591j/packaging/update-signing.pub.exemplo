@@ -1,0 +1,9 @@
+# Chave PUBLICA Ed25519 de assinatura de atualizacoes (base64, 32 bytes).
+# Gere o par FORA do repositorio e do aparelho:
+#   python3 device/nx591j/tools/sign_update.py --genkey ~/nurarm-update.key packaging/update-signing.pub
+# A privada (~/nurarm-update.key, 0600) NUNCA entra no repo nem no
+# aparelho. Copie este arquivo para update-signing.pub com a chave
+# publica real (uma linha base64, sem este comentario) ou provisione
+# direto no aparelho em /etc/nura/update-signing.pub.
+# Exemplo de formato (NAO e uma chave real):
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=

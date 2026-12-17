@@ -2,8 +2,10 @@
 # NurArm OS — atualizacao local pelo dono, sem root geral.
 # Ver docs/ADMIN-LOCAL.md. Liberado ao dev por sudoers estreito,
 # SEM argumentos: qualquer argumento aborta.
-# So instala do staging fixo, apos conferir docs/SHA256SUMS da
-# arvore baixada. Nao reinicia sessao/aparelho, nao habilita boot.
+# So instala do staging fixo, apos verificar a assinatura Ed25519
+# do manifesto (chave publica pinada em /etc/nura/) e conferir
+# docs/SHA256SUMS da arvore baixada. Nao reinicia sessao/aparelho,
+# nao habilita boot.
 set -eu
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
@@ -16,6 +18,9 @@ fi
 STAGING=/var/lib/nura/update/incoming
 SRC="$STAGING/device/nx591j"
 INSTALLER="$SRC/packaging/install-nura.sh"
+PUBKEY=/etc/nura/update-signing.pub
+ALLOW_UNSIGNED=/etc/nura/allow-unsigned-update
+LAST_VERSION=/var/lib/nura/update/last-version
 
 # Staging fixo e sem symlink: o caminho nao pode ser redirecionado.
 for p in "$STAGING" "$SRC" "$INSTALLER"; do
@@ -26,9 +31,42 @@ for p in "$STAGING" "$SRC" "$INSTALLER"; do
     fi
 done
 
-# Integridade: SHA256SUMS da propria arvore (consistencia contra
-# download corrompido). Autenticidade exige assinatura: etapa 2 do
-# desenho em docs/ADMIN-LOCAL.md.
+# Autenticidade (etapa 2): com chave publica pinada, assinatura
+# valida do manifesto e obrigatoria ANTES de qualquer instalacao.
+# Sem chave pinada, so instala se o dono criou explicitamente, como
+# root, o arquivo de transicao $ALLOW_UNSIGNED; caso contrario
+# recusa (fail closed) com o caminho de provisionamento.
+VERSION=""
+if [ -f "$PUBKEY" ] && [ ! -L "$PUBKEY" ]; then
+    if [ ! -x /usr/bin/nura-verify-update ]; then
+        echo "ERRO: /usr/bin/nura-verify-update ausente; nada foi instalado." >&2
+        exit 1
+    fi
+    OUT=$(/usr/bin/nura-verify-update "$STAGING") || {
+        echo "ERRO: verificacao de assinatura falhou; nada foi instalado." >&2
+        exit 1
+    }
+    echo "$OUT" | grep -v '^NURA_UPDATE_VERSION='
+    VERSION=$(echo "$OUT" | sed -n 's/^NURA_UPDATE_VERSION=//p')
+    case "$VERSION" in
+        ''|*[!0-9]*)
+            echo "ERRO: versao assinada ilegivel; nada foi instalado." >&2
+            exit 1 ;;
+    esac
+elif [ -f "$ALLOW_UNSIGNED" ] && [ ! -L "$ALLOW_UNSIGNED" ]; then
+    echo "[nura-update] AVISO: sem chave pinada e com $ALLOW_UNSIGNED" >&2
+    echo "[nura-update] AVISO: instalando SEM assinatura (transicao)." >&2
+    echo "[nura-update] AVISO: provisione $PUBKEY e apague o arquivo." >&2
+else
+    echo "ERRO: nenhuma chave publica pinada em $PUBKEY." >&2
+    echo "Provisione a chave publica do dono (docs/ADMIN-LOCAL.md," >&2
+    echo "etapa 2) ou, so na transicao, crie $ALLOW_UNSIGNED como root." >&2
+    echo "Nada foi instalado." >&2
+    exit 1
+fi
+
+# Integridade: SHA256SUMS da propria arvore (o manifesto assinado
+# amarra o hash deste arquivo; aqui cada arquivo e conferido).
 if [ -f "$STAGING/docs/SHA256SUMS" ]; then
     (cd "$STAGING" && sha256sum -c docs/SHA256SUMS >/dev/null) || {
         echo "ERRO: SHA256SUMS nao confere; nada foi instalado." >&2
@@ -41,4 +79,12 @@ else
 fi
 
 echo "[nura-update] instalando de $SRC (backup e log pelo instalador)"
-exec /bin/sh "$INSTALLER"
+/bin/sh "$INSTALLER"
+# So apos instalar com sucesso: registra a versao (anti-rollback).
+if [ -n "$VERSION" ]; then
+    mkdir -p "$(dirname "$LAST_VERSION")"
+    printf '%s\n' "$VERSION" > "$LAST_VERSION.tmp"
+    chmod 0644 "$LAST_VERSION.tmp"
+    mv "$LAST_VERSION.tmp" "$LAST_VERSION"
+    echo "[nura-update] versao $VERSION registrada"
+fi

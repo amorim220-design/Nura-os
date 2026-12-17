@@ -18,7 +18,7 @@ check("wrapper exige root", 'id -u' in wrap)
 check("staging fixo", "/var/lib/nura/update/incoming" in wrap)
 check("staging symlink recusado", "[ -L" in wrap)
 check("SHA conferido antes de instalar",
-      wrap.index("sha256sum -c") < wrap.index("exec /bin/sh"))
+      wrap.index("sha256sum -c") < wrap.index('/bin/sh "$INSTALLER"'))
 check("sem env herdado de caminho", "PATH=/usr/sbin" in wrap)
 inst = read("device/nx591j/packaging/install-nura.sh")
 check("instalador instala wrapper+sudoers com visudo",
