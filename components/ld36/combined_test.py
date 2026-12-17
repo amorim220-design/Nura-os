@@ -333,6 +333,36 @@ class RobustnessTest(unittest.TestCase):
             self.assertFalse(fn.exists())
             self.assertFalse(mount.exists())
 
+    def test_live_no_timer_still_binds_and_negotiates(self):
+        # Regressao 17/12/2026: o servico persistente define
+        # LD36_NO_TIMER=1 e o bind do UDC nunca acontecia, entao a
+        # TV nao espelhava. So o timer externo e condicional.
+        order = []
+        base, udc = Mock(), Mock()
+        base.write_text.side_effect = lambda v: order.append(('base', v))
+        udc.write_text.side_effect = lambda v: order.append(('udc', v))
+        g, mount = Mock(), Mock()
+        g.exists.return_value = mount.exists.return_value = False
+        with patch.dict(os.environ, {'LD36_NO_TIMER': '1'}), \
+             patch.multiple(trial_ep0, base=base, udc=udc, g=g, mount=mount), \
+             patch.object(trial_ep0, 'bound',
+                          return_value=trial_ep0.controller), \
+             patch.object(trial_ep0, 'build', return_value=123), \
+             patch.object(trial_ep0, 'negotiate',
+                          side_effect=lambda fd: order.append(('neg', fd))), \
+             patch.object(trial_ep0, 'mirror',
+                          side_effect=lambda s, fd: order.append(('mir', fd))), \
+             patch.object(trial_ep0, '_restore_udc'), \
+             patch.object(trial_ep0, 'cleanup'), \
+             patch.object(trial_ep0.os, 'close'), \
+             patch.object(trial_ep0.subprocess, 'run') as timer_check, \
+             patch.object(trial_ep0.time, 'sleep'):
+            trial_ep0.run(True)
+        timer_check.assert_not_called()
+        self.assertEqual(order, [('base', '\n'),
+                                 ('udc', trial_ep0.controller),
+                                 ('neg', 123), ('mir', 123)])
+
 
 class PerformanceTest(unittest.TestCase):
     """A10: static-frame skip, thermal steps and STAR caps (simulation)."""

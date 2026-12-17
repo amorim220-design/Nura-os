@@ -160,10 +160,15 @@ def build():
                        check=True, timeout=10)
         mounted = True
         fd = os.open(mount / 'ep0', os.O_RDWR | os.O_NONBLOCK)
-        deadline = time.monotonic() + 5
-        for packet in (descriptors(),
-                       bytes.fromhex('02000000 10000000 00000000 00000000')):
-            _write_exact(fd, packet, deadline)
+        # Ordem do FunctionFS: descritores e strings no ep0 antes de
+        # ligar a funcao na configuracao e de bind no UDC (run()).
+        # Deadline por pacote e log de progresso: se o ep0 travar no
+        # aparelho, o log diz em qual pacote parou.
+        for name, packet in (('descriptors', descriptors()),
+                             ('strings', bytes.fromhex(
+                                 '02000000 10000000 00000000 00000000'))):
+            _write_exact(fd, packet, time.monotonic() + 5)
+            print('ep0', name, 'ok', flush=True)
         link.symlink_to(fn)
         return fd
     except BaseException:
@@ -377,14 +382,17 @@ def run(live):
     try:
         fd = build()
         print('ready', flush=True)
-        if live and os.environ.get('LD36_NO_TIMER') != '1':
-            # Ensaio de laboratorio: exige temporizador externo de
-            # restauracao. No servico persistente (LD36_NO_TIMER=1)
-            # quem supervisiona e o ld36_service + systemd, e o
-            # finally abaixo restaura o gadget em qualquer saida.
-            subprocess.run(['systemctl', 'is-active', '--quiet',
-                            'nura-ep0-back' + os.environ['LD36_RUN'] + '.timer'],
-                           check=True, timeout=5)
+        if live:
+            if os.environ.get('LD36_NO_TIMER') != '1':
+                # Ensaio de laboratorio: exige temporizador externo de
+                # restauracao. No servico persistente (LD36_NO_TIMER=1)
+                # quem supervisiona e o ld36_service + systemd, e o
+                # finally abaixo restaura o gadget em qualquer saida.
+                # So a exigencia do timer e condicional: o bind do UDC
+                # e a negociacao acontecem nos dois modos.
+                subprocess.run(['systemctl', 'is-active', '--quiet',
+                                'nura-ep0-back' + os.environ['LD36_RUN'] + '.timer'],
+                               check=True, timeout=5)
             base.write_text('\n')
             time.sleep(0.45)
             udc.write_text(controller)
