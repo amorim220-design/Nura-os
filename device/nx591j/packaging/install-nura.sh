@@ -637,7 +637,7 @@ for f in "$DEST/src/nura_shell.py" "$DEST/src/nura_terminal.py" \
     fi
 done
 if [ "$LD36_OK" = "1" ]; then
-    for f in "$DEST/ld36/ld36_service.py" "$DEST/ld36/tv_audio_service.py" "$DEST/ld36/audio_reconnect.py" "$DEST/ld36/trial_ep0.py" "$CONF/tv-audio.conf.exemplo"; do
+    for f in "$DEST/ld36/ld36_service.py" "$DEST/ld36/tv_audio_service.py" "$DEST/ld36/audio_reconnect.py" "$DEST/ld36/trial_ep0.py" "$DEST/ld36/auth.py" "$DEST/ld36/receiver_auth.py" "$CONF/tv-audio.conf.exemplo"; do
         if [ ! -e "$f" ]; then
             say "FALTA: $f"
             FALHAS=1

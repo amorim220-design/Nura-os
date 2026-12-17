@@ -13,6 +13,9 @@ pidfile="/run/${RC_SVCNAME}.pid"
 output_log="/var/log/nura-ld36.log"
 error_log="/var/log/nura-ld36.log"
 export LD36_DESKTOP_UID=10000
+# A7: ver nura-ld36.service (compat ate o receptor suportar AUTH).
+export LD36_AUTH=compat
+export LD36_PAIRING_FILE=/var/lib/nura/ld36-pairing.json
 
 depend() {
     need localmount
