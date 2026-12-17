@@ -44,12 +44,12 @@ export function VirtualKeyboard({ isOpen, onClose, onKeyPress }: VirtualKeyboard
         boxShadow: 'var(--nura-shadow)',
       }}
       onPointerDown={(e) => e.preventDefault()}
-      aria-label="Teclado Virtual Demonstrativo NURA OS"
+      aria-label="Teclado Virtual Demonstrativo NurArm OS"
     >
       <div className="flex items-center justify-between px-1 pb-2 mb-2 border-b border-white/10">
         <div className="flex items-center gap-2 text-xs" style={{ color: 'var(--nura-text-muted)' }}>
           <span className="font-display font-semibold" style={{ color: 'var(--nura-text)' }}>
-            Teclado Virtual NURA
+            Teclado Virtual NurArm
           </span>
           <span aria-hidden="true">·</span>
           <span>Toque para digitar no campo ou terminal ativo</span>

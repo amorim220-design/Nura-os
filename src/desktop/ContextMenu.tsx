@@ -76,7 +76,7 @@ export function ContextMenu({
         role="menuitem"
       >
         <FolderOpen size={15} style={{ color: 'var(--nura-accent)' }} />
-        <span>Abrir NURA Explorer</span>
+        <span>Abrir NurArm Explorer</span>
       </button>
 
       <button
@@ -89,7 +89,7 @@ export function ContextMenu({
         role="menuitem"
       >
         <Terminal size={15} style={{ color: 'var(--nura-accent)' }} />
-        <span>Abrir NURA Terminal</span>
+        <span>Abrir NurArm Terminal</span>
       </button>
 
       <button
