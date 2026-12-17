@@ -324,6 +324,44 @@ def test_instalador_robustez():
     check("espaco suficiente segue o dry-run",
           r.returncode == 0 and "espaco livre OK" in r.stdout,
           "rc=%d" % r.returncode)
+    # UnitPath customizado (Nubia 17/12/2026: so /run/nura/units;
+    # unidade em /etc/systemd/system nunca era encontrada).
+    check("instalador detecta o UnitPath real",
+          "systemctl show -p UnitPath" in s
+          and "detectar_unitpath" in s)
+    check("unidades vao para todos os destinos detectados",
+          "for dir in $UNIT_DESTINOS" in s
+          and "nura-shell.service nura-wake.service" in s
+          and "nura-power-broker.service" in s
+          and '"$dir/nura-ld36.service"' in s)
+    check("enable tenta o caminho primario detectado",
+          'systemctl enable "$UNIT_PRIMARIO/nura-ld36.service"' in s)
+    check("verificacao final confere unidade por destino",
+          'FALTA: $dir/$unidade' in s
+          and 'FALTA: $dir/nura-ld36.service' in s)
+    env = dict(os.environ, NURA_INSTALL_FREE_KB="999999999",
+               NURA_INSTALL_UNITPATH="/run/nura/units")
+    r = subprocess.run(
+        ["/bin/sh", os.path.join(PKG, "install-nura.sh"), "--dry-run"],
+        capture_output=True, text=True, env=env, timeout=30)
+    check("dry-run mostra destino customizado + padrao",
+          r.returncode == 0
+          and "UnitPath customizado detectado: /run/nura/units" in r.stdout
+          and "/run/nura/units /etc/systemd/system" in r.stdout
+          and "nura-ld36.service em /run/nura/units" in r.stdout,
+          "rc=%d saida=%r" % (r.returncode, r.stdout[:300]))
+    env = dict(os.environ, NURA_INSTALL_FREE_KB="999999999",
+               NURA_INSTALL_UNITPATH=(
+                   "/etc/systemd/system /run/systemd/system "
+                   "/usr/lib/systemd/system"))
+    r = subprocess.run(
+        ["/bin/sh", os.path.join(PKG, "install-nura.sh"), "--dry-run"],
+        capture_output=True, text=True, env=env, timeout=30)
+    check("UnitPath padrao mantem so /etc/systemd/system",
+          r.returncode == 0
+          and "destino padrao /etc/systemd/system" in r.stdout
+          and "customizado" not in r.stdout,
+          "rc=%d saida=%r" % (r.returncode, r.stdout[:300]))
 
 
 def test_sintaxe_shell():
