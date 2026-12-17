@@ -14,9 +14,13 @@
 #   4. instala a unidade systemd (ou o script OpenRC), mais
 #      nura-recovery, nura-test e o helper de brilho + sudoers
 #      (nos dois inits: M11)
-#   5. NAO habilita no boot (isso e um passo separado, autorizado
+#   5. instala a config Xorg glamor+toque INERTE em
+#      /usr/share/nura/xorg/ + drivers evdev/modesetting listados,
+#      SEM habilitar (glamor nao entra persistente sem validacao
+#      fisica; ver packaging/nura-xorg-glamor.conf)
+#   6. NAO habilita no boot (isso e um passo separado, autorizado
 #      a parte)
-#   6. registra tudo em /var/log/nura-install.log
+#   7. registra tudo em /var/log/nura-install.log
 #
 # O que NAO faz:
 #   - nao mexe no bootloader, no initramfs, no kernel nem em particoes
@@ -95,7 +99,8 @@ for f in v9/src/nura_shell.py v9/src/nura_terminal.py v9/src/nura_recovery.py \
          packaging/nura-power-broker.service packaging/nura-power-broker.initd \
          packaging/nura-shell.service packaging/nura-wake.service \
          packaging/nura-ld36.service packaging/nura-ld36.initd \
-         packaging/nura-shell.initd packaging/nura-xauth.py packaging/nura-xorg; do
+         packaging/nura-shell.initd packaging/nura-xauth.py packaging/nura-xorg \
+         packaging/nura-xorg-glamor.conf; do
     if [ ! -f "$SRC/$f" ]; then
         say "ERRO: origem incompleta: falta $SRC/$f"
         exit 1
@@ -192,6 +197,7 @@ detectar_unitpath
 if [ "$DRY" = "1" ]; then
     say "=== dry-run: plano de instalacao ==="
     run apk add --no-cache python3 py3-cairo
+    run apk add --no-cache xf86-input-evdev xf86-video-modesetting
     run mkdir -p "$DEST" "$CONF" "$STATE/backup"
     say "(dry-run) backup da instalacao anterior em $STATE/backup (se houver)"
     run cp -r "$SRC/v9/src" "$DEST/"
@@ -229,6 +235,8 @@ if [ "$DRY" = "1" ]; then
     run install -o root -g root -m 0644 "$SRC/packaging/nura-xauth.py" "$DEST/nura-xauth.py"
     run install -o root -g root -m 0755 "$SRC/packaging/nura-xorg" /usr/bin/nura-xorg
     say "(dry-run) Xorg A4: cookie de sessao em /run/nura/xauthority (0600 dev), wrapper /usr/bin/nura-xorg com -auth, sem -ac"
+    run install -o root -g root -m 0644 "$SRC/packaging/nura-xorg-glamor.conf" "$DEST/xorg/nura-xorg-glamor.conf"
+    say "(dry-run) glamor+toque: config INERTE em $DEST/xorg/ (fora de qualquer diretorio que o Xorg le sozinho), drivers xf86-input-evdev + xf86-video-modesetting listados, NAO habilitado por padrao"
     say "(dry-run) su local: instalar /etc/pam.d/su (base-*) e garantir setuid de /bin/su e /usr/bin/su, com backup"
     say "(dry-run) log da instalacao real: $LOG"
     say ""
@@ -268,6 +276,21 @@ if python3 -B -c 'import cairo' >/dev/null 2>&1; then
     say "python3 + py3-cairo ja presentes; apk pulado"
 else
     apk add --no-cache python3 py3-cairo
+fi
+# Drivers da sessao glamor+toque (config inerte, nao habilitada):
+# evdev e o toque explicito do ServerLayout; modesetting e o DDX do
+# glamor (no Alpine vem do xorg-server, que o fornece). Ja presentes
+# = nao baixa nada. Falha aqui NAO derruba a instalacao do desktop:
+# a config continua inerte e o aviso fica alto no log e no resumo.
+GLAMOR_DRIVER_OK=1
+if [ -f /usr/lib/xorg/modules/input/evdev_drv.so ] && \
+   [ -f /usr/lib/xorg/modules/drivers/modesetting_drv.so ]; then
+    say "drivers evdev + modesetting ja presentes; apk pulado"
+elif apk add --no-cache xf86-input-evdev xf86-video-modesetting; then
+    say "drivers instalados: xf86-input-evdev xf86-video-modesetting (glamor continua NAO habilitado)"
+else
+    GLAMOR_DRIVER_OK=0
+    say "AVISO: nao consegui instalar xf86-input-evdev/xf86-video-modesetting (offline ou repo sem os pacotes); config glamor instalada inerte, sessao glamor NAO pronta ate os drivers existirem"
 fi
 
 say "=== 3/5  copiando o codigo ==="
@@ -310,7 +333,8 @@ if [ -d "$DEST/src" ]; then
              /etc/sudoers.d/nura-power \
              /etc/systemd/system/nura-power-broker.service \
              /etc/init.d/nura-power-broker \
-             /etc/pam.d/su /usr/bin/nura-xorg; do
+             /etc/pam.d/su /usr/bin/nura-xorg \
+             "$DEST/xorg/nura-xorg-glamor.conf"; do
         if [ -f "$f" ]; then
             cp -a "$f" "$BACKUP/" 2>/dev/null || true
         fi
@@ -446,6 +470,13 @@ install -o root -g root -m 0755 "$SRC/packaging/nura-charge-control" /usr/bin/nu
 # A4: autenticacao do Xorg (cookie de sessao + wrapper com -auth).
 install -o root -g root -m 0644 "$SRC/packaging/nura-xauth.py" "$DEST/nura-xauth.py"
 install -o root -g root -m 0755 "$SRC/packaging/nura-xorg" /usr/bin/nura-xorg
+# Glamor+toque: config INERTE em $DEST/xorg/. Nada e copiado para
+# diretorio de config automatica do Xorg e nenhuma sessao passa a
+# usa-la: habilitar e passo explicito pos-validacao fisica, com
+# rollback a mao (travamento/bootloop de 17/12/2026).
+mkdir -p "$DEST/xorg"
+install -o root -g root -m 0644 "$SRC/packaging/nura-xorg-glamor.conf" "$DEST/xorg/nura-xorg-glamor.conf"
+say "glamor+toque: config inerte em $DEST/xorg/nura-xorg-glamor.conf (NAO habilitada)"
 if [ -d /etc/sudoers.d ] && command -v sudo >/dev/null 2>&1; then
     if command -v visudo >/dev/null 2>&1; then
         visudo -cf "$SRC/packaging/nura-brightness-sudoers"
@@ -475,7 +506,8 @@ for f in "$DEST/src/nura_shell.py" "$DEST/src/nura_terminal.py" \
          /usr/bin/nura-recovery /usr/bin/nura-test \
          /usr/bin/nura-brightness /usr/bin/nura-update \
          /usr/bin/nura-power /usr/bin/nura-charge-control \
-         "$DEST/power_broker.py" "$DEST/nura-xauth.py" /usr/bin/nura-xorg; do
+         "$DEST/power_broker.py" "$DEST/nura-xauth.py" /usr/bin/nura-xorg \
+         "$DEST/xorg/nura-xorg-glamor.conf"; do
     if [ ! -e "$f" ]; then
         say "FALTA: $f"
         FALHAS=1
@@ -543,6 +575,11 @@ say "INSTALADO. O desktop NAO foi habilitado no boot."
 say "para iniciar manualmente:  python3 $DEST/src/nura_shell.py"
 say "para habilitar no boot (passo autorizado a parte):"
 say "    systemctl enable nura-shell.service"
+say "glamor+toque NAO habilitado: config inerte em $DEST/xorg/nura-xorg-glamor.conf"
+say "sessao de teste explicita (com rollback a mao): nura-xorg :0 -config $DEST/xorg/nura-xorg-glamor.conf"
+if [ "$GLAMOR_DRIVER_OK" != "1" ]; then
+    say "AVISO: drivers evdev/modesetting ausentes; instale xf86-input-evdev e xf86-video-modesetting antes de qualquer teste glamor"
+fi
 say "log desta instalacao: $LOG"
 
 # CI: revalidacao apos merge da dev (PR #17)
