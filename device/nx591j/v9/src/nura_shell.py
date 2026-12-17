@@ -558,8 +558,14 @@ class NuraShell(object):
 
     def paint_neon_wallpaper(self, ctx):
         try:
-            wallpaper = cairo.ImageSurface.create_from_png(NEON_WALLPAPER)
-        except (cairo.Error, OSError):
+            if os.path.isfile(NEON_WALLPAPER):
+                wallpaper = cairo.ImageSurface.create_from_png(NEON_WALLPAPER)
+            else:
+                import base64 as _b64
+                import io as _io
+                raw = _b64.b64decode(open(NEON_WALLPAPER + ".b64", "rb").read())
+                wallpaper = cairo.ImageSurface.create_from_png(_io.BytesIO(raw))
+        except (cairo.Error, OSError, ValueError):
             return False
         ctx.set_source_rgb(*self.theme.bg)
         ctx.paint()

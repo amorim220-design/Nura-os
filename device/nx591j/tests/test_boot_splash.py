@@ -40,13 +40,18 @@ check("frames presentes",
       all(os.path.isfile(os.path.join(splash, f)) for f in meta["frames"]))
 total = sum(os.path.getsize(os.path.join(splash, f)) for f in meta["frames"])
 check("frames otimizados <12MB", total < 12_000_000, "%d bytes" % total)
+import base64 as _b64
+check("frame b64 decodifica PNG",
+      _b64.b64decode(open(os.path.join(splash, meta["frames"][0]), "rb").read())[:8]
+      == b"\x89PNG\r\n\x1a\n")
 
-wall = os.path.join(ROOT, "assets", "wallpaper", "neon-reference.png")
+wall = os.path.join(ROOT, "assets", "wallpaper", "neon-reference.png.b64")
 check("wallpaper NurArm presente", os.path.isfile(wall)
-      and open(wall, "rb").read(8) == b"\x89PNG\r\n\x1a\n")
+      and _b64.b64decode(open(wall, "rb").read())[:8] == b"\x89PNG\r\n\x1a\n")
 
-audio = os.path.join(ROOT, "assets", "nura-boot-audio.wav")
-with wave.open(audio) as w:
+audio = os.path.join(ROOT, "assets", "nura-boot-audio.wav.b64")
+import io as _io
+with wave.open(_io.BytesIO(_b64.b64decode(open(audio, "rb").read()))) as w:
     check("audio wav 10s mono",
           w.getnchannels() == 1 and 9 < w.getnframes() / w.getframerate() < 11)
 

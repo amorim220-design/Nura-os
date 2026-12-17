@@ -11,7 +11,10 @@ sistema sempre entra com uma animacao coerente com a identidade.
 Nao depende de X11, de GPU, de rede nem de nenhum recurso externo.
 """
 
+import base64
 import glob
+import io
+import json
 import math
 import os
 import time
@@ -35,6 +38,18 @@ def find_frame_dir(dirs=None):
             continue
         d = os.path.abspath(d)
         if os.path.isdir(d):
+            # Manifesto da intro NurArm manda nos frames (png ou
+            # png.b64 embutido em texto); sem manifesto, png soltos.
+            try:
+                meta = json.loads(open(os.path.join(
+                    d, "clip.json")).read())
+                names = meta["frames"]
+                found = [os.path.join(d, n) for n in names
+                         if os.path.isfile(os.path.join(d, n))]
+                if len(found) == len(names) and found:
+                    return d, found
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
             found = sorted(glob.glob(os.path.join(d, "*.png")))
             if found:
                 return d, found
@@ -79,7 +94,12 @@ class Splash(object):
         if index in self._cache:
             return self._cache[index]
         try:
-            surf = cairo.ImageSurface.create_from_png(self.files[index])
+            path = self.files[index]
+            if path.endswith(".b64"):
+                raw = base64.b64decode(open(path, "rb").read())
+                surf = cairo.ImageSurface.create_from_png(io.BytesIO(raw))
+            else:
+                surf = cairo.ImageSurface.create_from_png(path)
         except Exception:
             return None
         self._cache[index] = surf
