@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""NURA OS - testes do NURA Explorer (gerenciador de arquivos).
+"""NurArm OS - testes do NURA Explorer (gerenciador de arquivos).
 
 Roda sem aparelho e sem pytest:
 
@@ -666,7 +666,7 @@ def test_busca_teclado_e_atalhos():
 
 
 if __name__ == "__main__":
-    print("NURA OS - testes do NURA Explorer")
+    print("NurArm OS - testes do NURA Explorer")
     print("camada de arquivos: %s" %
           ("nura_filemgr real" if REAL_FILEMGR else "modulo falso de teste"))
     test_metadados()

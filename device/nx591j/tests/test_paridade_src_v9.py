@@ -72,7 +72,7 @@ def digest(caminho):
 
 
 def main():
-    print("NURA OS — paridade src/ x v9/src/ (M24)")
+    print("NurArm OS — paridade src/ x v9/src/ (M24)")
     em_src = sorted(f for f in os.listdir(SRC) if f.endswith(".py"))
     em_v9 = sorted(f for f in os.listdir(V9) if f.endswith(".py"))
 

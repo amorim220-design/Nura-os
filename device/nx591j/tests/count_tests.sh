@@ -1,5 +1,5 @@
 #!/bin/bash
-# NURA OS — contagem de asserções por suíte.
+# NurArm OS — contagem de asserções por suíte.
 cd "$(dirname "$0")" || exit 1
 TOTAL_OK=0
 TOTAL_FALHA=0
