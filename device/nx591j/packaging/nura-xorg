@@ -1,0 +1,17 @@
+#!/bin/sh
+# A4: sobe o Xorg com autenticacao por cookie de sessao.
+# Uso: nura-xorg [argumentos do Xorg...]  (ex.: :0 -config ... )
+# Gera /run/nura/xauthority (0600, dono dev) e executa o Xorg com
+# -auth e -nolisten tcp, SEM -ac. Se a geracao falhar, registra o
+# aviso e sobe sem -auth: autenticacao nao pode quebrar o boot
+# protegido; o fallback fica visivel no log, nunca silencioso.
+XAUTH_FILE="${NURA_XAUTHORITY:-/run/nura/xauthority}"
+XORG_BIN="${NURA_XORG_BIN:-/usr/libexec/Xorg}"
+[ -x "$XORG_BIN" ] || XORG_BIN=/usr/bin/Xorg
+
+if python3 /usr/share/nura/nura-xauth.py --path "$XAUTH_FILE" \
+        --owner dev >/dev/null 2>&1; then
+    exec "$XORG_BIN" -auth "$XAUTH_FILE" -nolisten tcp "$@"
+fi
+echo "nura-xorg: AVISO: cookie nao gerado; Xorg sem -auth (fallback A4)" >&2
+exec "$XORG_BIN" -nolisten tcp "$@"
