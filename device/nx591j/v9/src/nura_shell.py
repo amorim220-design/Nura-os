@@ -1093,10 +1093,6 @@ class NuraShell(object):
         if self._taskbar_touch(ev):
             return
 
-        # 2b) bola flutuante NurArm AI (toque abre o assistente)
-        if ev.type == "tap" and self._agent_orb_tap(ev.x, ev.y):
-            return
-
         # 3) janelas (de cima para baixo)
         for win in reversed(self.windows):
             if win.contains(ev.x, ev.y) or win.dragging or win.resizing:
@@ -1120,6 +1116,11 @@ class NuraShell(object):
                     self.start_open = False
                     self.dirty = True
                 return
+
+        # 4b) bola flutuante NurArm AI: depois das janelas, para
+        # nao roubar toque de janela sobreposta; antes dos icones
+        if ev.type == "tap" and self._agent_orb_tap(ev.x, ev.y):
+            return
 
         # 5) area de trabalho: icones
         if ev.type == "tap":
