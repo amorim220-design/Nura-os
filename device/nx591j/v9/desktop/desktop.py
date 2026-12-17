@@ -965,7 +965,8 @@ def _chromium_env(environ, profile):
     # Chromium fica sem PULSE_SERVER como antes.
     pulse_socket = "/run/nura/tv-audio/app/client/socket"
     try:
-        if stat.S_ISSOCK(os.stat(pulse_socket).st_mode):
+        import stat as _stat
+        if _stat.S_ISSOCK(os.stat(pulse_socket).st_mode):
             env["PULSE_SERVER"] = "unix:" + pulse_socket
     except OSError:
         pass
