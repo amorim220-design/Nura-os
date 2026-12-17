@@ -41,7 +41,7 @@ jobs:
       - name: Gerar previa do desktop
         if: ${{ !cancelled() }}
         run: |
-          device/nx591j/v9/src/nura_shell.py --mock
+          python3 device/nx591j/v9/src/nura_shell.py --mock
           mkdir -p previews
           cp /tmp/nura-shell.png previews/desktop.png
       - name: Publicar previa
