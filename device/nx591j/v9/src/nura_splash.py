@@ -11,7 +11,10 @@ sistema sempre entra com uma animacao coerente com a identidade.
 Nao depende de X11, de GPU, de rede nem de nenhum recurso externo.
 """
 
+import base64
 import glob
+import io
+import json
 import math
 import os
 import time
@@ -35,6 +38,18 @@ def find_frame_dir(dirs=None):
             continue
         d = os.path.abspath(d)
         if os.path.isdir(d):
+            # Manifesto da intro NurArm manda nos frames (png ou
+            # png.b64 embutido em texto); sem manifesto, png soltos.
+            try:
+                meta = json.loads(open(os.path.join(
+                    d, "clip.json")).read())
+                names = meta["frames"]
+                found = [os.path.join(d, n) for n in names
+                         if os.path.isfile(os.path.join(d, n))]
+                if len(found) == len(names) and found:
+                    return d, found
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
             found = sorted(glob.glob(os.path.join(d, "*.png")))
             if found:
                 return d, found
@@ -79,7 +94,12 @@ class Splash(object):
         if index in self._cache:
             return self._cache[index]
         try:
-            surf = cairo.ImageSurface.create_from_png(self.files[index])
+            path = self.files[index]
+            if path.endswith(".b64"):
+                raw = base64.b64decode(open(path, "rb").read())
+                surf = cairo.ImageSurface.create_from_png(io.BytesIO(raw))
+            else:
+                surf = cairo.ImageSurface.create_from_png(path)
         except Exception:
             return None
         self._cache[index] = surf
@@ -313,7 +333,21 @@ class Splash(object):
 
 
 class BootProgress:
-    """Mostra quatro etapas concluidas na preparacao do desktop."""
+    """Intro NurArm animada com barra presa a etapas reais do desktop.
+
+    A animacao (frames do video) avanca no ritmo do video, mas nunca
+    passa da fracao correspondente a etapa real ja concluida: etapa 1
+    libera 25% dos frames, etapa 2 libera 50%, e assim por diante. A
+    barra e o percentual mostram somente a etapa real; nada e
+    inventado por tempo. Ao concluir (etapa 4), o restante da intro
+    e apresentado de forma comprimida (teto de ~2,5 s) para nao
+    atrasar o desktop pronto, o quadro final fica um instante e o
+    desktop e revelado.
+
+    Audio: som de inicializacao do video, tocado uma vez se houver
+    saida validada (gate em nura_boot_media.start_audio); sem PCM/
+    aplay/aprovacao, segue silencioso sem travar o boot.
+    """
 
     LABELS = (
         "Detectando a tela de toque…",
@@ -321,54 +355,179 @@ class BootProgress:
         "Desenhando a área de trabalho…",
         "Área de trabalho pronta",
     )
+    STEPS = 4
 
-    def __init__(self, intro_dir=None):
+    @staticmethod
+    def fraction_for_step(step):
+        return min(1.0, max(0.0, step / float(BootProgress.STEPS)))
+
+    @staticmethod
+    def frame_index(elapsed, duration, fps, step, frames):
+        """Frame pelo tempo, limitado a etapa real concluida."""
+        if frames <= 0:
+            return 0
+        by_time = int(elapsed * fps)
+        cap = int(BootProgress.fraction_for_step(step) * frames)
+        return max(0, min(frames - 1, by_time, max(0, cap - 1) if step < 4 else frames - 1))
+
+    def __init__(self, intro_dir=None, audio=True):
+        import threading
+        self._threading = threading
+        self.step = 0
+        self._fb = None
+        self._thread = None
+        self._done = threading.Event()
+        self._started = None
+        self._audio_proc = None
+        self._want_audio = audio
+        self.clip = None
         try:
             from nura_boot_media import IntroClip, INTRO
-            splash = IntroClip(intro_dir or INTRO)
-            if not splash.draw_frame(splash.frame_count() - 1):
-                raise ValueError("Missing final intro frame")
-            # Hide the video's decorative progress before displaying live stages.
-            splash.ctx.set_source_rgb(0.02, 0.05, 0.08)
-            splash.ctx.rectangle(0, 660, 1920, 420)
-            splash.ctx.fill()
+            clip = IntroClip(intro_dir or INTRO)
+            if not clip.draw_frame(0):
+                raise ValueError("Missing intro frame")
+            self.clip = clip
+            splash = clip
         except (ImportError, OSError, ValueError, KeyError, TypeError):
             splash = Splash()
             splash.draw_procedural(3.5)
         self.surface = splash.surface
         self.ctx = splash.ctx
-        self.step = 0
 
-    def __call__(self, fb, step):
-        # Um quadro intermediario por etapa, sem pausa artificial.
-        if self.step and step > self.step:
-            self._present(fb, (self.step + step) / 2)
-        self._present(fb, step)
-        self.step = step
+    # -- audio ------------------------------------------------------
+    def _start_audio(self):
+        if not self._want_audio or self.clip is None:
+            return
+        try:
+            from nura_boot_media import INTRO, start_audio
+            self._audio_proc = start_audio(
+                str(INTRO.parent / "nura-boot-audio.wav"))
+        except Exception as exc:  # audio nunca trava o boot
+            print("[nura-splash] audio indisponivel: %s" % exc)
+            self._audio_proc = None
 
-    def _present(self, fb, step):
+    def _stop_audio(self):
+        if self._audio_proc is None:
+            return
+        try:
+            from nura_boot_media import stop_audio
+            stop_audio(self._audio_proc)
+        except Exception:
+            pass
+        self._audio_proc = None
+
+    # -- desenho ----------------------------------------------------
+    def _overlay(self):
+        """Cobre a barra decorativa do video e desenha a real."""
         c = self.ctx
-        c.set_source_rgb(0.05, 0.15, 0.22)
-        c.rectangle(640, 940, 640, 10)
-        c.fill()
-        c.set_source_rgb(0.15, 0.83, 1.0)
-        c.rectangle(640, 940, 640 * step / 4, 10)
+        step = max(1, self.step)
+        frac = self.fraction_for_step(step)
+        # faixa inferior: esconde linhas/barra gravadas no video
+        c.set_source_rgba(0.01, 0.04, 0.07, 0.92)
+        c.rectangle(0, 790, 1920, 290)
         c.fill()
         c.save()
         try:
-            c.set_source_rgb(0, 0, 0)
-            c.rectangle(480, 963, 960, 48)
+            c.select_font_face("monospace")
+            c.set_font_size(27)
+            y = 852
+            for i, label in enumerate(self.LABELS, 1):
+                if i < step or step == 4:
+                    mark, rgb = "[OK]", (0.35, 0.95, 0.75)
+                elif i == step:
+                    mark, rgb = "[..]", (0.55, 0.88, 1.0)
+                else:
+                    mark, rgb = "[  ]", (0.40, 0.52, 0.62)
+                c.set_source_rgb(*rgb)
+                c.move_to(560, y)
+                c.show_text("> %s %s" % (label, mark))
+                y += 38
+            # barra real + percentual
+            bx, bw, by = 560, 800, 1012
+            c.set_source_rgba(1, 1, 1, 0.14)
+            c.rectangle(bx, by, bw, 14)
             c.fill()
-            c.select_font_face("sans-serif")
-            c.set_font_size(26)
-            label = self.LABELS[int(step) - 1]
-            bounds = c.text_extents(label)
-            c.set_source_rgb(0.68, 0.87, 0.96)
-            c.move_to(960 - bounds.width / 2 - bounds.x_bearing, 994)
-            c.show_text(label)
+            c.set_source_rgb(0.15, 0.83, 1.0)
+            c.rectangle(bx, by, bw * frac, 14)
+            c.fill()
+            c.set_font_size(30)
+            c.set_source_rgb(0.75, 0.93, 1.0)
+            c.move_to(bx + bw + 24, by + 13)
+            c.show_text("%d%%" % round(frac * 100))
         finally:
             c.restore()
+
+    def _present(self, fb, index=None):
+        if self.clip is not None and index is not None:
+            if not self.clip.draw_frame(index):
+                return
+            self.surface, self.ctx = self.clip.surface, self.clip.ctx
+        self._overlay()
         fb.present(self.surface, rotation=90)
+
+    def _animate(self):
+        fb = self._fb
+        clip = self.clip
+        self._started = time.monotonic()
+        self._start_audio()
+        last = -1
+        while not self._done.is_set():
+            elapsed = time.monotonic() - self._started
+            idx = self.frame_index(elapsed, clip.duration, clip.fps,
+                                   max(1, self.step), clip.frame_count())
+            if idx != last:
+                self._present(fb, idx)
+                last = idx
+            if self.step >= 4 and idx >= clip.frame_count() - 1:
+                break
+            self._done.wait(1.0 / max(1, clip.fps))
+
+    # -- interface usada pelo shell ---------------------------------
+    def __call__(self, fb, step):
+        if not isinstance(step, int) or not 1 <= step <= 4:
+            raise ValueError("Unknown boot milestone")
+        self._fb = fb
+        self.step = max(self.step, step)
+        if self.clip is None:
+            self._present(fb)
+            return
+        if self._thread is None:
+            self._thread = self._threading.Thread(
+                target=self._animate, daemon=True)
+            self._thread.start()
+
+    def finish(self, fb):
+        """Desktop pronto: completa a intro sem atrasar alem do teto."""
+        self._fb = fb
+        self.step = 4
+        if self.clip is None:
+            self._present(fb)
+            return
+        # Se a animacao ainda esta longe do fim, comprime o restante
+        # em no maximo ~2,5 s apresentando frames amostrados.
+        deadline = time.monotonic() + 2.5
+        frames = self.clip.frame_count()
+        if self._thread is not None:
+            # espera curta pelo ritmo natural antes de comprimir
+            self._thread.join(timeout=0.3)
+        if self._thread is not None and self._thread.is_alive():
+            self._done.set()
+            self._thread.join(timeout=1.0)
+        elapsed = time.monotonic() - (self._started or time.monotonic())
+        idx = self.frame_index(elapsed, self.clip.duration,
+                               self.clip.fps, 4, frames)
+        while idx < frames - 1 and time.monotonic() < deadline:
+            idx = min(frames - 1, idx + max(1, frames // 20))
+            self._present(fb, idx)
+            time.sleep(0.05)
+        self._present(fb, frames - 1)
+        time.sleep(0.4)
+        self._stop_audio()
+
+    def reveal(self, fb, desktop):
+        self._done.set()
+        self._stop_audio()
+        fb.present(desktop, rotation=90)
 
 
 def main():
