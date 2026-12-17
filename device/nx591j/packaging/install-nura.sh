@@ -56,6 +56,8 @@ for arg in "$@"; do
 done
 
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
+# components/ld36 fica na raiz do repo, fora de device/nx591j.
+LD36_SRC="$(cd "$SRC/../.." && pwd)/components/ld36"
 DEST=/usr/share/nura
 CONF=/etc/nura
 STATE=/var/lib/nura
@@ -90,12 +92,25 @@ for f in src/nura_shell.py src/nura_terminal.py src/nura_recovery.py \
          packaging/nura-charge-control packaging/nura-power-sudoers \
          packaging/nura-power-broker.service packaging/nura-power-broker.initd \
          packaging/nura-shell.service packaging/nura-wake.service \
+         packaging/nura-ld36.service packaging/nura-ld36.initd \
          packaging/nura-shell.initd packaging/nura-xauth.py packaging/nura-xorg; do
     if [ ! -f "$SRC/$f" ]; then
         say "ERRO: origem incompleta: falta $SRC/$f"
         exit 1
     fi
 done
+
+LD36_OK=1
+for f in ld36_service.py trial_ep0.py screen_link.py screen_adaptive.py \
+         mirror.py stream.py stream_ep0.py auth.py usb_write.py \
+         tv_control.py; do
+    if [ ! -f "$LD36_SRC/$f" ]; then
+        LD36_OK=0
+    fi
+done
+if [ "$LD36_OK" != "1" ]; then
+    say "AVISO: components/ld36 nao encontrado em $LD36_SRC; espelhamento NAO sera instalado (instale da arvore completa do repo)"
+fi
 
 # M10: dry-run nao exige root e nao escreve nada (nem o log).
 if [ "$DRY" = "1" ]; then
@@ -104,13 +119,23 @@ if [ "$DRY" = "1" ]; then
     run mkdir -p "$DEST" "$CONF" "$STATE/backup"
     say "(dry-run) backup da instalacao anterior em $STATE/backup (se houver)"
     run cp -r "$SRC/src" "$DEST/"
+    if [ "$LD36_OK" = "1" ]; then
+        run cp -r "$LD36_SRC" "$DEST/ld36"
+    else
+        say "(dry-run) LD36 pulado: fonte ausente (ver AVISO acima)"
+    fi
     if [ -d "$SRC/v9/desktop/wake" ]; then
         run cp "$SRC/v9/desktop/wake/wake.py" "$DEST/desktop/wake/"
     fi
     if [ -d /run/systemd/system ]; then
         say "(dry-run) systemd: nura-shell.service + nura-wake.service em /etc/systemd/system (NAO habilitados)"
+        if [ "$LD36_OK" = "1" ]; then
+            say "(dry-run) systemd: nura-ld36.service instalado e HABILITADO (botao Espelhar na TV persistente)"
+        else
+            say "(dry-run) systemd: nura-ld36 NAO instalado (fonte ausente)"
+        fi
     else
-        say "(dry-run) OpenRC: nura-shell em /etc/init.d (NAO habilitado)"
+        say "(dry-run) OpenRC: nura-shell em /etc/init.d (NAO habilitado); nura-ld36 no runlevel default se a fonte estiver presente"
     fi
     run install -o root -g root -m 0755 "$SRC/packaging/nura-recovery" /usr/bin/nura-recovery
     run install -o root -g root -m 0755 "$SRC/packaging/nura-test" /usr/bin/nura-test
@@ -186,10 +211,14 @@ if [ -d "$DEST/src" ]; then
     if [ -d "$DEST/desktop" ]; then
         cp -a "$DEST/desktop" "$BACKUP/" 2>/dev/null || true
     fi
+    if [ -d "$DEST/ld36" ]; then
+        cp -a "$DEST/ld36" "$BACKUP/" 2>/dev/null || true
+    fi
     for f in /usr/bin/nura-recovery /usr/bin/nura-test \
              /usr/bin/nura-brightness \
              /etc/systemd/system/nura-shell.service \
              /etc/systemd/system/nura-wake.service \
+             /etc/systemd/system/nura-ld36.service /etc/init.d/nura-ld36 \
              /etc/init.d/nura-shell \
              /etc/sudoers.d/nura-brightness \
              /usr/bin/nura-update /etc/sudoers.d/nura-update \
@@ -206,6 +235,13 @@ if [ -d "$DEST/src" ]; then
     say "backup da instalacao anterior em $BACKUP"
 fi
 cp -r "$SRC/src" "$DEST/"
+# LD36 persistente: servico + sessao + botao. Antes o espelhamento
+# so existia em RAM e sumia ao reiniciar.
+if [ "$LD36_OK" = "1" ]; then
+    mkdir -p "$DEST/ld36"
+    cp "$LD36_SRC"/*.py "$LD36_SRC/README.md" "$DEST/ld36/"
+    chmod 0755 "$DEST/ld36/ld36_service.py"
+fi
 # wake (blank/acordar): o desktop supervisiona o processo; a unidade
 # systemd e alternativa para quem sobe o shell por servico.
 if [ -d "$SRC/v9/desktop/wake" ]; then
@@ -231,13 +267,31 @@ say "=== 4/5  instalando o servico ==="
 if [ -d /run/systemd/system ]; then
     install -o root -g root -m 0644 "$SRC/packaging/nura-shell.service" /etc/systemd/system/nura-shell.service
     install -o root -g root -m 0644 "$SRC/packaging/nura-wake.service" /etc/systemd/system/nura-wake.service
+    if [ "$LD36_OK" = "1" ]; then
+        install -o root -g root -m 0644 "$SRC/packaging/nura-ld36.service" /etc/systemd/system/nura-ld36.service
+    fi
     install -o root -g root -m 0644 "$SRC/packaging/nura-power-broker.service" /etc/systemd/system/nura-power-broker.service
     systemctl daemon-reload
-    say "systemd: unidade instalada (NAO habilitada)"
+    # O desktop NAO e habilitado aqui (passo a parte), mas o servico
+    # do espelhamento sim: sem ele o botao nasce morto a cada boot,
+    # que era exatamente o problema. Habilitar nao inicia a sessao;
+    # espelhar continua exigindo o toque no botao.
+    if [ "$LD36_OK" = "1" ]; then
+        systemctl enable nura-ld36.service
+        say "systemd: desktop NAO habilitado; nura-ld36 habilitado (botao persistente)"
+    else
+        say "systemd: desktop NAO habilitado; nura-ld36 NAO instalado (fonte ausente)"
+    fi
 else
     install -o root -g root -m 0755 "$SRC/packaging/nura-shell.initd" /etc/init.d/nura-shell
+    if [ "$LD36_OK" = "1" ]; then
+        install -o root -g root -m 0755 "$SRC/packaging/nura-ld36.initd" /etc/init.d/nura-ld36
+        rc-update add nura-ld36 default 2>/dev/null || true
+        say "OpenRC: desktop NAO habilitado; nura-ld36 no runlevel default"
+    else
+        say "OpenRC: desktop NAO habilitado; nura-ld36 NAO instalado (fonte ausente)"
+    fi
     install -o root -g root -m 0755 "$SRC/packaging/nura-power-broker.initd" /etc/init.d/nura-power-broker
-    say "OpenRC: script instalado (NAO habilitado)"
 fi
 # M11: recovery, teste manual e helper de brilho nao sao exclusivos
 # do systemd. Antes so o ramo systemd os instalava e o OpenRC ficava
@@ -287,6 +341,14 @@ for f in "$DEST/src/nura_shell.py" "$DEST/src/nura_terminal.py" \
         FALHAS=1
     fi
 done
+if [ "$LD36_OK" = "1" ]; then
+    for f in "$DEST/ld36/ld36_service.py" "$DEST/ld36/trial_ep0.py"; do
+        if [ ! -e "$f" ]; then
+            say "FALTA: $f"
+            FALHAS=1
+        fi
+    done
+fi
 if [ -d "$SRC/v9/desktop/wake" ] && [ ! -e "$DEST/desktop/wake/wake.py" ]; then
     say "FALTA: $DEST/desktop/wake/wake.py"
     FALHAS=1
@@ -323,3 +385,5 @@ say "para iniciar manualmente:  python3 $DEST/src/nura_shell.py"
 say "para habilitar no boot (passo autorizado a parte):"
 say "    systemctl enable nura-shell.service"
 say "log desta instalacao: $LOG"
+
+# CI: revalidacao apos merge da dev (PR #17)
