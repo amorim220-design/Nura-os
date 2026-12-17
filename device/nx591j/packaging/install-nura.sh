@@ -82,6 +82,8 @@ run() {
 # que so le): instalar de uma arvore incompleta deixaria o aparelho
 # com servico apontando para arquivo inexistente.
 for f in src/nura_shell.py src/nura_terminal.py src/nura_recovery.py \
+         packaging/nura-assistant packaging/assistant.json.exemplo \
+         src/nura_assistant.py \
          packaging/nura-recovery packaging/nura-test \
          packaging/nura-brightness packaging/nura-brightness-sudoers \
          packaging/nura-update packaging/nura-update-sudoers \
@@ -90,8 +92,6 @@ for f in src/nura_shell.py src/nura_terminal.py src/nura_recovery.py \
          packaging/nura-charge-control packaging/nura-power-sudoers \
          packaging/nura-power-broker.service packaging/nura-power-broker.initd \
          packaging/nura-shell.service packaging/nura-wake.service \
-         packaging/nura-assistant packaging/assistant.json.exemplo \
-         src/nura_assistant.py \
          packaging/nura-shell.initd packaging/nura-xauth.py packaging/nura-xorg; do
     if [ ! -f "$SRC/$f" ]; then
         say "ERRO: origem incompleta: falta $SRC/$f"
@@ -114,14 +114,14 @@ if [ "$DRY" = "1" ]; then
     else
         say "(dry-run) OpenRC: nura-shell em /etc/init.d (NAO habilitado)"
     fi
+    run install -o root -g root -m 0755 "$SRC/packaging/nura-assistant" /usr/bin/nura-assistant
+    say "(dry-run) assistente: exemplo de config em $CONF/assistant.json.exemplo (chave real fica em ~/.config/nura/assistant.json 0600, fora do repo)"
     run install -o root -g root -m 0755 "$SRC/packaging/nura-recovery" /usr/bin/nura-recovery
     run install -o root -g root -m 0755 "$SRC/packaging/nura-test" /usr/bin/nura-test
     run install -o root -g root -m 0755 "$SRC/packaging/nura-brightness" /usr/bin/nura-brightness
     run install -o root -g root -m 0440 "$SRC/packaging/nura-brightness-sudoers" /etc/sudoers.d/nura-brightness
     run install -o root -g root -m 0755 "$SRC/packaging/nura-update" /usr/bin/nura-update
     run install -o root -g root -m 0440 "$SRC/packaging/nura-update-sudoers" /etc/sudoers.d/nura-update
-    run install -o root -g root -m 0755 "$SRC/packaging/nura-assistant" /usr/bin/nura-assistant
-    say "(dry-run) assistente: exemplo de config em $CONF/assistant.json.exemplo (chave real fica em ~/.config/nura/assistant.json 0600, fora do repo)"
     run install -o root -g root -m 0644 "$SRC/packaging/power_broker.py" "$DEST/power_broker.py"
     run install -o root -g root -m 0755 "$SRC/packaging/nura-power" /usr/bin/nura-power
     run install -o root -g root -m 0755 "$SRC/packaging/nura-charge-control" /usr/bin/nura-charge-control
@@ -246,14 +246,14 @@ fi
 # M11: recovery, teste manual e helper de brilho nao sao exclusivos
 # do systemd. Antes so o ramo systemd os instalava e o OpenRC ficava
 # sem brilho via sudo e sem nura-test (instalado != aparelho).
-install -o root -g root -m 0755 "$SRC/packaging/nura-recovery" /usr/bin/nura-recovery
-install -o root -g root -m 0755 "$SRC/packaging/nura-test" /usr/bin/nura-test
-install -o root -g root -m 0755 "$SRC/packaging/nura-brightness" /usr/bin/nura-brightness
-install -o root -g root -m 0755 "$SRC/packaging/nura-update" /usr/bin/nura-update
 # Assistente pessoal: CLI + exemplo de config. A chave real NUNCA vem
 # do repositorio; fica em ~/.config/nura/assistant.json (0600).
 install -o root -g root -m 0755 "$SRC/packaging/nura-assistant" /usr/bin/nura-assistant
 install -o root -g root -m 0644 "$SRC/packaging/assistant.json.exemplo" "$CONF/assistant.json.exemplo"
+install -o root -g root -m 0755 "$SRC/packaging/nura-recovery" /usr/bin/nura-recovery
+install -o root -g root -m 0755 "$SRC/packaging/nura-test" /usr/bin/nura-test
+install -o root -g root -m 0755 "$SRC/packaging/nura-brightness" /usr/bin/nura-brightness
+install -o root -g root -m 0755 "$SRC/packaging/nura-update" /usr/bin/nura-update
 # A2: broker de energia/carga + helpers estreitos (contrato do desktop).
 install -o root -g root -m 0644 "$SRC/packaging/power_broker.py" "$DEST/power_broker.py"
 install -o root -g root -m 0755 "$SRC/packaging/nura-power" /usr/bin/nura-power
@@ -286,9 +286,9 @@ NURA_SU_BACKUP="${BACKUP:-$STATE/backup}" sh "$SRC/packaging/nura-fix-su.sh"
 say "=== 5/5  verificando a instalacao ==="
 FALHAS=0
 for f in "$DEST/src/nura_shell.py" "$DEST/src/nura_terminal.py" \
+         /usr/bin/nura-assistant "$DEST/src/nura_assistant.py" \
          /usr/bin/nura-recovery /usr/bin/nura-test \
          /usr/bin/nura-brightness /usr/bin/nura-update \
-         /usr/bin/nura-assistant "$DEST/src/nura_assistant.py" \
          /usr/bin/nura-power /usr/bin/nura-charge-control \
          "$DEST/power_broker.py" "$DEST/nura-xauth.py" /usr/bin/nura-xorg; do
     if [ ! -e "$f" ]; then
