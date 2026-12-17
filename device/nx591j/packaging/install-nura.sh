@@ -102,6 +102,8 @@ for f in v9/src/nura_shell.py v9/src/nura_terminal.py v9/src/nura_recovery.py \
          packaging/nura-charge-control packaging/nura-power-sudoers \
          packaging/nura-power-broker.service packaging/nura-power-broker.initd \
          packaging/nura-shell.service packaging/nura-wake.service \
+         packaging/nura-boot-splash.py packaging/nura-boot-splash.service \
+         packaging/nura-boot-splash.initd \
          packaging/nura-ld36.service packaging/nura-ld36.initd \
          packaging/nura-tv-audio.service packaging/nura-tv-audio.initd \
          packaging/tv-audio.conf.exemplo \
@@ -221,7 +223,7 @@ if [ "$DRY" = "1" ]; then
         run cp "$SRC/v9/desktop/wake/wake.py" "$DEST/desktop/wake/"
     fi
     if [ "$SYSTEMD_PRESENTE" = "1" ]; then
-        say "(dry-run) systemd: nura-shell.service + nura-wake.service + nura-power-broker.service em $UNIT_DESTINOS (NAO habilitados)"
+        say "(dry-run) systemd: nura-shell.service + nura-wake.service + nura-power-broker.service + nura-boot-splash.service em $UNIT_DESTINOS (NAO habilitados; splash cedo da inicializacao limpa)"
         if [ "$LD36_OK" = "1" ]; then
             say "(dry-run) systemd: nura-ld36.service em $UNIT_DESTINOS, daemon-reload e HABILITADO (botao Espelhar na TV persistente)"
             say "(dry-run) systemd: nura-tv-audio.service em $UNIT_DESTINOS e HABILITADO (cartao TV + som; sem receptor em $CONF/tv-audio.conf o som fica indisponivel)"
@@ -398,7 +400,7 @@ if [ -d "$DEST/src" ]; then
     # entram no backup, em subpasta para nao colidir com as de /etc.
     if [ "$UNIT_PRIMARIO" != "/etc/systemd/system" ]; then
         mkdir -p "$BACKUP/unitpath-custom"
-        for unidade in nura-shell.service nura-wake.service \
+        for unidade in nura-shell.service nura-wake.service nura-boot-splash.service \
                        nura-ld36.service nura-tv-audio.service nura-ssh-rede.service nura-power-broker.service; do
             if [ -f "$UNIT_PRIMARIO/$unidade" ]; then
                 cp -a "$UNIT_PRIMARIO/$unidade" \
@@ -456,7 +458,7 @@ if [ "$SYSTEMD_PRESENTE" = "1" ]; then
             say "AVISO: nao consegui criar $dir; unidades nao instaladas ali, o resto continua"
             continue
         fi
-        for unidade in nura-shell.service nura-wake.service \
+        for unidade in nura-shell.service nura-wake.service nura-boot-splash.service \
                        nura-power-broker.service; do
             if ! install -o root -g root -m 0644 \
                     "$SRC/packaging/$unidade" "$dir/$unidade"; then
@@ -530,6 +532,7 @@ if [ "$SYSTEMD_PRESENTE" = "1" ]; then
     fi
 else
     install -o root -g root -m 0755 "$SRC/packaging/nura-shell.initd" /etc/init.d/nura-shell
+    install -o root -g root -m 0755 "$SRC/packaging/nura-boot-splash.initd" /etc/init.d/nura-boot-splash
     if [ "$LD36_OK" = "1" ]; then
         install -o root -g root -m 0755 "$SRC/packaging/nura-ld36.initd" /etc/init.d/nura-ld36
         install -o root -g root -m 0755 "$SRC/packaging/nura-tv-audio.initd" /etc/init.d/nura-tv-audio
@@ -591,6 +594,7 @@ install -o root -g root -m 0755 "$SRC/packaging/nura-power" /usr/bin/nura-power
 install -o root -g root -m 0755 "$SRC/packaging/nura-charge-control" /usr/bin/nura-charge-control
 # A4: autenticacao do Xorg (cookie de sessao + wrapper com -auth).
 install -o root -g root -m 0644 "$SRC/packaging/nura-xauth.py" "$DEST/nura-xauth.py"
+install -o root -g root -m 0755 "$SRC/packaging/nura-boot-splash.py" "$DEST/nura-boot-splash.py"
 install -o root -g root -m 0755 "$SRC/packaging/nura-xorg" /usr/bin/nura-xorg
 # Glamor+toque: config INERTE em $DEST/xorg/. Nada e copiado para
 # diretorio de config automatica do Xorg e nenhuma sessao passa a
@@ -660,7 +664,7 @@ for bin in /bin/su /usr/bin/su; do
 done
 if [ "$SYSTEMD_PRESENTE" = "1" ]; then
     for dir in $UNIT_DESTINOS; do
-        for unidade in nura-shell.service nura-wake.service \
+        for unidade in nura-shell.service nura-wake.service nura-boot-splash.service \
                        nura-power-broker.service; do
             if [ ! -e "$dir/$unidade" ]; then
                 say "FALTA: $dir/$unidade"

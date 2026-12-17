@@ -1,0 +1,27 @@
+[Unit]
+Description=NurArm OS splash cedo (inicializacao limpa, sem letrinhas)
+Documentation=file:/usr/share/nura/docs/API-NURA.md
+# Cedo: logo apos o sistema de arquivos local, antes do shell e do
+# getty. Com o console quieto (docs/INICIALIZACAO-LIMPA.md), a tela
+# sai da logo do bootloader direto para a intro NurArm; o shell
+# continua a animacao com a barra de etapas reais.
+DefaultDependencies=no
+After=local-fs.target systemd-udev-settle.service
+Before=nura-shell.service getty@tty1.service sysinit.target
+Conflicts=getty@tty1.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Mesmo usuario do desktop; grupo video da acesso ao framebuffer.
+User=dev
+SupplementaryGroups=video
+ExecStart=/usr/bin/python3 -B /usr/share/nura/nura-boot-splash.py
+# Fail-safe: o script sai 0 em qualquer erro; mesmo assim, falha
+# aqui nunca pode segurar o boot.
+TimeoutStartSec=10
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=sysinit.target
