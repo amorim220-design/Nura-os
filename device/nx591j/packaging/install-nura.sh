@@ -56,8 +56,6 @@ for arg in "$@"; do
 done
 
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
-# components/ld36 fica na raiz do repo, fora de device/nx591j.
-LD36_SRC="$(cd "$SRC/../.." && pwd)/components/ld36"
 DEST=/usr/share/nura
 CONF=/etc/nura
 STATE=/var/lib/nura
@@ -88,29 +86,13 @@ for f in src/nura_shell.py src/nura_terminal.py src/nura_recovery.py \
          packaging/nura-brightness packaging/nura-brightness-sudoers \
          packaging/nura-update packaging/nura-update-sudoers \
          packaging/nura-fix-su.sh packaging/nura-su.pam \
-         packaging/power_broker.py packaging/nura-power \
-         packaging/nura-charge-control packaging/nura-power-sudoers \
-         packaging/nura-power-broker.service packaging/nura-power-broker.initd \
          packaging/nura-shell.service packaging/nura-wake.service \
-         packaging/nura-ld36.service packaging/nura-ld36.initd \
-         packaging/nura-shell.initd packaging/nura-xauth.py packaging/nura-xorg; do
+         packaging/nura-shell.initd; do
     if [ ! -f "$SRC/$f" ]; then
         say "ERRO: origem incompleta: falta $SRC/$f"
         exit 1
     fi
 done
-
-LD36_OK=1
-for f in ld36_service.py trial_ep0.py screen_link.py screen_adaptive.py \
-         mirror.py stream.py stream_ep0.py auth.py usb_write.py \
-         tv_control.py; do
-    if [ ! -f "$LD36_SRC/$f" ]; then
-        LD36_OK=0
-    fi
-done
-if [ "$LD36_OK" != "1" ]; then
-    say "AVISO: components/ld36 nao encontrado em $LD36_SRC; espelhamento NAO sera instalado (instale da arvore completa do repo)"
-fi
 
 # M10: dry-run nao exige root e nao escreve nada (nem o log).
 if [ "$DRY" = "1" ]; then
@@ -119,23 +101,13 @@ if [ "$DRY" = "1" ]; then
     run mkdir -p "$DEST" "$CONF" "$STATE/backup"
     say "(dry-run) backup da instalacao anterior em $STATE/backup (se houver)"
     run cp -r "$SRC/src" "$DEST/"
-    if [ "$LD36_OK" = "1" ]; then
-        run cp -r "$LD36_SRC" "$DEST/ld36"
-    else
-        say "(dry-run) LD36 pulado: fonte ausente (ver AVISO acima)"
-    fi
     if [ -d "$SRC/v9/desktop/wake" ]; then
         run cp "$SRC/v9/desktop/wake/wake.py" "$DEST/desktop/wake/"
     fi
     if [ -d /run/systemd/system ]; then
         say "(dry-run) systemd: nura-shell.service + nura-wake.service em /etc/systemd/system (NAO habilitados)"
-        if [ "$LD36_OK" = "1" ]; then
-            say "(dry-run) systemd: nura-ld36.service instalado e HABILITADO (botao Espelhar na TV persistente)"
-        else
-            say "(dry-run) systemd: nura-ld36 NAO instalado (fonte ausente)"
-        fi
     else
-        say "(dry-run) OpenRC: nura-shell em /etc/init.d (NAO habilitado); nura-ld36 no runlevel default se a fonte estiver presente"
+        say "(dry-run) OpenRC: nura-shell em /etc/init.d (NAO habilitado)"
     fi
     run install -o root -g root -m 0755 "$SRC/packaging/nura-recovery" /usr/bin/nura-recovery
     run install -o root -g root -m 0755 "$SRC/packaging/nura-test" /usr/bin/nura-test
@@ -143,14 +115,6 @@ if [ "$DRY" = "1" ]; then
     run install -o root -g root -m 0440 "$SRC/packaging/nura-brightness-sudoers" /etc/sudoers.d/nura-brightness
     run install -o root -g root -m 0755 "$SRC/packaging/nura-update" /usr/bin/nura-update
     run install -o root -g root -m 0440 "$SRC/packaging/nura-update-sudoers" /etc/sudoers.d/nura-update
-    run install -o root -g root -m 0644 "$SRC/packaging/power_broker.py" "$DEST/power_broker.py"
-    run install -o root -g root -m 0755 "$SRC/packaging/nura-power" /usr/bin/nura-power
-    run install -o root -g root -m 0755 "$SRC/packaging/nura-charge-control" /usr/bin/nura-charge-control
-    run install -o root -g root -m 0440 "$SRC/packaging/nura-power-sudoers" /etc/sudoers.d/nura-power
-    say "(dry-run) broker de energia: unidade nura-power-broker instalada (NAO habilitada)"
-    run install -o root -g root -m 0644 "$SRC/packaging/nura-xauth.py" "$DEST/nura-xauth.py"
-    run install -o root -g root -m 0755 "$SRC/packaging/nura-xorg" /usr/bin/nura-xorg
-    say "(dry-run) Xorg A4: cookie de sessao em /run/nura/xauthority (0600 dev), wrapper /usr/bin/nura-xorg com -auth, sem -ac"
     say "(dry-run) su local: instalar /etc/pam.d/su (base-*) e garantir setuid de /bin/su e /usr/bin/su, com backup"
     say "(dry-run) log da instalacao real: $LOG"
     say ""
@@ -211,22 +175,14 @@ if [ -d "$DEST/src" ]; then
     if [ -d "$DEST/desktop" ]; then
         cp -a "$DEST/desktop" "$BACKUP/" 2>/dev/null || true
     fi
-    if [ -d "$DEST/ld36" ]; then
-        cp -a "$DEST/ld36" "$BACKUP/" 2>/dev/null || true
-    fi
     for f in /usr/bin/nura-recovery /usr/bin/nura-test \
              /usr/bin/nura-brightness \
              /etc/systemd/system/nura-shell.service \
              /etc/systemd/system/nura-wake.service \
-             /etc/systemd/system/nura-ld36.service /etc/init.d/nura-ld36 \
              /etc/init.d/nura-shell \
              /etc/sudoers.d/nura-brightness \
              /usr/bin/nura-update /etc/sudoers.d/nura-update \
-             /usr/bin/nura-power /usr/bin/nura-charge-control \
-             /etc/sudoers.d/nura-power \
-             /etc/systemd/system/nura-power-broker.service \
-             /etc/init.d/nura-power-broker \
-             /etc/pam.d/su /usr/bin/nura-xorg; do
+             /etc/pam.d/su; do
         if [ -f "$f" ]; then
             cp -a "$f" "$BACKUP/" 2>/dev/null || true
         fi
@@ -235,13 +191,6 @@ if [ -d "$DEST/src" ]; then
     say "backup da instalacao anterior em $BACKUP"
 fi
 cp -r "$SRC/src" "$DEST/"
-# LD36 persistente: servico + sessao + botao. Antes o espelhamento
-# so existia em RAM e sumia ao reiniciar.
-if [ "$LD36_OK" = "1" ]; then
-    mkdir -p "$DEST/ld36"
-    cp "$LD36_SRC"/*.py "$LD36_SRC/README.md" "$DEST/ld36/"
-    chmod 0755 "$DEST/ld36/ld36_service.py"
-fi
 # wake (blank/acordar): o desktop supervisiona o processo; a unidade
 # systemd e alternativa para quem sobe o shell por servico.
 if [ -d "$SRC/v9/desktop/wake" ]; then
@@ -249,8 +198,8 @@ if [ -d "$SRC/v9/desktop/wake" ]; then
     cp "$SRC/v9/desktop/wake/wake.py" "$SRC/v9/desktop/wake/README.md" "$DEST/desktop/wake/"
 fi
 # M11: o desktop X11 (v9/desktop) tambem faz parte do aparelho; sem
-# ele o instalado nao reproduz a arvore do dispositivo. O broker de
-# energia (A2) entrou no repo: power_broker.py + helpers + sudoers.
+# ele o instalado nao reproduz a arvore do dispositivo. (O broker
+# privilegiado continua fora do repo: residuo A2, nao instalavel.)
 if [ -f "$SRC/v9/desktop/desktop.py" ]; then
     mkdir -p "$DEST/desktop"
     cp "$SRC/v9/desktop/desktop.py" "$DEST/desktop/"
@@ -267,31 +216,11 @@ say "=== 4/5  instalando o servico ==="
 if [ -d /run/systemd/system ]; then
     install -o root -g root -m 0644 "$SRC/packaging/nura-shell.service" /etc/systemd/system/nura-shell.service
     install -o root -g root -m 0644 "$SRC/packaging/nura-wake.service" /etc/systemd/system/nura-wake.service
-    if [ "$LD36_OK" = "1" ]; then
-        install -o root -g root -m 0644 "$SRC/packaging/nura-ld36.service" /etc/systemd/system/nura-ld36.service
-    fi
-    install -o root -g root -m 0644 "$SRC/packaging/nura-power-broker.service" /etc/systemd/system/nura-power-broker.service
     systemctl daemon-reload
-    # O desktop NAO e habilitado aqui (passo a parte), mas o servico
-    # do espelhamento sim: sem ele o botao nasce morto a cada boot,
-    # que era exatamente o problema. Habilitar nao inicia a sessao;
-    # espelhar continua exigindo o toque no botao.
-    if [ "$LD36_OK" = "1" ]; then
-        systemctl enable nura-ld36.service
-        say "systemd: desktop NAO habilitado; nura-ld36 habilitado (botao persistente)"
-    else
-        say "systemd: desktop NAO habilitado; nura-ld36 NAO instalado (fonte ausente)"
-    fi
+    say "systemd: unidade instalada (NAO habilitada)"
 else
     install -o root -g root -m 0755 "$SRC/packaging/nura-shell.initd" /etc/init.d/nura-shell
-    if [ "$LD36_OK" = "1" ]; then
-        install -o root -g root -m 0755 "$SRC/packaging/nura-ld36.initd" /etc/init.d/nura-ld36
-        rc-update add nura-ld36 default 2>/dev/null || true
-        say "OpenRC: desktop NAO habilitado; nura-ld36 no runlevel default"
-    else
-        say "OpenRC: desktop NAO habilitado; nura-ld36 NAO instalado (fonte ausente)"
-    fi
-    install -o root -g root -m 0755 "$SRC/packaging/nura-power-broker.initd" /etc/init.d/nura-power-broker
+    say "OpenRC: script instalado (NAO habilitado)"
 fi
 # M11: recovery, teste manual e helper de brilho nao sao exclusivos
 # do systemd. Antes so o ramo systemd os instalava e o OpenRC ficava
@@ -300,22 +229,13 @@ install -o root -g root -m 0755 "$SRC/packaging/nura-recovery" /usr/bin/nura-rec
 install -o root -g root -m 0755 "$SRC/packaging/nura-test" /usr/bin/nura-test
 install -o root -g root -m 0755 "$SRC/packaging/nura-brightness" /usr/bin/nura-brightness
 install -o root -g root -m 0755 "$SRC/packaging/nura-update" /usr/bin/nura-update
-# A2: broker de energia/carga + helpers estreitos (contrato do desktop).
-install -o root -g root -m 0644 "$SRC/packaging/power_broker.py" "$DEST/power_broker.py"
-install -o root -g root -m 0755 "$SRC/packaging/nura-power" /usr/bin/nura-power
-install -o root -g root -m 0755 "$SRC/packaging/nura-charge-control" /usr/bin/nura-charge-control
-# A4: autenticacao do Xorg (cookie de sessao + wrapper com -auth).
-install -o root -g root -m 0644 "$SRC/packaging/nura-xauth.py" "$DEST/nura-xauth.py"
-install -o root -g root -m 0755 "$SRC/packaging/nura-xorg" /usr/bin/nura-xorg
 if [ -d /etc/sudoers.d ] && command -v sudo >/dev/null 2>&1; then
     if command -v visudo >/dev/null 2>&1; then
         visudo -cf "$SRC/packaging/nura-brightness-sudoers"
         visudo -cf "$SRC/packaging/nura-update-sudoers"
-        visudo -cf "$SRC/packaging/nura-power-sudoers"
         install -o root -g root -m 0440 "$SRC/packaging/nura-brightness-sudoers" /etc/sudoers.d/nura-brightness
         install -o root -g root -m 0440 "$SRC/packaging/nura-update-sudoers" /etc/sudoers.d/nura-update
-        install -o root -g root -m 0440 "$SRC/packaging/nura-power-sudoers" /etc/sudoers.d/nura-power
-        say "sudoers: brilho, nura-update (sem argumentos) e energia/carga (argumentos fixos) liberados para dev (allowlist)"
+        say "sudoers: brilho e nura-update (sem argumentos) liberados para dev (allowlist)"
     else
         say "AVISO: visudo nao encontrado; sudoers de brilho NAO instalado (o helper foi instalado, mas o sudo nao o liberara)"
     fi
@@ -333,22 +253,12 @@ say "=== 5/5  verificando a instalacao ==="
 FALHAS=0
 for f in "$DEST/src/nura_shell.py" "$DEST/src/nura_terminal.py" \
          /usr/bin/nura-recovery /usr/bin/nura-test \
-         /usr/bin/nura-brightness /usr/bin/nura-update \
-         /usr/bin/nura-power /usr/bin/nura-charge-control \
-         "$DEST/power_broker.py" "$DEST/nura-xauth.py" /usr/bin/nura-xorg; do
+         /usr/bin/nura-brightness /usr/bin/nura-update; do
     if [ ! -e "$f" ]; then
         say "FALTA: $f"
         FALHAS=1
     fi
 done
-if [ "$LD36_OK" = "1" ]; then
-    for f in "$DEST/ld36/ld36_service.py" "$DEST/ld36/trial_ep0.py"; do
-        if [ ! -e "$f" ]; then
-            say "FALTA: $f"
-            FALHAS=1
-        fi
-    done
-fi
 if [ -d "$SRC/v9/desktop/wake" ] && [ ! -e "$DEST/desktop/wake/wake.py" ]; then
     say "FALTA: $DEST/desktop/wake/wake.py"
     FALHAS=1
@@ -385,5 +295,3 @@ say "para iniciar manualmente:  python3 $DEST/src/nura_shell.py"
 say "para habilitar no boot (passo autorizado a parte):"
 say "    systemctl enable nura-shell.service"
 say "log desta instalacao: $LOG"
-
-# CI: revalidacao apos merge da dev (PR #17)
