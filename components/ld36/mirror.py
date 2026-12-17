@@ -7,7 +7,10 @@ bytes. The physical receiver may repeat the STAR request or the
 MSG_SYNC ack after streaming starts (observed 17/12/2026: session
 reached streaming, TV blinked, then an unexpected packet closed it);
 exact idempotent duplicates of those two packets are tolerated and
-counted in ``duplicates``. There is still no renegotiation: a STAR
+counted in ``duplicates``. The receiver also sends a 20-byte EVIL
+(LIVE, channels are reversed) liveness packet in streaming
+(observed 17/12/2026); it only refreshes liveness, no reply is
+defined for it. There is still no renegotiation: a STAR
 with a different mode, or any other packet in streaming, is a
 ProtocolError and closes the session (B7). The error names the
 channel, size and first bytes so the next physical log identifies
@@ -212,6 +215,12 @@ class Mirror:
                 and self._msg_sync_ack_ok(raw, size):
             # Idempotent MSG_SYNC ack repeat after streaming starts.
             self.duplicates += 1
+            out = []
+        elif self.phase == "streaming" and channel == b"EVIL" \
+                and size == 20:
+            # LIVE liveness from the physical receiver (header + 4
+            # payload bytes, observed 17/12/2026). No reply defined;
+            # last_rx refresh below is the whole handling.
             out = []
         else:
             self._unexpected(raw, channel, size)

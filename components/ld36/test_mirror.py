@@ -8,6 +8,9 @@ PING = bytes(4)
 SYNC = hexbytes("19000000 434e5953 3412a5a5 00000000 0200 0410 042d d118 00")
 ACK = hexbytes("18000000 5f505041 3412a5a5 00000000 04000000 03810000")
 STAR = hexbytes("20000000 5252494d 3412a5a5 00000000 52415453 0005 d002 00127a00 1e00 0000")
+# EVIL = LIVE (reversed channel), 20 bytes, as sent by the physical
+# receiver in streaming on 17/12/2026 (head from the device log).
+LIVE = hexbytes("14000000 4556494c 20fa7265 00000000 00000000")
 CONFIG = hexbytes("00000001 6742 00000001 6811")
 IDR = hexbytes("00000001 65fa")
 PFRAME = hexbytes("00000001 4101")
@@ -96,6 +99,24 @@ class Dongle(unittest.TestCase):
         self.assertEqual(m.phase, 'streaming')
         self.assertEqual(m.receive(PING), [PING])
         self.assertEqual(m.video(CONFIG, 1)[32:], CONFIG)
+
+    def test_streaming_accepts_live_liveness(self):
+        m = self.fresh('streaming')
+        self.now = 3
+        self.assertEqual(m.receive(LIVE), [])
+        self.assertEqual(m.phase, 'streaming')
+        self.assertEqual(m.last_rx, 3)
+        self.assertEqual(m.receive(PING), [PING])
+        self.assertEqual(m.video(CONFIG, 1)[32:], CONFIG)
+        # Wrong size or wrong phase still closes, identified.
+        for phase, raw in (('streaming', hexbytes('18000000 4556494c 20fa7265 00000000 00000000 00000000')),
+                           ('streaming', hexbytes('10000000 4556494c 20fa7265 00000000')),
+                           ('star', LIVE)):
+            m = self.fresh(phase)
+            with self.assertRaises(ProtocolError) as ctx:
+                m.receive(raw)
+            self.assertIn('channel=EVIL', str(ctx.exception))
+            self.assertEqual(m.phase, 'closed')
 
     def test_streaming_rejects_renegotiation_and_unknown(self):
         # STAR with a different mode is renegotiation, not a duplicate.
