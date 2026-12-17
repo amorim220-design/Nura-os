@@ -1,0 +1,1 @@
+{"name": "Jarvis", "provider": "anthropic", "base_url": "https://api.anthropic.com/v1", "model": "claude-sonnet-4-5", "api_key": "", "speak": true}
