@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""NURA OS — NURA Performance (painel de monitoramento).
+"""NurArm OS — NURA Performance (painel de monitoramento).
 
-Painel de monitoramento em tempo real do NURA OS (Nubia NX591J em
+Painel de monitoramento em tempo real do NurArm OS (Nubia NX591J em
 paisagem 1920x1080, tema preto/azul-neon).
 
 Conteudo:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""NURA OS — catalogo de aplicativos.
+"""NurArm OS — catalogo de aplicativos.
 
 O catalogo do NURA tem DUAS fontes de verdade, e nada mais:
 
@@ -462,7 +462,7 @@ def _nura_app(key, name, icon, comment):
 #: aplicativos implementados dentro do proprio NURA
 NURA_APPS = [
     _nura_app("terminal", "NURA Terminal", "terminal",
-              "Terminal do NURA OS"),
+              "Terminal do NurArm OS"),
     _nura_app("explorer", "NURA Explorer", "folder",
               "Gerenciador de arquivos"),
     _nura_app("control", "NURA Control Center", "cpu",
@@ -472,9 +472,9 @@ NURA_APPS = [
     _nura_app("games", "NURA Game Hub", "gamepad",
               "Biblioteca de jogos"),
     _nura_app("assistant", "Jarvis", "cpu",
-              "Assistente pessoal do NURA OS (texto e voz)"),
+              "Assistente pessoal do NurArm OS (texto e voz)"),
     _nura_app("start", "NURA Start", "grid",
-              "Menu iniciar do NURA OS"),
+              "Menu iniciar do NurArm OS"),
 ]
 
 NURA_APPS_BY_KEY = dict((a.app_key, a) for a in NURA_APPS)
@@ -661,7 +661,7 @@ def search_apps(query, entries):
 def main(argv=None):
     import sys
     argv = list(sys.argv[1:] if argv is None else argv)
-    print("NURA OS — catalogo de aplicativos")
+    print("NurArm OS — catalogo de aplicativos")
     if argv and argv[0] == "--search" and len(argv) > 1:
         for e in search_apps(argv[1], catalog()):
             print("  %-32s %s" % (e.name, e.exec_cmd or e.app_key or ""))

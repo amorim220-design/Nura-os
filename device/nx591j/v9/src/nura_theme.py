@@ -1,7 +1,7 @@
-"""NURA OS — temas e identidade visual.
+"""NurArm OS — temas e identidade visual.
 
 Quatro temas prontos:
-  * "neon"    -> NURA OS — Neon Blue (padrao)
+  * "neon"    -> NurArm OS — Neon Blue (padrao)
   * "dark"    -> NURA Dark
   * "minimal" -> NURA Minimal (claro)
   * "gamer"   -> NURA Gamer
@@ -19,7 +19,7 @@ import cairo
 
 PALETTES = {
     "neon": {
-        "name": "NURA OS — Neon Blue",
+        "name": "NurArm OS — Neon Blue",
         "bg": (0.020, 0.024, 0.043),
         "bg2": (0.043, 0.071, 0.129),
         "panel": (0.043, 0.055, 0.094),

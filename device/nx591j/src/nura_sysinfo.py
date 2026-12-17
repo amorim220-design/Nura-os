@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# NURA OS — leitura de metricas reais do sistema
+# NurArm OS — leitura de metricas reais do sistema
 
 """
 nura_sysinfo — camada de leitura de metricas REAIS do sistema.

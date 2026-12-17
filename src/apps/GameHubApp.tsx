@@ -7,11 +7,11 @@ const INITIAL_GAMES: GameItem[] = [
     id: 'alpine-velocity',
     title: 'Alpine Velocity',
     category: 'Corrida',
-    developer: 'NURA Interactive Showcase',
+    developer: 'NurArm Interactive Showcase',
     releaseYear: 2026,
     coverImage: '/src/assets/images/game_cover_velocity_1794651525012.jpg',
     description:
-      'Corrida futurista em circuitos de basalto pensada para demonstrar perfis de desempenho GPU e resposta de gatilhos analógicos no catálogo NURA Game Hub.',
+      'Corrida futurista em circuitos de basalto pensada para demonstrar perfis de desempenho GPU e resposta de gatilhos analógicos no catálogo NurArm Game Hub.',
     engineTarget: 'OpenGL ES 3.2 / Vulkan (Referência Linux ARM64)',
     storageRequired: '1.4 GB',
     controllerSupport: 'Gamepad HID completo + Toque',
@@ -209,7 +209,7 @@ export function GameHubApp() {
             color: 'var(--nura-text-muted)',
           }}
         >
-          Catálogo demonstrativo do NURA Game Hub. Este protótipo web exibe capas, ficha técnica e
+          Catálogo demonstrativo do NurArm Game Hub. Este protótipo web exibe capas, ficha técnica e
           configuração visual de controle — não executa jogos Windows, Android ou de consoles.
         </div>
 

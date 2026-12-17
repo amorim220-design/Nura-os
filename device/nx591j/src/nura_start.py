@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""NURA OS — o "NURA Start" (menu Iniciar).
+"""NurArm OS — o "NURA Start" (menu Iniciar).
 
 O Start e um aplicativo normal do NURA (``App``), mas se comporta como
 um menu flutuante ancorado na barra de tarefas:
@@ -87,9 +87,9 @@ POWER_ACTIONS = (
 POWER_COMMANDS = {"shutdown": "poweroff", "reboot": "reboot"}
 
 POWER_MESSAGES = {
-    "shutdown": "Desligar o NURA OS agora?",
-    "reboot": "Reiniciar o NURA OS agora?",
-    "logout": "Encerrar a sessao atual do NURA OS?",
+    "shutdown": "Desligar o NurArm OS agora?",
+    "reboot": "Reiniciar o NurArm OS agora?",
+    "logout": "Encerrar a sessao atual do NurArm OS?",
 }
 
 
@@ -138,7 +138,7 @@ def _expand(path):
 # --------------------------------------------------------------------
 
 class StartApp(App):
-    """Menu Iniciar do NURA OS."""
+    """Menu Iniciar do NurArm OS."""
 
     title = "NURA Start"
     icon = "grid"
@@ -424,7 +424,7 @@ class StartApp(App):
         return th.font_title * 0.85 + extra + 10
 
     def _draw_header(self, p, th, ix, top, iw):
-        p.text("NURA OS", ix, top + th.font_title * 0.85, th.font_title,
+        p.text("NurArm OS", ix, top + th.font_title * 0.85, th.font_title,
                th.text, "bold")
         nome_tema = str(getattr(th, "name", "") or "")
         if nome_tema:
@@ -1054,6 +1054,6 @@ def open_start(shell):
 
 
 if __name__ == "__main__":
-    print("NURA OS — NURA Start")
+    print("NurArm OS — NURA Start")
     for e in A.catalog():
         print("  %-32s %s" % (e.name, e.app_key or e.exec_cmd or ""))

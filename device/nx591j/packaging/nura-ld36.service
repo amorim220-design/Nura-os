@@ -1,5 +1,5 @@
 [Unit]
-Description=NURA OS espelhamento LD36 (botao Espelhar na TV)
+Description=NurArm OS espelhamento LD36 (botao Espelhar na TV)
 Documentation=file:/usr/share/nura/ld36/README.md
 After=local-fs.target systemd-udev-settle.service
 

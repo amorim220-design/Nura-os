@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""NURA OS — testes do catalogo de aplicativos (nura_apps).
+"""NurArm OS — testes do catalogo de aplicativos (nura_apps).
 
 Roda sem aparelho e sem pytest:
 
@@ -486,7 +486,7 @@ def test_nao_toca_config_real():
 # ----------------------------------------------------------------------
 
 def main():
-    print("NURA OS — teste do catalogo de aplicativos (nura_apps)")
+    print("NurArm OS — teste do catalogo de aplicativos (nura_apps)")
     tmp = tempfile.mkdtemp(prefix="nura-apps-")
     try:
         test_parse_desktop(tmp)

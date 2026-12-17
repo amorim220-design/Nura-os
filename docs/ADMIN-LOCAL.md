@@ -1,4 +1,4 @@
-# Administração local do NURA OS — desenho
+# Administração local do NurArm OS — desenho
 
 Estado: desenho + primeira etapa implementada (2026-12-16). Sem merge
 automático de nada: cada etapa depende de validação no aparelho.

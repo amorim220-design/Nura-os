@@ -379,7 +379,7 @@ def test_sintaxe_shell():
 
 
 if __name__ == "__main__":
-    print("NURA OS — regressao M8/M10-M13 (terminal/packaging/VM)")
+    print("NurArm OS — regressao M8/M10-M13 (terminal/packaging/VM)")
     test_m8_filtro()
     test_m8_historico_e_env()
     test_m10_instalador()

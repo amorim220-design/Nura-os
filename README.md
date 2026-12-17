@@ -1,6 +1,6 @@
-# NURA OS
+# NurArm OS
 
-O NURA transforma um celular em uma área de trabalho Linux com janelas, navegador e teclado na tela. O primeiro aparelho de referência é o **Nubia Z17 Lite (NX591J)**, com postmarketOS e kernel Linux V9.
+O NurArm transforma um celular em uma área de trabalho Linux com janelas, navegador e teclado na tela. O primeiro aparelho de referência é o **Nubia Z17 Lite (NX591J)**, com postmarketOS e kernel Linux V9.
 
 **Última verificação em 13 de dezembro de 2026.** A v5 iniciou no aparelho com a partição de dados protegida. A versão L6.2 rodou em sessões temporárias e fez duas pesquisas reais no Chromium. O boot da L6.2 ainda não foi confirmado.
 

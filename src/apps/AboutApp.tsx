@@ -17,7 +17,7 @@ export function AboutApp() {
       </div>
 
       <p className="text-xs leading-relaxed" style={{ color: 'var(--nura-text-muted)' }}>
-        O NURA OS é um projeto de distribuição Linux em desenvolvimento baseada em{' '}
+        O NurArm OS é um projeto de distribuição Linux em desenvolvimento baseada em{' '}
         <strong style={{ color: 'var(--nura-text)' }}>Alpine Linux / postmarketOS</strong>,
         inicialmente voltada para o smartphone{' '}
         <strong style={{ color: 'var(--nura-text)' }}>Nubia Z17 Lite</strong> com foco em uso
@@ -35,7 +35,7 @@ export function AboutApp() {
         {[
           ['Arquitetura Alvo', 'ARM64 (aarch64) · Alpine musl + postmarketOS'],
           ['Resolução Base', '1920 × 1080 · Modo Horizontal Prioritário'],
-          ['Módulos do Protótipo', 'Desktop, Window Manager, NURA Start, Explorer, Terminal, Control Center, Game Hub, Performance'],
+          ['Módulos do Protótipo', 'Desktop, Window Manager, NurArm Start, Explorer, Terminal, Control Center, Game Hub, Performance'],
           ['Escopo de Segurança', 'Execução exclusivamente no navegador; sem alterações em partições, bootloader ou sistema real'],
         ].map(([k, v]) => (
           <div key={k} className="px-4 py-3 flex flex-wrap justify-between gap-2">

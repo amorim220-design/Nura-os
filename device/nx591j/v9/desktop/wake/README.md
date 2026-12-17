@@ -1,4 +1,4 @@
-# Repouso do NURA Desktop no NX591J
+# Repouso do NurArm Desktop no NX591J
 
 Um aperto curto no botão de energia alterna entre repouso e uso. Em repouso, toque na tela ou pressione um botão de volume para voltar. O primeiro toque serve para acordar. Espere a tela voltar antes de selecionar um aplicativo.
 

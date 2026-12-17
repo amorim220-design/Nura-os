@@ -51,7 +51,7 @@ write_files:
     permissions: '0644'
     content: |
       [Unit]
-      Description=NURA OS desktop for QEMU
+      Description=NurArm OS desktop for QEMU
       After=systemd-user-sessions.service
 
       [Service]
@@ -236,7 +236,7 @@ echo "Exported disk booted and rendered the desktop"
 poweroff_vm
 cp /usr/share/OVMF/OVMF_VARS_4M.fd "$out/OVMF_VARS_4M.fd"
 cat >"$out/README.txt" <<'EOF'
-NURA OS para QEMU x86_64
+NurArm OS para QEMU x86_64
 
 Extraia o ZIP. Em um computador com QEMU, execute na pasta extraida:
 

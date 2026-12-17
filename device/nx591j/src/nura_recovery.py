@@ -1,4 +1,4 @@
-"""NURA OS — modo de recuperacao (obrigatorio).
+"""NurArm OS — modo de recuperacao (obrigatorio).
 
 Garante que sempre exista um caminho de volta ao terminal, mesmo que a
 interface grafica falhe de forma repetida.
@@ -406,7 +406,7 @@ def enter_safe_mode():
 
 def main():
     import argparse
-    ap = argparse.ArgumentParser(description="NURA OS - recuperacao")
+    ap = argparse.ArgumentParser(description="NurArm OS - recuperacao")
     ap.add_argument("acao", choices=["status", "enable", "disable", "backup",
                                      "restore", "reset", "doctor"])
     args = ap.parse_args()

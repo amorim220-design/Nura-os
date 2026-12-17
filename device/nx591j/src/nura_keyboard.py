@@ -1,4 +1,4 @@
-"""NURA OS — teclado virtual nativo (QWERTY, pt-BR).
+"""NurArm OS — teclado virtual nativo (QWERTY, pt-BR).
 
 Desenhado em cairo, como todo o resto do NURA. Nao depende do X11, do
 GTK, do matchbox-keyboard nem do buffyboard.

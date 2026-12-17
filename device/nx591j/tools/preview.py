@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""NURA OS — renderiza a area de trabalho num framebuffer falso e
+"""NurArm OS — renderiza a area de trabalho num framebuffer falso e
 exporta um PNG para conferencia visual.
 
 Gera dois arquivos:

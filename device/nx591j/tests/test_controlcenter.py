@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""NURA OS — testes do NURA Control Center e do NURA Performance.
+"""NurArm OS — testes do NURA Control Center e do NURA Performance.
 
 Roda sem aparelho e sem pytest:
 
@@ -704,7 +704,7 @@ def test_estrutura_dos_controles():
 # ----------------------------------------------------------------------
 
 def main():
-    print("NURA OS — teste do Control Center e do Performance")
+    print("NurArm OS — teste do Control Center e do Performance")
     test_apps_instantiate()
     test_draw_cairo()
     test_touch_random()

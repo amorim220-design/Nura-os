@@ -1,5 +1,5 @@
 [Unit]
-Description=NURA OS tela: blank por inatividade e acordar por toque/botoes
+Description=NurArm OS tela: blank por inatividade e acordar por toque/botoes
 Documentation=file:/usr/share/nura/desktop/wake/README.md
 After=nura-shell.service
 PartOf=nura-shell.service

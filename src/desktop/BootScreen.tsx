@@ -52,10 +52,10 @@ export function BootScreen({ bootKey, onComplete }: BootScreenProps) {
     };
   }, [bootKey, onComplete]);
 
-  // Choreographed timeline matching the attached NURA OS boot video (0s -> 4.2s)
+  // Choreographed timeline matching the attached NurArm OS boot video (0s -> 4.2s)
   // 0.00 - 0.55s: Void + laser line
   // 0.35 - 1.25s: Triangle + concentric orbital rings ignite + cyan flare sweep
-  // 1.15 - 2.00s: Dark glass center band + Varino "NURA OS" left-to-right reveal + corner glass shards
+  // 1.15 - 2.00s: Dark glass center band + Varino "NurArm OS" left-to-right reveal + corner glass shards
   // 1.85 - 4.00s: Glowing cyan progress beam with flare head sweeps 0% -> 100%
   const ringReveal = Math.max(0, Math.min(1, (elapsedMs - 260) / 700));
   const wordmarkReveal = Math.max(0, Math.min(1, (elapsedMs - 1100) / 800));
@@ -65,12 +65,12 @@ export function BootScreen({ bootKey, onComplete }: BootScreenProps) {
 
   const stageLabel =
     elapsedMs < 1100
-      ? 'Inicializando núcleo gráfico NURA OS...'
+      ? 'Inicializando núcleo gráfico NurArm OS...'
       : elapsedMs < 2200
       ? 'Carregando ambiente Alpine / postmarketOS (simulado)...'
       : elapsedMs < 3300
       ? 'Montando sistema de arquivos virtual (VFS)...'
-      : 'Preparando área de trabalho NURA Desktop...';
+      : 'Preparando área de trabalho NurArm Desktop...';
 
   const handleSkip = () => {
     setElapsedMs(4200);
@@ -96,7 +96,7 @@ export function BootScreen({ bootKey, onComplete }: BootScreenProps) {
       }}
       role="status"
       aria-live="polite"
-      aria-label="Inicializando NURA OS Desktop"
+      aria-label="Inicializando NurArm OS Desktop"
     >
       {/* Bottom-left & bottom-right angled futuristic prism shards (matching 00:02 - 00:07) */}
       <svg
@@ -164,7 +164,7 @@ export function BootScreen({ bootKey, onComplete }: BootScreenProps) {
         />
       </div>
 
-      {/* Center Triangle + Orbital Rings + Varino NURA OS */}
+      {/* Center Triangle + Orbital Rings + Varino NurArm OS */}
       <div className="relative flex flex-col items-center justify-center">
         <NuraCenterpiece
           scale={scale}

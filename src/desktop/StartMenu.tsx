@@ -59,7 +59,7 @@ export function StartMenu({
         boxShadow: 'var(--nura-shadow), 0 0 32px var(--nura-glow), inset 0 1px 0 rgba(255,255,255,0.1)',
         color: 'var(--nura-text)',
       }}
-      aria-label="Menu Iniciar NURA Start"
+      aria-label="Menu Iniciar NurArm Start"
     >
       <div
         className="h-[1.5px] w-full shrink-0"
@@ -88,7 +88,7 @@ export function StartMenu({
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Pesquisar aplicativos do NURA OS..."
+            placeholder="Pesquisar aplicativos do NurArm OS..."
             className="w-full h-[42px] pl-10 pr-4 rounded-xl text-sm outline-none transition-colors"
             style={{
               backgroundColor: 'var(--nura-surface-subtle)',

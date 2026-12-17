@@ -22,7 +22,7 @@ interface NuraCenterpieceProps {
 
 /**
  * Wordmark vetorial fiel à tipografia geométrica arredondada Varino (Arterfak Project):
- * "NURA" em branco nítido com "A" sem travessa + ponto central, e "OS" em ciano brilhante.
+ * "NurArm" em branco nítido com "A" sem travessa + ponto central, e "OS" em ciano brilhante.
  */
 export function NuraWordmark({
   height = 24,
@@ -41,7 +41,7 @@ export function NuraWordmark({
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       role="img"
-      aria-label={showOs ? 'NURA OS' : 'NURA'}
+      aria-label={showOs ? 'NurArm OS' : 'NurArm'}
       className={`shrink-0 select-none ${className}`}
       style={{ filter: 'drop-shadow(0 0 12px var(--nura-glow))' }}
     >
@@ -59,7 +59,7 @@ export function NuraWordmark({
         </linearGradient>
       </defs>
 
-      {/* NURA */}
+      {/* NurArm */}
       <g
         stroke="var(--nura-text)"
         strokeWidth="8.2"
@@ -93,7 +93,7 @@ export function NuraWordmark({
 }
 
 /**
- * Emblema compacto NURA OS (triângulo luminoso dentro de anel orbital) para Barra de Tarefas e NURA Start.
+ * Emblema compacto NurArm OS (triângulo luminoso dentro de anel orbital) para Barra de Tarefas e NurArm Start.
  */
 export function NuraLogo({ size = 28, withWordmark = false, className = '' }: NuraLogoProps) {
   const uid = useId().replace(/:/g, '');
@@ -163,7 +163,7 @@ const PARTICLE_MOTES = [
 /**
  * Emblema central oficial no estilo do vídeo de inicialização:
  * Triângulo ciano brilhante + dois anéis orbitais concêntricos segmentados com nós de luz +
- * faixa horizontal de vidro escuro com wordmark Varino "NURA OS".
+ * faixa horizontal de vidro escuro com wordmark Varino "NurArm OS".
  */
 export function NuraCenterpiece({
   scale = 1,
@@ -285,7 +285,7 @@ export function NuraCenterpiece({
         />
       </svg>
 
-      {/* Dark Glass Horizontal Band + Varino "NURA OS" Wordmark */}
+      {/* Dark Glass Horizontal Band + Varino "NurArm OS" Wordmark */}
       {showWordmark && (
         <div
           className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center justify-center px-6 py-3 rounded-xl backdrop-blur-md transition-opacity duration-300"

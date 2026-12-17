@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""NURA OS Candidato L — Desktop NURA Unificado sobre X11 (estilo Windows):
+"""NurArm OS Candidato L — Desktop NURA Unificado sobre X11 (estilo Windows):
 - Roda sobre Xorg 1920x1080 paisagem (Rotate CW + toque evdev SwapAxes/InvertY)
 - TODAS as janelas (Chromium 159 + apps nativos NURA) têm:
   * [ — ] Minimizar (volta em 1 toque pelo ícone na barra de tarefas / Desktop)

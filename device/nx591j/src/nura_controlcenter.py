@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""NURA OS — NURA Control Center (painel de configuracoes rapidas).
+"""NurArm OS — NURA Control Center (painel de configuracoes rapidas).
 
-Painel touch-first de configuracao rapida do NURA OS (Nubia NX591J como
+Painel touch-first de configuracao rapida do NurArm OS (Nubia NX591J como
 desktop em paisagem 1920x1080).
 
 REGRA DE OURO: nenhum controle e ficticio. Antes de desenhar um botao o

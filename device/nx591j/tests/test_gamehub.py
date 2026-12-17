@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""NURA OS — testes do NURA Game Hub.
+"""NurArm OS — testes do NURA Game Hub.
 
 Roda SEM o aparelho e SEM pytest:
 
@@ -556,7 +556,7 @@ def test_game_entry():
 # ----------------------------------------------------------------------
 
 def main():
-    print("NURA OS — teste do NURA Game Hub")
+    print("NurArm OS — teste do NURA Game Hub")
     tmp = tempfile.mkdtemp(prefix="nura-gamehub-")
     try:
         test_scan_games(tmp)

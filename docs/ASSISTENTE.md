@@ -1,4 +1,4 @@
-# Assistente pessoal do NURA OS (Jarvis)
+# Assistente pessoal do NurArm OS (Jarvis)
 
 Pedido do Johnny (16/12/2026): "Quero que a IA funcione como o
 Jarvis do Homem de Ferro!" — assistente pessoal do desktop, conversa
@@ -18,8 +18,8 @@ copiar personagem de ninguém.
   `/etc/nura/assistant.json.exemplo`.
 - **Conversa online com o Muse**: provedor padrão é a API do
   Muse (Anthropic, `/v1/messages`), chave no aparelho em arquivo
-  0600. **A conexão é do NURA para a API, iniciada pelo aparelho** —
-  não é acesso remoto de ninguém ao NURA, nem SSH. Provedor
+  0600. **A conexão é do NurArm para a API, iniciada pelo aparelho** —
+  não é acesso remoto de ninguém ao NurArm, nem SSH. Provedor
   compatível com OpenAI continua trocável por config. O modelo
   apenas propõe ações em JSON; quem valida e executa é
   `nura_assistant.Actions`, contra registro fechado.
@@ -27,7 +27,7 @@ copiar personagem de ninguém.
   (carga, temperatura, memória, serviços `nura-*`) com alertas no
   painel e registro em `~/.local/state/nura/assistant-admin.log`;
   autocorreção somente de lista permitida e reversível (reiniciar
-  serviço `nura-*` caído, limpar cache do NURA, reaplicar brilho),
+  serviço `nura-*` caído, limpar cache do NurArm, reaplicar brilho),
   tudo logado; ideias de melhoria como **propostas** para o Johnny
   aprovar, nunca aplicadas sozinhas.
 - **Ações pelas fronteiras existentes** (nunca shell livre, nunca

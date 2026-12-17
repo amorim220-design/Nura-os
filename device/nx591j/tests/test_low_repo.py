@@ -41,7 +41,7 @@ def ler(*partes):
 
 
 def main():
-    print("NURA OS — baixos B10-B14 (repo)")
+    print("NurArm OS — baixos B10-B14 (repo)")
 
     # ---- B10/B11: build-qemu.sh ----
     vm = ler(NX, "vm", "build-qemu.sh")

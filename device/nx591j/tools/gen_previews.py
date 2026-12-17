@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""NURA OS — gera as previews visuais e salva em docs/previews/"""
+"""NurArm OS — gera as previews visuais e salva em docs/previews/"""
 
 import os
 import subprocess

@@ -1,4 +1,4 @@
-# Como trazer o NURA para outro aparelho
+# Como trazer o NurArm para outro aparelho
 
 Abra uma pasta device/<fabricante-modelo> para cada placa. Registre as evidências no formulário abaixo. Um telefone com SoC parecido pode ter tela, painel de toque, PMIC, reguladores, firmware e particionamento diferentes.
 

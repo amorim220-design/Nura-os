@@ -1,10 +1,10 @@
 # Teclado USB no NX591J — por que não funciona hoje
 
-**Conclusão curta:** não é problema do NURA Desktop, é do **kernel e da
+**Conclusão curta:** não é problema do NurArm Desktop, é do **kernel e da
 árvore de dispositivos (DTB)**. A porta USB deste aparelho, no kernel
 atual, é **somente dispositivo (peripheral)** e não fornece 5 V para
 alimentar um teclado. Conectar um teclado USB hoje não pode funcionar —
-nem com o NURA, nem com o X11, nem no console.
+nem com o NurArm, nem com o X11, nem no console.
 
 Este documento registra **o que foi verificado**, para não repetirmos a
 investigação nem prometermos o que o hardware não entrega.
@@ -86,7 +86,7 @@ liga. O driver mainline `phy-qcom-usb-hs-28nm.c` não implementa isso, e
 | `dp_manual_pullup` no driver do kernel | **ausente** |
 | Enumeração em modo dispositivo (adb) | **nunca** aconteceu |
 
-Ou seja: **o software do NURA não é o obstáculo** — o kernel tem todos os
+Ou seja: **o software do NurArm não é o obstáculo** — o kernel tem todos os
 drivers de teclado USB compilados. O que falta é a configuração elétrica
 e de modo do controlador.
 
@@ -117,7 +117,7 @@ Type-C pode não rotear host mode). **Não há garantia de que funcione.**
 
 | Alternativa | Situação |
 |---|---|
-| **Teclado virtual do NURA** | Funciona; agora com Shift de PC e acentos pt-BR |
+| **Teclado virtual do NurArm** | Funciona; agora com Shift de PC e acentos pt-BR |
 | Console do sistema (`getty` em tty1) | Funciona com teclado virtual do console |
 | Teclado Bluetooth | **Impossível**: o aparelho não tem Wi-Fi/BT neste port |
 | Teclado USB | **Impossível** com o kernel atual (este documento) |

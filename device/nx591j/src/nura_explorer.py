@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""NURA OS - NURA Explorer (gerenciador de arquivos grafico).
+"""NurArm OS - NURA Explorer (gerenciador de arquivos grafico).
 
 Gerenciador de arquivos touch-first do NURA Desktop:
 
@@ -254,7 +254,7 @@ def join_path(base, name):
 # --------------------------------------------------------------------
 
 class ExplorerApp(App):
-    """Gerenciador de arquivos do NURA OS."""
+    """Gerenciador de arquivos do NurArm OS."""
 
     title = "NURA Explorer"
     icon = "folder"
@@ -2674,4 +2674,4 @@ def open_explorer(shell=None, **kw):
 
 
 if __name__ == "__main__":       # pragma: no cover
-    print("NURA Explorer - use dentro do shell do NURA OS.")
+    print("NURA Explorer - use dentro do shell do NurArm OS.")

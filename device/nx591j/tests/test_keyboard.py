@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""NURA OS — testes do teclado virtual (nura_keyboard).
+"""NurArm OS — testes do teclado virtual (nura_keyboard).
 
 Cobre o bug relatado em 13/11/2026: "o Shift nao funciona, nao da para
 colocar _". O Shift tem de valer para TODAS as teclas, como num
@@ -390,7 +390,7 @@ def test_integracao_terminal():
 # ----------------------------------------------------------------------
 
 def main():
-    print("NURA OS - testes do teclado virtual")
+    print("NurArm OS - testes do teclado virtual")
     test_shift_simbolos()
     test_shift_numeros()
     test_shift_pontuacao()

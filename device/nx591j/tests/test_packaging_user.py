@@ -82,7 +82,7 @@ def test_instalador():
 
 
 if __name__ == "__main__":
-    print("NURA OS — regressao C1 (desktop sem rodar como root)")
+    print("NurArm OS — regressao C1 (desktop sem rodar como root)")
     test_systemd()
     test_openrc()
     test_instalador()

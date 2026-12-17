@@ -30,7 +30,7 @@ const DEFAULT_SETTINGS: SystemSettings = {
 const INITIAL_NOTIFICATIONS: OsNotification[] = [
   {
     id: 'notif-welcome',
-    title: 'NURA OS Desktop ativo',
+    title: 'NurArm OS Desktop ativo',
     message:
       'Protótipo interativo em execução. Todos os indicadores de hardware e comandos operam em ambiente virtual.',
     appId: 'about',

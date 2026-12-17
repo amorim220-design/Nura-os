@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""NURA OS — gera previews visuais: area de trabalho, temas e apps.
+"""NurArm OS — gera previews visuais: area de trabalho, temas e apps.
 
 uso: python3 preview_apps.py
 """

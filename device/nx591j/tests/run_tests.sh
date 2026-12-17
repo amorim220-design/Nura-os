@@ -1,5 +1,5 @@
 #!/bin/bash
-# NURA OS — roda toda a suite de testes isolados.
+# NurArm OS — roda toda a suite de testes isolados.
 # uso: bash run_tests.sh
 cd "$(dirname "$0")" || exit 1
 TOTAL=0

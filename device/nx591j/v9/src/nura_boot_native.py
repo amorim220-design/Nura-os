@@ -98,7 +98,7 @@ class NativeBoot:
         elif self.step >= 2:
             label = "Entrada e gestos preparados"
         else:
-            label = "Iniciando NURA OS…"
+            label = "Iniciando NurArm OS…"
         self._draw(self.fraction, label)
         self._present(fb)
 

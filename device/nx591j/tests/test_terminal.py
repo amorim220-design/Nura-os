@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""NURA OS — testes do NURA Terminal (nura_terminal).
+"""NurArm OS — testes do NURA Terminal (nura_terminal).
 
 Roda sem aparelho e sem pytest:
 
@@ -481,7 +481,7 @@ def test_output_buffer():
 # ----------------------------------------------------------------------
 
 if __name__ == "__main__":
-    print("NURA OS — teste do NURA Terminal")
+    print("NurArm OS — teste do NURA Terminal")
     t0 = time.time()
     test_shell_session_echo()
     test_shell_session_command()

@@ -76,13 +76,13 @@ Os fontes documentam o experimento. O pacote público não inclui a identidade d
 
 ## Autenticação do receptor (A7)
 
-A identidade AOA é constante e pública: qualquer host que replique AOA/Mirror receberia tela e áudio. O módulo `auth.py` adiciona pareamento e desafio-resposta no lado NURA, sem mudar os pacotes de vídeo/áudio:
+A identidade AOA é constante e pública: qualquer host que replique AOA/Mirror receberia tela e áudio. O módulo `auth.py` adiciona pareamento e desafio-resposta no lado NurArm, sem mudar os pacotes de vídeo/áudio:
 
 - **Pareamento:** `python3 auth.py pair <receiver-id>` gera um segredo de 32 bytes guardado em arquivo `0600` (`/var/lib/nura/ld36-pairing.json`, ou `LD36_PAIRING_FILE`). `rotate` troca o segredo, `revoke` apaga o pareamento, `status` mostra a fingerprint.
-- **Desafio-resposta:** após o ACK do SYNC e antes do STAR, o NURA envia um pacote `AUTH` com nonce fresco de 16 bytes; o receptor responde `HMAC-SHA256(segredo, "NURA-LD36-AUTH1" || receiver-id || nonce || magic da sessão)`. Verificação em tempo constante, nonce de uso único e uma só tentativa por sessão: resposta capturada não serve para replay, e STAR antes do AUTH é recusado.
+- **Desafio-resposta:** após o ACK do SYNC e antes do STAR, o NurArm envia um pacote `AUTH` com nonce fresco de 16 bytes; o receptor responde `HMAC-SHA256(segredo, "NURA-LD36-AUTH1" || receiver-id || nonce || magic da sessão)`. Verificação em tempo constante, nonce de uso único e uma só tentativa por sessão: resposta capturada não serve para replay, e STAR antes do AUTH é recusado.
 - **Política `LD36_AUTH`:** `required` exige receptor pareado; `compat` mantém o fluxo legado **com aviso explícito** de receptor não autenticado; `off` desliga para laboratório. O padrão atual é `compat`.
 
-**Limite honesto:** o adaptador LD36 atual **não implementa** o pacote AUTH — falta suporte no firmware/app do receptor para guardar o segredo provisionado e responder ao desafio. O desenho e o lado NURA estão prontos e testados em simulação (pareado aceito, não pareado e replay recusados, compat explícito); a autenticação de ponta a ponta só existe quando o receptor suportar AUTH, e aí o padrão deve virar `required`. Até lá, trate a TV como não autenticada: feche conteúdo privado antes de transmitir.
+**Limite honesto:** o adaptador LD36 atual **não implementa** o pacote AUTH — falta suporte no firmware/app do receptor para guardar o segredo provisionado e responder ao desafio. O desenho e o lado NurArm estão prontos e testados em simulação (pareado aceito, não pareado e replay recusados, compat explícito); a autenticação de ponta a ponta só existe quando o receptor suportar AUTH, e aí o padrão deve virar `required`. Até lá, trate a TV como não autenticada: feche conteúdo privado antes de transmitir.
 
 ## Achados baixos B6–B9 (auditoria de 16/12/2026)
 

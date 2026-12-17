@@ -28,7 +28,7 @@ type TabKey = 'connections' | 'display' | 'themes' | 'input' | 'battery' | 'syst
 const TABS: { id: TabKey; label: string }[] = [
   { id: 'connections', label: 'Rede & Bluetooth' },
   { id: 'display', label: 'Tela & Som' },
-  { id: 'themes', label: 'Temas NURA' },
+  { id: 'themes', label: 'Temas NurArm' },
   { id: 'input', label: 'Toque & Teclado' },
   { id: 'battery', label: 'Bateria & Energia' },
   { id: 'system', label: 'Sistema' },
@@ -299,7 +299,7 @@ export function ControlCenterApp({
               <div>
                 <div className="text-sm font-medium">Modo de demonstração em tela cheia</div>
                 <div className="text-xs" style={{ color: 'var(--nura-text-muted)' }}>
-                  Expande o protótipo NURA OS para ocupar toda a tela do navegador
+                  Expande o protótipo NurArm OS para ocupar toda a tela do navegador
                 </div>
               </div>
               <button
@@ -360,7 +360,7 @@ export function ControlCenterApp({
           <section className="space-y-4">
             <div className="flex items-center gap-2">
               <Palette size={18} style={{ color: 'var(--nura-accent)' }} />
-              <h3 className="font-display text-base font-semibold">Temas do NURA OS</h3>
+              <h3 className="font-display text-base font-semibold">Temas do NurArm OS</h3>
             </div>
             <p className="text-xs" style={{ color: 'var(--nura-text-muted)' }}>
               Alterne entre os quatro temas visuais instantaneamente sem reiniciar o protótipo.
@@ -509,7 +509,7 @@ export function ControlCenterApp({
 
             <div className="space-y-2">
               <div className="text-xs font-medium" style={{ color: 'var(--nura-text-muted)' }}>
-                Perfil de desempenho (afeta o painel NURA Performance)
+                Perfil de desempenho (afeta o painel NurArm Performance)
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 {(
@@ -561,7 +561,7 @@ export function ControlCenterApp({
               }}
             >
               {[
-                ['Sistema Operacional', 'NURA OS Desktop · Protótipo Web 0.4'],
+                ['Sistema Operacional', 'NurArm OS Desktop · Protótipo Web 0.4'],
                 ['Base Planejada', 'Alpine Linux / postmarketOS'],
                 ['Dispositivo Alvo Inicial', 'ZTE Nubia Z17 Lite (nx591j) — referência'],
                 ['Resolução de Referência', '1920 × 1080 (Horizontal Desktop)'],
