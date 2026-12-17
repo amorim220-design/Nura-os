@@ -24,6 +24,7 @@ import usb_write
 import screen_link
 import trial_ep0
 import auth as ld36_auth
+import receiver_auth
 from mirror import Mirror, ProtocolError
 
 
@@ -928,6 +929,87 @@ class AuthTest(unittest.TestCase):
             self.assertTrue(ld36_auth.revoke(path))
             with self.assertRaises(ld36_auth.AuthError):
                 ld36_auth.load(path)
+
+class AuthE2ETest(unittest.TestCase):
+    """A7 ponta a ponta sem receptor fisico: bundle -> receptor de
+    referencia -> handshake Mirror completo ate streaming."""
+    PING = AuthTest.PING; SYNC = AuthTest.SYNC
+    ACK = AuthTest.ACK; STAR = AuthTest.STAR
+    SECRET = bytes(range(32))
+
+    def paired(self, td):
+        pairing = Path(td) / 'pairing.json'
+        ld36_auth.pair('ld36-tv', pairing, secret=self.SECRET)
+        bundle = receiver_auth.export_bundle(pairing)
+        store = Path(td) / 'receiver.json'
+        receiver_auth.import_bundle(bundle, store)
+        return pairing, bundle, store
+
+    def handshake(self, pairing, receiver, nonce=b'N'*16):
+        mode, auth, warning = ld36_auth.policy(
+            {'LD36_AUTH': 'required', 'LD36_PAIRING_FILE': str(pairing)})
+        auth.nonce = nonce
+        m = Mirror(0x2DBA4BA6, lambda: 0, authenticator=auth)
+        m.receive(self.PING); m.receive(self.SYNC)
+        challenge = m.receive(self.ACK)[0]
+        self.assertEqual(m.phase, 'auth')
+        return m, challenge
+
+    def test_bundle_to_streaming_loopback(self):
+        with tempfile.TemporaryDirectory() as td:
+            pairing, bundle, store = self.paired(td)
+            self.assertEqual(store.stat().st_mode & 0o777, 0o600)
+            receiver = receiver_auth.Receiver.from_store(store)
+            self.assertEqual(receiver.fingerprint, bundle['fingerprint'])
+            m, challenge = self.handshake(pairing, receiver)
+            self.assertEqual(m.receive(receiver.answer(challenge)), [])
+            self.assertTrue(m.authenticated)
+            m.receive(self.STAR)
+            self.assertEqual(m.phase, 'streaming')
+
+    def test_tampered_bundle_refused(self):
+        with tempfile.TemporaryDirectory() as td:
+            _pairing, bundle, _store = self.paired(td)
+            for key, value in (('secret', '00'*32), ('receiver_id', 'outra-tv'),
+                               ('fingerprint', '0'*16), ('format', 'x')):
+                bad = dict(bundle, **{key: value})
+                with self.assertRaises(receiver_auth.ReceiverAuthError):
+                    receiver_auth.validate_bundle(bad)
+
+    def test_wrong_receiver_and_replay_refused(self):
+        with tempfile.TemporaryDirectory() as td:
+            pairing, _bundle, store = self.paired(td)
+            receiver = receiver_auth.Receiver.from_store(store)
+            other = receiver_auth.Receiver('outra-tv', self.SECRET)
+            m, challenge = self.handshake(pairing, receiver)
+            with self.assertRaises(receiver_auth.ReceiverAuthError):
+                other.answer(challenge)      # nao queima a tentativa
+            answer = receiver.answer(challenge)
+            m.receive(answer)
+            m2, _challenge2 = self.handshake(pairing, receiver, nonce=b'M'*16)
+            with self.assertRaises(ProtocolError):
+                m2.receive(answer)           # replay em sessao nova
+            self.assertFalse(m2.authenticated)
+
+    def test_rotation_invalidates_old_bundle(self):
+        with tempfile.TemporaryDirectory() as td:
+            pairing, bundle, _store = self.paired(td)
+            ld36_auth.rotate(pairing)
+            receiver = receiver_auth.Receiver.from_bundle(bundle)
+            m, challenge = self.handshake(pairing, receiver)
+            with self.assertRaises(ProtocolError):
+                m.receive(receiver.answer(challenge))
+
+    def test_challenge_parser_strict(self):
+        good = struct.pack('<I4sII', 16+len(ld36_auth.DOMAIN)+16+7, b'AUTH', 7, 0) + \
+            ld36_auth.DOMAIN + b'N'*16 + b'ld36-tv'
+        self.assertEqual(receiver_auth.parse_challenge(good),
+                         (7, b'N'*16, 'ld36-tv'))
+        for bad in (b'', good[:-1], good.replace(b'AUTH', b'XXXX'),
+                    good.replace(ld36_auth.DOMAIN, b'X'*len(ld36_auth.DOMAIN))):
+            with self.assertRaises(receiver_auth.ReceiverAuthError):
+                receiver_auth.parse_challenge(bad)
+
 
 class LowLd36Test(unittest.TestCase):
     """B6-B9 (auditoria 16/12/2026, achados baixos do LD36)."""

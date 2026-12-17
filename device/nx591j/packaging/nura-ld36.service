@@ -10,6 +10,13 @@ Type=simple
 # socket /run/nura/ld36-live.sock (peercred: dev ou root, tres
 # comandos fixos). A captura de tela roda como dev (LD36_DESKTOP_UID).
 Environment=LD36_DESKTOP_UID=10000
+# A7: compat = receptor nao autenticado (adaptador atual sem AUTH),
+# com aviso no log. Quando o receptor suportar AUTH e estiver
+# pareado (auth.py pair + receiver_auth.py export/import), trocar
+# para required via drop-in; o padrao NAO vira required sozinho
+# porque quebraria o espelhamento com o adaptador atual.
+Environment=LD36_AUTH=compat
+Environment=LD36_PAIRING_FILE=/var/lib/nura/ld36-pairing.json
 ExecStart=/usr/bin/python3 -B /usr/share/nura/ld36/ld36_service.py
 # Se cair no meio de uma sessao, o filho restaura o gadget base no
 # finally; o servico volta para o botao nao ficar morto ate o reboot.
