@@ -144,6 +144,50 @@ conferir_espaco() {
 }
 conferir_espaco
 
+# UnitPath real do systemd (achado no Nubia em 17/12/2026): a build
+# do aparelho tem UnitPath apenas /run/nura/units, entao unidade
+# copiada para /etc/systemd/system nunca e encontrada ("Unit
+# nura-ld36.service does not exist", mesmo com daemon-reload).
+# Detecta o caminho que o systemd enxerga e instala as unidades
+# NURA tambem/primeiro nele, mantendo /etc/systemd/system para
+# builds padrao e persistencia. NURA_INSTALL_UNITPATH sobrescreve
+# a leitura (teste, como NURA_INSTALL_FREE_KB).
+UNIT_DESTINOS="/etc/systemd/system"
+UNIT_PRIMARIO="/etc/systemd/system"
+SYSTEMD_PRESENTE=0
+[ -d /run/systemd/system ] && SYSTEMD_PRESENTE=1
+detectar_unitpath() {
+    bruto="${NURA_INSTALL_UNITPATH:-}"
+    if [ -z "$bruto" ] && [ "$SYSTEMD_PRESENTE" = "1" ] && \
+       command -v systemctl >/dev/null 2>&1; then
+        bruto=$(systemctl show -p UnitPath --value 2>/dev/null || true)
+    fi
+    [ -n "$bruto" ] || return 0
+    SYSTEMD_PRESENTE=1
+    for dir in $bruto; do
+        case "$dir" in
+            /*) ;;
+            *) continue ;;
+        esac
+        case "$dir" in
+            *..*) continue ;;
+            /etc/systemd/system|/run/systemd/system|\
+            /usr/local/lib/systemd/system|/usr/lib/systemd/system|\
+            /lib/systemd/system)
+                continue ;;
+        esac
+        # Primeiro caminho nao padrao: e onde esta build enxerga
+        # as unidades. Instala nele primeiro e tambem no padrao.
+        UNIT_PRIMARIO="$dir"
+        UNIT_DESTINOS="$dir /etc/systemd/system"
+        say "systemd UnitPath customizado detectado: $bruto"
+        say "unidades NURA serao instaladas em: $UNIT_DESTINOS"
+        return 0
+    done
+    say "systemd UnitPath: $bruto (destino padrao /etc/systemd/system)"
+}
+detectar_unitpath
+
 # M10: dry-run nao exige root e nao escreve nada (nem o log).
 if [ "$DRY" = "1" ]; then
     say "=== dry-run: plano de instalacao ==="
@@ -159,10 +203,10 @@ if [ "$DRY" = "1" ]; then
     if [ -d "$SRC/v9/desktop/wake" ]; then
         run cp "$SRC/v9/desktop/wake/wake.py" "$DEST/desktop/wake/"
     fi
-    if [ -d /run/systemd/system ]; then
-        say "(dry-run) systemd: nura-shell.service + nura-wake.service em /etc/systemd/system (NAO habilitados)"
+    if [ "$SYSTEMD_PRESENTE" = "1" ]; then
+        say "(dry-run) systemd: nura-shell.service + nura-wake.service + nura-power-broker.service em $UNIT_DESTINOS (NAO habilitados)"
         if [ "$LD36_OK" = "1" ]; then
-            say "(dry-run) systemd: nura-ld36.service instalado e HABILITADO (botao Espelhar na TV persistente)"
+            say "(dry-run) systemd: nura-ld36.service em $UNIT_DESTINOS, daemon-reload e HABILITADO (botao Espelhar na TV persistente)"
         else
             say "(dry-run) systemd: nura-ld36 NAO instalado (fonte ausente)"
         fi
@@ -181,7 +225,7 @@ if [ "$DRY" = "1" ]; then
     run install -o root -g root -m 0755 "$SRC/packaging/nura-power" /usr/bin/nura-power
     run install -o root -g root -m 0755 "$SRC/packaging/nura-charge-control" /usr/bin/nura-charge-control
     run install -o root -g root -m 0440 "$SRC/packaging/nura-power-sudoers" /etc/sudoers.d/nura-power
-    say "(dry-run) broker de energia: unidade nura-power-broker instalada (NAO habilitada)"
+    say "(dry-run) broker de energia: unidade nura-power-broker instalada em $UNIT_DESTINOS (NAO habilitada)"
     run install -o root -g root -m 0644 "$SRC/packaging/nura-xauth.py" "$DEST/nura-xauth.py"
     run install -o root -g root -m 0755 "$SRC/packaging/nura-xorg" /usr/bin/nura-xorg
     say "(dry-run) Xorg A4: cookie de sessao em /run/nura/xauthority (0600 dev), wrapper /usr/bin/nura-xorg com -auth, sem -ac"
@@ -271,6 +315,18 @@ if [ -d "$DEST/src" ]; then
             cp -a "$f" "$BACKUP/" 2>/dev/null || true
         fi
     done
+    # Unidades no UnitPath customizado (ex.: /run/nura/units) tambem
+    # entram no backup, em subpasta para nao colidir com as de /etc.
+    if [ "$UNIT_PRIMARIO" != "/etc/systemd/system" ]; then
+        mkdir -p "$BACKUP/unitpath-custom"
+        for unidade in nura-shell.service nura-wake.service \
+                       nura-ld36.service nura-power-broker.service; do
+            if [ -f "$UNIT_PRIMARIO/$unidade" ]; then
+                cp -a "$UNIT_PRIMARIO/$unidade" \
+                    "$BACKUP/unitpath-custom/" 2>/dev/null || true
+            fi
+        done
+    fi
     chown -R dev:dev "$BACKUP" 2>/dev/null || true
     say "backup da instalacao anterior em $BACKUP"
 fi
@@ -305,14 +361,36 @@ chmod 0755 "$DEST/src/"*.py
 
 say "=== 4/5  instalando o servico ==="
 ENABLE_FALHOU=0
-if [ -d /run/systemd/system ]; then
+if [ "$SYSTEMD_PRESENTE" = "1" ]; then
     mkdir -p /etc/systemd/system
-    install -o root -g root -m 0644 "$SRC/packaging/nura-shell.service" /etc/systemd/system/nura-shell.service
-    install -o root -g root -m 0644 "$SRC/packaging/nura-wake.service" /etc/systemd/system/nura-wake.service
-    if [ "$LD36_OK" = "1" ]; then
-        install -o root -g root -m 0644 "$SRC/packaging/nura-ld36.service" /etc/systemd/system/nura-ld36.service
-    fi
-    install -o root -g root -m 0644 "$SRC/packaging/nura-power-broker.service" /etc/systemd/system/nura-power-broker.service
+    # Unidades em todos os destinos detectados: primeiro o caminho
+    # que o systemd desta build enxerga (UnitPath), depois o padrao
+    # /etc/systemd/system. Falha num destino registra e segue: nada
+    # de instalacao parcial silenciosa (PR #23).
+    for dir in $UNIT_DESTINOS; do
+        if ! mkdir -p "$dir"; then
+            ENABLE_FALHOU=1
+            say "AVISO: nao consegui criar $dir; unidades nao instaladas ali, o resto continua"
+            continue
+        fi
+        for unidade in nura-shell.service nura-wake.service \
+                       nura-power-broker.service; do
+            if ! install -o root -g root -m 0644 \
+                    "$SRC/packaging/$unidade" "$dir/$unidade"; then
+                ENABLE_FALHOU=1
+                say "AVISO: nao consegui instalar $unidade em $dir; o resto continua"
+            fi
+        done
+        if [ "$LD36_OK" = "1" ]; then
+            if ! install -o root -g root -m 0644 \
+                    "$SRC/packaging/nura-ld36.service" \
+                    "$dir/nura-ld36.service"; then
+                ENABLE_FALHOU=1
+                say "AVISO: nao consegui instalar nura-ld36.service em $dir; o resto continua"
+            fi
+        fi
+    done
+    say "systemd: unidades NURA instaladas em $UNIT_DESTINOS"
     # daemon-reload ANTES de qualquer enable/start de unidade recem-
     # copiada. Falha aqui ou no enable NAO aborta a instalacao
     # (17/12/2026: "Unit nura-ld36.service does not exist" matou o
@@ -325,6 +403,7 @@ if [ -d /run/systemd/system ]; then
     # espelhar continua exigindo o toque no botao.
     if [ "$LD36_OK" = "1" ]; then
         if systemctl enable nura-ld36.service || \
+           systemctl enable "$UNIT_PRIMARIO/nura-ld36.service" || \
            systemctl enable /etc/systemd/system/nura-ld36.service; then
             say "systemd: desktop NAO habilitado; nura-ld36 habilitado (botao persistente)"
         else
@@ -420,8 +499,23 @@ for bin in /bin/su /usr/bin/su; do
         FALHAS=1
     fi
 done
+if [ "$SYSTEMD_PRESENTE" = "1" ]; then
+    for dir in $UNIT_DESTINOS; do
+        for unidade in nura-shell.service nura-wake.service \
+                       nura-power-broker.service; do
+            if [ ! -e "$dir/$unidade" ]; then
+                say "FALTA: $dir/$unidade"
+                FALHAS=1
+            fi
+        done
+        if [ "$LD36_OK" = "1" ] && [ ! -e "$dir/nura-ld36.service" ]; then
+            say "FALTA: $dir/nura-ld36.service"
+            FALHAS=1
+        fi
+    done
+fi
 if [ "$ENABLE_FALHOU" = "1" ]; then
-    say "FALTA: habilitar nura-ld36.service (arquivos instalados; tente: systemctl daemon-reload && systemctl enable nura-ld36.service)"
+    say "FALTA: habilitar nura-ld36.service (destinos: $UNIT_DESTINOS; tente: systemctl daemon-reload && systemctl enable nura-ld36.service)"
     FALHAS=1
 fi
 if [ "$FALHAS" != "0" ]; then
