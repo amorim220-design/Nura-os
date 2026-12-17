@@ -968,7 +968,7 @@ def _chromium_env(environ, profile):
         import stat as _stat
         if _stat.S_ISSOCK(os.stat(pulse_socket).st_mode):
             env["PULSE_SERVER"] = "unix:" + pulse_socket
-    except OSError:
+    except (OSError, TypeError, ValueError):
         pass
     return env
 
