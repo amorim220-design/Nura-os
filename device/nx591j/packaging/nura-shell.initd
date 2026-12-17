@@ -1,9 +1,9 @@
 #!/sbin/openrc-run
-# NURA OS — NURA Shell (OpenRC) — alternativa ao systemd.
+# NurArm OS — NURA Shell (OpenRC) — alternativa ao systemd.
 # O NX591J usa systemd; este script existe para portability.
 
 name="nura-shell"
-description="NURA OS Desktop (shell nativo em paisagem)"
+description="NurArm OS Desktop (shell nativo em paisagem)"
 
 command="/usr/bin/python3"
 command_args="-B /usr/share/nura/src/nura_shell.py --boot-progress"

@@ -1,5 +1,5 @@
 [Unit]
-Description=NURA OS Desktop (shell nativo em paisagem)
+Description=NurArm OS Desktop (shell nativo em paisagem)
 Documentation=file:/usr/share/nura/docs/API-NURA.md
 After=local-fs.target systemd-udev-settle.service
 Before=getty@tty1.service
