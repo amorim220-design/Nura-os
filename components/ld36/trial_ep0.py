@@ -60,11 +60,17 @@ def _write_exact(fd, data, deadline):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise TimeoutError('EP0 write deadline')
-        if not select.select([], [fd], [], remaining)[0]:
-            raise TimeoutError('EP0 write deadline')
+        # Escrever primeiro: o ep0 do FunctionFS aceita descritores/
+        # strings antes do bind, mas o poll dele nao sinaliza POLLOUT
+        # nesse estado -- esperar writable antes do write trava ate o
+        # deadline sem nunca tentar (visto no NX591J, CANDN). So no
+        # EAGAIN esperamos, e com teto curto para retentar o write.
         try:
             n = os.write(fd, view)
-        except (BlockingIOError, InterruptedError):
+        except InterruptedError:
+            continue
+        except BlockingIOError:
+            select.select([], [fd], [], min(remaining, 0.05))
             continue
         if n <= 0:
             raise IOError('EP0 short write')

@@ -125,6 +125,19 @@ class RobustnessTest(unittest.TestCase):
             trial_ep0._write_exact(w, b'y', time.monotonic() + 0.2)
         os.close(r); os.close(w)
 
+    def test_ep0_write_nao_espera_writable_do_poll(self):
+        # FunctionFS ep0 aceita descritores antes do bind sem sinalizar
+        # POLLOUT: select nunca marca writable, mas write aceita.
+        r, w = os.pipe()
+        os.set_blocking(w, False)
+        with patch.object(trial_ep0.select, 'select',
+                               return_value=([], [], [])):
+            n = trial_ep0._write_exact(w, b'descritores',
+                                       time.monotonic() + 1)
+        self.assertEqual(n, 11)
+        self.assertEqual(os.read(r, 11), b'descritores')
+        os.close(r); os.close(w)
+
     def test_heartbeats_fragmented_coalesced_and_many(self):
         r, w = os.pipe()
         pending = Queue(512)
