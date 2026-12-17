@@ -34,8 +34,20 @@ from nura_ui import Painter, draw_wallpaper, draw_nura_wordmark  # noqa: E402
 from nura_window import App, Window  # noqa: E402
 
 DESK_W, DESK_H = 1920, 1080
-NEON_WALLPAPER = os.path.join(os.path.dirname(__file__), "..", "assets",
-                              "wallpaper", "neon-reference.png")
+def _wallpaper_path():
+    here = os.path.dirname(os.path.abspath(__file__))
+    for cand in (os.path.join(here, "..", "assets", "wallpaper",
+                              "neon-reference.png"),
+                 os.path.join(here, "..", "..", "assets", "wallpaper",
+                              "neon-reference.png"),
+                 "/usr/share/nura/assets/wallpaper/neon-reference.png"):
+        if os.path.isfile(cand):
+            return cand
+    return os.path.join(here, "..", "assets", "wallpaper",
+                        "neon-reference.png")
+
+
+NEON_WALLPAPER = _wallpaper_path()
 
 # --- import tolerante: os componentes podem ainda nao existir -------
 # Import tolerante logando a causa (M21): nao so ImportError -- um
@@ -546,8 +558,15 @@ class NuraShell(object):
 
     def paint_neon_wallpaper(self, ctx):
         try:
-            wallpaper = cairo.ImageSurface.create_from_png(NEON_WALLPAPER)
-        except (cairo.Error, OSError):
+            if os.path.isfile(NEON_WALLPAPER):
+                wallpaper = cairo.ImageSurface.create_from_png(NEON_WALLPAPER)
+            else:
+                import base64 as _b64
+                import io as _io
+                with open(NEON_WALLPAPER + ".b64", "rb") as fh:
+                    raw = _b64.b64decode(fh.read())
+                wallpaper = cairo.ImageSurface.create_from_png(_io.BytesIO(raw))
+        except (cairo.Error, OSError, ValueError):
             return False
         ctx.set_source_rgb(*self.theme.bg)
         ctx.paint()

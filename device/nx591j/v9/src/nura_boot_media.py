@@ -11,7 +11,18 @@ import cairo
 
 from nura_splash import Splash
 
-INTRO = Path("/usr/share/nura/assets/boot-intro")
+def _intro_dir():
+    here = Path(__file__).resolve().parent
+    for cand in (Path("/usr/share/nura/assets/splash"),
+                 Path("/usr/share/nura/assets/boot-intro"),
+                 here / ".." / ".." / "assets" / "splash",
+                 here / ".." / "assets" / "splash"):
+        if (cand / "clip.json").is_file():
+            return cand
+    return Path("/usr/share/nura/assets/splash")
+
+
+INTRO = _intro_dir()
 AUDIO_APPROVAL = Path("/var/lib/nura/boot-audio-approved")
 CARD = Path("/proc/asound/NX591J/id")
 
@@ -25,7 +36,7 @@ class IntroClip(Splash):
                 not 0 < duration <= 20 or not isinstance(fps, int) or not 1 <= fps <= 24 or
                 not isinstance(names, list) or len(names) != round(duration * fps) or
                 len(set(names)) != len(names) or
-                any(not isinstance(n, str) or not re.fullmatch(r"frame_[0-9]{4}\.png", n) for n in names)):
+                any(not isinstance(n, str) or not re.fullmatch(r"frame_[0-9]{4}\.png(\.b64)?", n) for n in names)):
             raise ValueError("Invalid intro manifest")
         paths = [directory / name for name in names]
         if any(not p.is_file() or p.is_symlink() for p in paths):
@@ -159,6 +170,17 @@ def start_audio(wav, approved=AUDIO_APPROVAL, card=CARD, executable="/usr/bin/ap
     if not Path(approved).is_file():
         print("[nura-media] audio pending hardware validation")
         return None
+    if not Path(wav).is_file() and Path(str(wav) + ".b64").is_file():
+        # Audio embutido em texto: decodifica uma vez para /tmp.
+        try:
+            import base64 as _b64
+            raw = _b64.b64decode(Path(str(wav) + ".b64").read_bytes())
+            tmp = Path("/tmp/nura-boot-audio.wav")
+            tmp.write_bytes(raw)
+            os.chmod(tmp, 0o600)
+            wav = tmp
+        except (OSError, ValueError):
+            pass
     if not Path(card).is_file() or not Path(wav).is_file() or not os.access(executable, os.X_OK):
         print("[nura-media] audio device unavailable")
         return None
@@ -189,7 +211,7 @@ def main():
     playing = [None]
     def audio():
         try:
-            playing[0] = start_audio("/usr/share/nura/assets/nura-boot-audio.wav")
+            playing[0] = start_audio(str(INTRO.parent / "nura-boot-audio.wav"))
         except OSError as exc:
             print("[nura-media] audio unavailable: %s" % exc)
     try:

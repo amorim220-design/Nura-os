@@ -26,8 +26,9 @@ PrivateTmp=true
 Environment=DISPLAY=:0
 Environment=XAUTHORITY=/run/nura/xauthority
 ExecStartPre=+/usr/bin/python3 /usr/share/nura/nura-xauth.py --path /run/nura/xauthority --owner dev
-ExecStart=/usr/bin/python3 -B /usr/share/nura/src/nura_shell.py
-ExecStartPre=/usr/bin/python3 -B /usr/share/nura/src/nura_splash.py --duration 3.2
+# Intro NurArm + barra de etapas reais dentro do shell
+# (--boot-progress); sem ExecStartPre de splash ficticio.
+ExecStart=/usr/bin/python3 -B /usr/share/nura/src/nura_shell.py --boot-progress
 Restart=on-failure
 RestartSec=3
 # se o shell cair 3 vezes, desliga o proprio auto-start (modo recuperacao)
