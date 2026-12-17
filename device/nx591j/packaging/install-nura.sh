@@ -96,6 +96,7 @@ for f in v9/src/nura_shell.py v9/src/nura_terminal.py v9/src/nura_recovery.py \
          packaging/nura-recovery packaging/nura-test \
          packaging/nura-brightness packaging/nura-brightness-sudoers \
          packaging/nura-update packaging/nura-update-sudoers \
+         packaging/nura-verify-update.py \
          packaging/nura-fix-su.sh packaging/nura-su.pam \
          packaging/power_broker.py packaging/nura-power \
          packaging/nura-charge-control packaging/nura-power-sudoers \
@@ -240,6 +241,8 @@ if [ "$DRY" = "1" ]; then
     run install -o root -g root -m 0755 "$SRC/packaging/nura-brightness" /usr/bin/nura-brightness
     run install -o root -g root -m 0440 "$SRC/packaging/nura-brightness-sudoers" /etc/sudoers.d/nura-brightness
     run install -o root -g root -m 0755 "$SRC/packaging/nura-update" /usr/bin/nura-update
+    run install -o root -g root -m 0755 "$SRC/packaging/nura-verify-update.py" /usr/bin/nura-verify-update
+    say "(dry-run) assinatura: chave publica de packaging/update-signing.pub pinada em $CONF/update-signing.pub SOMENTE se ainda nao houver uma; chave ja pinada NUNCA e sobrescrita pelo instalador"
     run install -o root -g root -m 0440 "$SRC/packaging/nura-update-sudoers" /etc/sudoers.d/nura-update
     run install -o root -g root -m 0644 "$SRC/packaging/power_broker.py" "$DEST/power_broker.py"
     run install -o root -g root -m 0644 "$SRC/packaging/ssh_rede_service.py" "$DEST/ssh_rede_service.py"
@@ -558,6 +561,24 @@ install -o root -g root -m 0755 "$SRC/packaging/nura-recovery" /usr/bin/nura-rec
 install -o root -g root -m 0755 "$SRC/packaging/nura-test" /usr/bin/nura-test
 install -o root -g root -m 0755 "$SRC/packaging/nura-brightness" /usr/bin/nura-brightness
 install -o root -g root -m 0755 "$SRC/packaging/nura-update" /usr/bin/nura-update
+install -o root -g root -m 0755 "$SRC/packaging/nura-verify-update.py" /usr/bin/nura-verify-update
+# Assinatura de atualizacao (etapa 2): pina a chave PUBLICA do dono
+# somente se ainda nao houver uma. Uma chave ja pinada nunca e
+# trocada pelo instalador (troca de chave e ato manual do dono,
+# como root); divergencia vira aviso alto, nao substituicao.
+if [ -f "$CONF/update-signing.pub" ]; then
+    if [ -f "$SRC/packaging/update-signing.pub" ] && \
+       ! cmp -s "$SRC/packaging/update-signing.pub" "$CONF/update-signing.pub"; then
+        say "AVISO: chave publica do pacote difere da pinada em $CONF/update-signing.pub; mantida a pinada"
+    else
+        say "assinatura: chave publica ja pinada em $CONF/update-signing.pub (preservada)"
+    fi
+elif [ -f "$SRC/packaging/update-signing.pub" ]; then
+    install -o root -g root -m 0644 "$SRC/packaging/update-signing.pub" "$CONF/update-signing.pub"
+    say "assinatura: chave publica pinada em $CONF/update-signing.pub"
+else
+    say "AVISO: sem packaging/update-signing.pub; nura-update recusara ate a chave publica ser provisionada (ou arquivo de transicao $CONF/allow-unsigned-update criado pelo dono)"
+fi
 # A2: broker de energia/carga + helpers estreitos (contrato do desktop).
 install -o root -g root -m 0644 "$SRC/packaging/power_broker.py" "$DEST/power_broker.py"
 install -o root -g root -m 0644 "$SRC/packaging/ssh_rede_service.py" "$DEST/ssh_rede_service.py"
@@ -605,7 +626,7 @@ FALHAS=0
 for f in "$DEST/src/nura_shell.py" "$DEST/src/nura_terminal.py" \
          /usr/bin/nura-assistant "$DEST/src/nura_assistant.py" \
          /usr/bin/nura-recovery /usr/bin/nura-test \
-         /usr/bin/nura-brightness /usr/bin/nura-update \
+         /usr/bin/nura-brightness /usr/bin/nura-update /usr/bin/nura-verify-update \
          /usr/bin/nura-power /usr/bin/nura-charge-control \
          "$DEST/power_broker.py" "$DEST/ssh_rede_service.py" \
          "$DEST/nura-xauth.py" /usr/bin/nura-xorg \

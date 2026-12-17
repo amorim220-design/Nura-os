@@ -1,6 +1,6 @@
 # Administração local do NurArm OS — desenho
 
-Estado: desenho + primeira etapa implementada (2026-12-16). Sem merge
+Estado: desenho + etapas 1 e 2 implementadas (2026-12-17). Sem merge
 automático de nada: cada etapa depende de validação no aparelho.
 
 ## 1. Diagnóstico (evidência, 2026-12-16, Nubia NX591J)
@@ -92,11 +92,29 @@ Limite honesto: SHA256SUMS dentro do próprio pacote prova
 consistência, não autenticidade — quem monta o staging monta os
 hashes. Por isso a etapa 2.
 
-**Etapa 2 — assinatura.** Publicar tarball de release assinado
-(minisign ou signify, chave pública pinada em `/etc/nura/` pelo
-instalador) e o wrapper passar a exigir assinatura válida antes do
-SHA. Aí o staging pode vir de qualquer transporte (link curto, USB,
-rede local) sem virar vetor.
+**Etapa 2 — assinatura (implementada).** Manifesto
+`docs/UPDATE-MANIFEST` assinado com Ed25519 (RFC 8032), amarrando
+versão inteira monotônica + SHA-256 do `docs/SHA256SUMS`; assinatura
+em `docs/UPDATE-MANIFEST.sig` (base64). O dono gera o par fora do
+repositório e do aparelho com `device/nx591j/tools/sign_update.py
+--genkey` (privada 0600, recusada dentro do repo; nunca versionada)
+e assina cada release com `--key ... --version N <raiz>` depois de
+regenerar o SHA256SUMS. A chave pública é pinada em
+`/etc/nura/update-signing.pub`: o instalador a instala de
+`packaging/update-signing.pub` somente se ainda não houver uma e
+nunca sobrescreve a já pinada (divergência vira aviso). Com chave
+pinada, o `nura-update` exige assinatura válida via
+`/usr/bin/nura-verify-update` (Python puro, só biblioteca padrão)
+antes do SHA, recusa versão menor que a última instalada
+(anti-rollback, registro em `/var/lib/nura/update/last-version`,
+gravado só após instalar) e o staging pode vir de qualquer
+transporte (link curto, USB, rede local) sem virar vetor. Sem chave
+pinada o wrapper recusa (fail closed), salvo o arquivo de transição
+`/etc/nura/allow-unsigned-update` criado pelo dono como root — com
+aviso alto a cada uso, para apagar assim que a chave for
+provisionada. Falta do dono: gerar o par, versionar só a pública em
+`packaging/update-signing.pub` (ou provisionar direto no aparelho)
+e validar no Nubia com staging assinado e adulterado.
 
 **Etapa 3 — corrigir PAM e dar senha ao dono.** Causa do `su`
 confirmada e correção no instalador (seção 1); falta validar no
