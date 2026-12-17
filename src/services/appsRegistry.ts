@@ -53,7 +53,7 @@ export const APPS_REGISTRY: Record<AppId, AppDefinition> = {
   },
   about: {
     id: 'about',
-    name: 'Sobre o NURA OS',
+    name: 'Sobre o NurArm OS',
     shortName: 'Sobre NURA',
     description: 'Especificações do protótipo e arquitetura postmarketOS',
     pinned: false,
