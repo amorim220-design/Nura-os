@@ -45,7 +45,7 @@ check("frame b64 decodifica PNG",
       _b64.b64decode(open(os.path.join(splash, meta["frames"][0]), "rb").read())[:8]
       == b"\x89PNG\r\n\x1a\n")
 
-wall = os.path.join(ROOT, "assets", "wallpaper", "neon-reference.png.b64")
+wall = os.path.join(ROOT, "assets", "wallpaper", "nurarm-wallpaper.png.b64")
 check("wallpaper NurArm presente", os.path.isfile(wall)
       and _b64.b64decode(open(wall, "rb").read())[:8] == b"\x89PNG\r\n\x1a\n")
 

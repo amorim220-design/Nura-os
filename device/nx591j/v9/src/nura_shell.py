@@ -50,19 +50,23 @@ def _muse_avatar_path():
 
 MUSE_AVATAR = _muse_avatar_path()
 def _wallpaper_path():
+    # NurArm e o padrao; neon-reference e legado. Aceita .png e
+    # .png.b64 (asset do repo): sem checar o .b64, a busca caia no
+    # caminho inexistente e um PNG antigo instalado vencia (17/12).
     here = os.path.dirname(os.path.abspath(__file__))
-    for cand in (os.path.join(here, "..", "assets", "wallpaper",
-                              "neon-reference.png"),
-                 os.path.join(here, "..", "..", "assets", "wallpaper",
-                              "neon-reference.png"),
-                 "/usr/share/nura/assets/wallpaper/neon-reference.png"):
-        if os.path.isfile(cand):
-            return cand
-    return os.path.join(here, "..", "assets", "wallpaper",
-                        "neon-reference.png")
+    bases = (os.path.join(here, "..", "assets", "wallpaper"),
+             os.path.join(here, "..", "..", "assets", "wallpaper"),
+             "/usr/share/nura/assets/wallpaper")
+    for nome in ("nurarm-wallpaper.png", "neon-reference.png"):
+        for base in bases:
+            cand = os.path.join(base, nome)
+            if os.path.isfile(cand) or os.path.isfile(cand + ".b64"):
+                return cand
+    return os.path.join(bases[1], "nurarm-wallpaper.png")
 
 
 NEON_WALLPAPER = _wallpaper_path()
+WALLPAPER = NEON_WALLPAPER
 
 # --- import tolerante: os componentes podem ainda nao existir -------
 # Import tolerante logando a causa (M21): nao so ImportError -- um
