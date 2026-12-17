@@ -85,6 +85,42 @@ class Dongle(unittest.TestCase):
             self.assertRaises(ProtocolError, self.fresh('ack').receive, raw)
         self.assertRaises(ProtocolError, self.fresh('star').receive, STAR[:20]+bytes(12))
 
+    def test_streaming_tolerates_idempotent_duplicates(self):
+        # Physical receiver 17/12/2026: reached streaming, TV blinked,
+        # then an unexpected packet closed the session. STAR and
+        # MSG_SYNC ack repeats with identical content are tolerated.
+        m = self.fresh('streaming')
+        self.assertEqual(m.receive(STAR), [])
+        self.assertEqual(m.receive(ACK), [])
+        self.assertEqual(m.duplicates, 2)
+        self.assertEqual(m.phase, 'streaming')
+        self.assertEqual(m.receive(PING), [PING])
+        self.assertEqual(m.video(CONFIG, 1)[32:], CONFIG)
+
+    def test_streaming_rejects_renegotiation_and_unknown(self):
+        # STAR with a different mode is renegotiation, not a duplicate.
+        other = STAR[:20] + hexbytes("8007 3804 00127a00 1e00 0000")
+        m = self.fresh('streaming')
+        with self.assertRaises(ProtocolError) as ctx:
+            m.receive(other)
+        self.assertIn('channel=RRIM', str(ctx.exception))
+        self.assertIn('size=32', str(ctx.exception))
+        self.assertEqual(m.phase, 'closed')
+        # Unknown channel closes and identifies itself in the error.
+        m = self.fresh('streaming')
+        unknown = hexbytes("10000000 58585858 3412a5a5 00000000")
+        with self.assertRaises(ProtocolError) as ctx:
+            m.receive(unknown)
+        self.assertIn('channel=XXXX', str(ctx.exception))
+        self.assertIn('size=16', str(ctx.exception))
+        self.assertIn('head=1000000058585858', str(ctx.exception))
+        self.assertEqual(m.phase, 'closed')
+        # Invalid _PPA in streaming is not a tolerated duplicate.
+        m = self.fresh('streaming')
+        with self.assertRaises(ProtocolError):
+            m.receive(ACK[:16] + bytes(8))
+        self.assertEqual(m.phase, 'closed')
+
     def test_nal_order(self):
         for bad in (b'', IDR, PFRAME, CONFIG[6:], CONFIG+PFRAME, CONFIG[:4]+CONFIG,
                     CONFIG+bytes(MAX_PACKET), CONFIG+b'\0\0\1'):
