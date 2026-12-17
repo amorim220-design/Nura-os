@@ -81,8 +81,9 @@ def send(session, tx, rx):
     # Sessao persistente (botao do desktop): sem teto de quadros nem
     # alarme total; quem encerra e o servico, via SIGTERM no pai.
     continuous = os.environ.get('LD36_CONTINUOUS') == '1'
-    if not continuous:
-        signal.alarm(46)
+    # Continuo: desarma qualquer alarme herdado do handshake; o
+    # servico encerra via SIGTERM. Limitado: teto proprio de 46 s.
+    signal.alarm(0 if continuous else 46)
     pending = Queue(8)
     threading.Thread(target=heartbeats, args=(os.dup(rx), pending), daemon=True).start()
     display = os.environ.get('LD36_DISPLAY', ':0')

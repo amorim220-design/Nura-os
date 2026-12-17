@@ -60,11 +60,17 @@ def _write_exact(fd, data, deadline):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise TimeoutError('EP0 write deadline')
-        if not select.select([], [fd], [], remaining)[0]:
-            raise TimeoutError('EP0 write deadline')
+        # Escrever primeiro: o ep0 do FunctionFS aceita descritores/
+        # strings antes do bind, mas o poll dele nao sinaliza POLLOUT
+        # nesse estado -- esperar writable antes do write trava ate o
+        # deadline sem nunca tentar (visto no NX591J, CANDN). So no
+        # EAGAIN esperamos, e com teto curto para retentar o write.
         try:
             n = os.write(fd, view)
-        except (BlockingIOError, InterruptedError):
+        except InterruptedError:
+            continue
+        except BlockingIOError:
+            select.select([], [fd], [], min(remaining, 0.05))
             continue
         if n <= 0:
             raise IOError('EP0 short write')
@@ -160,10 +166,15 @@ def build():
                        check=True, timeout=10)
         mounted = True
         fd = os.open(mount / 'ep0', os.O_RDWR | os.O_NONBLOCK)
-        deadline = time.monotonic() + 5
-        for packet in (descriptors(),
-                       bytes.fromhex('02000000 10000000 00000000 00000000')):
-            _write_exact(fd, packet, deadline)
+        # Ordem do FunctionFS: descritores e strings no ep0 antes de
+        # ligar a funcao na configuracao e de bind no UDC (run()).
+        # Deadline por pacote e log de progresso: se o ep0 travar no
+        # aparelho, o log diz em qual pacote parou.
+        for name, packet in (('descriptors', descriptors()),
+                             ('strings', bytes.fromhex(
+                                 '02000000 10000000 00000000 00000000'))):
+            _write_exact(fd, packet, time.monotonic() + 5)
+            print('ep0', name, 'ok', flush=True)
         link.symlink_to(fn)
         return fd
     except BaseException:
@@ -346,6 +357,13 @@ def mirror(lab, fd):
             print('phase', session.session.phase, flush=True)
             if session.session.mode:
                 print('mode', session.session.mode, flush=True)
+                # Handshake concluido: o alarme de inatividade de 4 s
+                # nao pode matar o streaming saudavel (imagem apareceu
+                # por segundos e caiu com bulk deadline). Quem
+                # supervisiona o continuo e o servico/SIGTERM; o
+                # ensaio limitado arma o proprio teto (46 s screen,
+                # 4 s bars) dentro do send.
+                signal.alarm(0)
                 if os.environ.get('LD36_SCREEN') == '1':
                     import screen_link
                     screen_link.send(session, tx, rx)
@@ -377,14 +395,17 @@ def run(live):
     try:
         fd = build()
         print('ready', flush=True)
-        if live and os.environ.get('LD36_NO_TIMER') != '1':
-            # Ensaio de laboratorio: exige temporizador externo de
-            # restauracao. No servico persistente (LD36_NO_TIMER=1)
-            # quem supervisiona e o ld36_service + systemd, e o
-            # finally abaixo restaura o gadget em qualquer saida.
-            subprocess.run(['systemctl', 'is-active', '--quiet',
-                            'nura-ep0-back' + os.environ['LD36_RUN'] + '.timer'],
-                           check=True, timeout=5)
+        if live:
+            if os.environ.get('LD36_NO_TIMER') != '1':
+                # Ensaio de laboratorio: exige temporizador externo de
+                # restauracao. No servico persistente (LD36_NO_TIMER=1)
+                # quem supervisiona e o ld36_service + systemd, e o
+                # finally abaixo restaura o gadget em qualquer saida.
+                # So a exigencia do timer e condicional: o bind do UDC
+                # e a negociacao acontecem nos dois modos.
+                subprocess.run(['systemctl', 'is-active', '--quiet',
+                                'nura-ep0-back' + os.environ['LD36_RUN'] + '.timer'],
+                               check=True, timeout=5)
             base.write_text('\n')
             time.sleep(0.45)
             udc.write_text(controller)

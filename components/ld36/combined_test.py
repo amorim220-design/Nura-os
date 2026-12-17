@@ -125,6 +125,53 @@ class RobustnessTest(unittest.TestCase):
             trial_ep0._write_exact(w, b'y', time.monotonic() + 0.2)
         os.close(r); os.close(w)
 
+    def test_ep0_write_nao_espera_writable_do_poll(self):
+        # FunctionFS ep0 aceita descritores antes do bind sem sinalizar
+        # POLLOUT: select nunca marca writable, mas write aceita.
+        r, w = os.pipe()
+        os.set_blocking(w, False)
+        with patch.object(trial_ep0.select, 'select',
+                               return_value=([], [], [])):
+            n = trial_ep0._write_exact(w, b'descritores',
+                                       time.monotonic() + 1)
+        self.assertEqual(n, 11)
+        self.assertEqual(os.read(r, 11), b'descritores')
+        os.close(r); os.close(w)
+
+    def test_streaming_continuo_desarma_alarme_do_handshake(self):
+        # Fisico 17/12/2026: imagem na TV por segundos e bulk deadline
+        # do alarme de handshake (4 s) matando streaming saudavel.
+        # Continuo desarma; limitado arma o teto proprio de 46 s.
+        session = Mock()
+        session.session.mode.width = 1280
+        session.session.mode.height = 720
+        account = Mock(pw_uid=10000, pw_gid=10000, pw_dir='/home/dev')
+        old = signal.signal(signal.SIGALRM,
+                            lambda *_: (_ for _ in ()).throw(
+                                TimeoutError('bulk deadline')))
+        try:
+            with patch.object(screen_link.pwd, 'getpwuid',
+                              return_value=account), \
+                 patch.dict(os.environ, {'LD36_DESKTOP_UID': '10000',
+                                         'LD36_CONTINUOUS': '1',
+                                         'LD36_DISPLAY': 'invalido'}):
+                signal.setitimer(signal.ITIMER_REAL, 0.2)
+                with self.assertRaises(ValueError):
+                    screen_link.send(session, 1, 2)
+                self.assertEqual(signal.getitimer(signal.ITIMER_REAL)[0], 0)
+                time.sleep(0.3)  # alarme herdado nao dispara
+            with patch.object(screen_link.pwd, 'getpwuid',
+                              return_value=account), \
+                 patch.dict(os.environ, {'LD36_DESKTOP_UID': '10000',
+                                         'LD36_DISPLAY': 'invalido'}):
+                os.environ.pop('LD36_CONTINUOUS', None)
+                with self.assertRaises(ValueError):
+                    screen_link.send(session, 1, 2)
+                self.assertGreater(signal.getitimer(signal.ITIMER_REAL)[0], 40)
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, old)
+
     def test_heartbeats_fragmented_coalesced_and_many(self):
         r, w = os.pipe()
         pending = Queue(512)
@@ -332,6 +379,36 @@ class RobustnessTest(unittest.TestCase):
             self.assertFalse(cfg.exists())
             self.assertFalse(fn.exists())
             self.assertFalse(mount.exists())
+
+    def test_live_no_timer_still_binds_and_negotiates(self):
+        # Regressao 17/12/2026: o servico persistente define
+        # LD36_NO_TIMER=1 e o bind do UDC nunca acontecia, entao a
+        # TV nao espelhava. So o timer externo e condicional.
+        order = []
+        base, udc = Mock(), Mock()
+        base.write_text.side_effect = lambda v: order.append(('base', v))
+        udc.write_text.side_effect = lambda v: order.append(('udc', v))
+        g, mount = Mock(), Mock()
+        g.exists.return_value = mount.exists.return_value = False
+        with patch.dict(os.environ, {'LD36_NO_TIMER': '1'}), \
+             patch.multiple(trial_ep0, base=base, udc=udc, g=g, mount=mount), \
+             patch.object(trial_ep0, 'bound',
+                          return_value=trial_ep0.controller), \
+             patch.object(trial_ep0, 'build', return_value=123), \
+             patch.object(trial_ep0, 'negotiate',
+                          side_effect=lambda fd: order.append(('neg', fd))), \
+             patch.object(trial_ep0, 'mirror',
+                          side_effect=lambda s, fd: order.append(('mir', fd))), \
+             patch.object(trial_ep0, '_restore_udc'), \
+             patch.object(trial_ep0, 'cleanup'), \
+             patch.object(trial_ep0.os, 'close'), \
+             patch.object(trial_ep0.subprocess, 'run') as timer_check, \
+             patch.object(trial_ep0.time, 'sleep'):
+            trial_ep0.run(True)
+        timer_check.assert_not_called()
+        self.assertEqual(order, [('base', '\n'),
+                                 ('udc', trial_ep0.controller),
+                                 ('neg', 123), ('mir', 123)])
 
 
 class PerformanceTest(unittest.TestCase):

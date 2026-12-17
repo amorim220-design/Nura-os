@@ -1,12 +1,21 @@
 """NURA LD36 Mirror v2. Pure packet handling, no device or network access.
 
 Session phases: ping -> sync -> ack -> [auth] -> star -> streaming.
-After STAR (streaming) the only receiver message defined by the wire
+After STAR (streaming) the receiver message defined by the wire
 format is the 4-byte zero PING heartbeat, answered with the same 4
-bytes. There is no renegotiation or control channel after STAR: any
-other packet in streaming is a ProtocolError and closes the session
-(B7). Every ProtocolError closes the session; create a new Mirror for
-a new attachment instead of reusing a failed one.
+bytes. The physical receiver may repeat the STAR request or the
+MSG_SYNC ack after streaming starts (observed 17/12/2026: session
+reached streaming, TV blinked, then an unexpected packet closed it);
+exact idempotent duplicates of those two packets are tolerated and
+counted in ``duplicates``. The receiver also sends a 20-byte EVIL
+(LIVE, channels are reversed) liveness packet in streaming
+(observed 17/12/2026); it only refreshes liveness, no reply is
+defined for it. There is still no renegotiation: a STAR
+with a different mode, or any other packet in streaming, is a
+ProtocolError and closes the session (B7). The error names the
+channel, size and first bytes so the next physical log identifies
+the packet. Every ProtocolError closes the session; create a new
+Mirror for a new attachment instead of reusing a failed one.
 """
 import re
 import secrets
@@ -66,6 +75,7 @@ class Mirror:
         self.authenticated = authenticator is None
         self.phase = "ping"
         self.mode = None
+        self.duplicates = 0  # tolerated STAR/MSG_SYNC repeats in streaming
         self.last_rx = clock()
         self.video_phase = "sps"
 
@@ -112,6 +122,30 @@ class Mirror:
             return [self._sync_control()]
         return []
 
+    def _msg_sync_ack_ok(self, raw, size):
+        if size < 22:
+            return False
+        n, length, msg = struct.unpack_from("<IBB", raw, 16)
+        # Kit ACK counts type + payload; observed MSG_SYNC counts payload.
+        return n == size - 20 and length in (n - 1, n - 2) and msg == 0x81
+
+    def _star_mode(self, raw, size):
+        """Normalized Mode from a STAR packet, or None if not STAR."""
+        if size != 32 or raw[16:20] != b"RATS":
+            return None
+        w, h, bitrate, fps, _ = struct.unpack_from("<HHIHH", raw, 20)
+        if (w, h, bitrate) == (65535, 65535, 0xffffffff):
+            w, h, bitrate = 1280, 720, 8_000_000
+        if fps in (0, 65535):
+            fps = 30
+        return Mode(w, h, bitrate, fps)
+
+    def _unexpected(self, raw, channel, size):
+        head = raw[:16].hex()
+        name = "".join(chr(c) if 32 <= c < 127 else "." for c in channel)
+        self._fail("unexpected packet during %s channel=%s size=%d head=%s"
+                   % (self.phase, name, size, head))
+
     def receive(self, raw):
         """Consume exactly one complete packet.
 
@@ -140,9 +174,7 @@ class Mirror:
             self.phase, self.retry_at, self.attempts = "ack", now + 1, 1
             out = [reply, self._sync_control()]
         elif self.phase == "ack" and channel == b"_PPA" and size >= 22:
-            n, length, msg = struct.unpack_from("<IBB", raw, 16)
-            # Kit ACK counts type + payload; observed MSG_SYNC counts payload.
-            if n != size - 20 or length not in (n - 1, n - 2) or msg != 0x81:
+            if not self._msg_sync_ack_ok(raw, size):
                 self._fail("invalid MSG_SYNC ack")
             if self.authenticator is not None:
                 self.phase = "auth"
@@ -160,22 +192,38 @@ class Mirror:
                 raise ProtocolError(str(exc)) from exc
             self.authenticated = True
             self.phase, out = "star", []
-        elif self.phase == "star" and channel == b"RRIM" and size == 32 and raw[16:20] == b"RATS":
-            w, h, bitrate, fps, _ = struct.unpack_from("<HHIHH", raw, 20)
-            if (w, h, bitrate) == (65535, 65535, 0xffffffff):
-                w, h, bitrate = 1280, 720, 8_000_000
-            if fps in (0, 65535):
-                fps = 30
+        elif self.phase == "star" and channel == b"RRIM" \
+                and self._star_mode(raw, size) is not None:
+            mode = self._star_mode(raw, size)
+            w, h, bitrate, fps = mode
             # Local admission limits, not claims about the hardware encoder.
             if not (0 < w <= 1920 and 0 < h <= 1920 and w*h <= 1920*1080
                     and 0 < bitrate <= 40_000_000 and fps <= 60):
                 self._fail("unsupported STAR profile")
             reply = struct.pack("<4sHHIHHIIBBHI", b"RATS", w, h, bitrate,
                                 1920, 1080, 0, 0, 0, 2, 16, 48000)
-            self.mode, self.phase = Mode(w, h, bitrate, fps), "streaming"
+            self.mode, self.phase = mode, "streaming"
             out = [self._packet(b"RRIM", reply)]
+        elif self.phase == "streaming" and channel == b"RRIM" \
+                and self._star_mode(raw, size) == self.mode:
+            # Idempotent STAR repeat (same normalized mode): the
+            # receiver may resend it after streaming starts. No
+            # renegotiation, no reply, session stays open.
+            self.duplicates += 1
+            out = []
+        elif self.phase == "streaming" and channel == b"_PPA" \
+                and self._msg_sync_ack_ok(raw, size):
+            # Idempotent MSG_SYNC ack repeat after streaming starts.
+            self.duplicates += 1
+            out = []
+        elif self.phase == "streaming" and channel == b"EVIL" \
+                and size == 20:
+            # LIVE liveness from the physical receiver (header + 4
+            # payload bytes, observed 17/12/2026). No reply defined;
+            # last_rx refresh below is the whole handling.
+            out = []
         else:
-            self._fail("unexpected packet during " + self.phase)
+            self._unexpected(raw, channel, size)
         self.last_rx = now
         return out
 
