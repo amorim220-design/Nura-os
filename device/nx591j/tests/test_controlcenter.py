@@ -455,7 +455,7 @@ def test_detection_real():
     print("\n=== deteccao de disponibilidade (comparada ao sistema real) ===")
     controls = build_controls(cc.SysInfo() if cc.SysInfo else None)
     mapa = by_name(controls)
-    check("10 controles construidos", len(controls) == 10, repr(len(controls)))
+    check("11 controles construidos", len(controls) == 11, repr(len(controls)))
 
     for nome, func in EXPECT.items():
         ctrl = mapa.get(nome)
@@ -690,7 +690,8 @@ def test_estrutura_dos_controles():
 
     nomes = [c.name for c in controls]
     for nome in ("Wi-Fi", "Bluetooth", "Brilho", "Volume", "Bateria",
-                 "Energia", "Espelhar na TV", "TV + som", "Orientacao", "Sistema"):
+                 "Energia", "Espelhar na TV", "TV + som", "SSH rede local",
+                 "Orientacao", "Sistema"):
         check("controle %s presente" % nome, nome in nomes, repr(nomes))
 
     orient = by_name(controls)["Orientacao"]

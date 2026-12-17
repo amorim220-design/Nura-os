@@ -1,0 +1,31 @@
+[Unit]
+Description=NurArm OS SSH rede local (toggle do Control Center)
+Documentation=file:/usr/share/nura/docs/SSH-REDE-LOCAL.md
+After=local-fs.target network.target
+
+[Service]
+Type=simple
+# Sem root de proposito: o servico e o sshd filho rodam como dev,
+# escutando so no IPv4 da wlan0, porta 2222, so chave publica.
+# Nasce desligado: habilitar a unidade nao abre porta; quem liga e
+# o toggle "SSH rede local" do Control Center (socket abaixo).
+User=dev
+Group=dev
+Environment=NURA_SSH_REDE_DESKTOP_UID=10000
+RuntimeDirectory=nura/ssh-rede
+RuntimeDirectoryMode=0750
+# '+' = root so para garantir o diretorio de privilege separation
+# do sshd (/run e tmpfs); o servico em si roda como dev.
+ExecStartPre=+/bin/mkdir -p /run/sshd /var/empty
+ExecStart=/usr/bin/python3 -B /usr/share/nura/ssh_rede_service.py
+Restart=on-failure
+RestartSec=2
+KillSignal=SIGTERM
+TimeoutStopSec=10
+ProtectSystem=full
+PrivateTmp=true
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

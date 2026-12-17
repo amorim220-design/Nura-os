@@ -14,13 +14,16 @@
 #   4. instala a unidade systemd (ou o script OpenRC), mais
 #      nura-recovery, nura-test e o helper de brilho + sudoers
 #      (nos dois inits: M11)
-#   5. instala a config Xorg glamor+toque INERTE em
+#   5. instala e habilita nura-ssh-rede (toggle SSH rede local do
+#      Control Center; o sshd nasce DESLIGADO, so sobe no toggle,
+#      como dev, so no IP da wlan0 -- habilitar nao abre porta)
+#   6. instala a config Xorg glamor+toque INERTE em
 #      /usr/share/nura/xorg/ + drivers evdev/modesetting listados,
 #      SEM habilitar (glamor nao entra persistente sem validacao
 #      fisica; ver packaging/nura-xorg-glamor.conf)
-#   6. NAO habilita no boot (isso e um passo separado, autorizado
-#      a parte)
-#   7. registra tudo em /var/log/nura-install.log
+#   7. NAO habilita o desktop no boot (isso e um passo separado,
+#      autorizado a parte)
+#   8. registra tudo em /var/log/nura-install.log
 #
 # O que NAO faz:
 #   - nao mexe no bootloader, no initramfs, no kernel nem em particoes
@@ -101,6 +104,8 @@ for f in v9/src/nura_shell.py v9/src/nura_terminal.py v9/src/nura_recovery.py \
          packaging/nura-ld36.service packaging/nura-ld36.initd \
          packaging/nura-tv-audio.service packaging/nura-tv-audio.initd \
          packaging/tv-audio.conf.exemplo \
+         packaging/ssh_rede_service.py \
+         packaging/nura-ssh-rede.service packaging/nura-ssh-rede.initd \
          packaging/nura-shell.initd packaging/nura-xauth.py packaging/nura-xorg \
          packaging/nura-xorg-glamor.conf; do
     if [ ! -f "$SRC/$f" ]; then
@@ -202,6 +207,7 @@ if [ "$DRY" = "1" ]; then
     run apk add --no-cache python3 py3-cairo
     run apk add --no-cache xf86-input-evdev xf86-video-modesetting
     say "(dry-run) TV + som: apk add --no-cache pulseaudio bluez bluez-systemd bluez-alsa bluez-alsa-systemd bluez-alsa-utils alsa-utils alsa-utils-systemd alsa-plugins-pulse (falha = aviso, video segue)"
+    say "(dry-run) SSH rede local: apk add --no-cache openssh se nao houver sshd/sshd.pam (falha = aviso, toggle mostra bloqueado)"
     run mkdir -p "$DEST" "$CONF" "$STATE/backup"
     say "(dry-run) backup da instalacao anterior em $STATE/backup (se houver)"
     run cp -r "$SRC/v9/src" "$DEST/"
@@ -221,8 +227,10 @@ if [ "$DRY" = "1" ]; then
         else
             say "(dry-run) systemd: nura-ld36/nura-tv-audio NAO instalados (fonte ausente)"
         fi
+        say "(dry-run) systemd: nura-ssh-rede.service em $UNIT_DESTINOS e HABILITADO (toggle SSH rede local; sshd DESLIGADO ate o toggle, como dev, so wlan0:2222)"
     else
         say "(dry-run) OpenRC: nura-shell em /etc/init.d (NAO habilitado); nura-ld36 e nura-tv-audio no runlevel default se a fonte estiver presente"
+        say "(dry-run) OpenRC: nura-ssh-rede no runlevel default (sshd DESLIGADO ate o toggle)"
     fi
     run install -o root -g root -m 0755 "$SRC/packaging/nura-assistant" /usr/bin/nura-assistant
     say "(dry-run) assistente: exemplo de config em $CONF/assistant.json.exemplo (chave real fica em ~/.config/nura/assistant.json 0600, fora do repo)"
@@ -234,6 +242,8 @@ if [ "$DRY" = "1" ]; then
     run install -o root -g root -m 0755 "$SRC/packaging/nura-update" /usr/bin/nura-update
     run install -o root -g root -m 0440 "$SRC/packaging/nura-update-sudoers" /etc/sudoers.d/nura-update
     run install -o root -g root -m 0644 "$SRC/packaging/power_broker.py" "$DEST/power_broker.py"
+    run install -o root -g root -m 0644 "$SRC/packaging/ssh_rede_service.py" "$DEST/ssh_rede_service.py"
+    say "(dry-run) SSH rede local: estado em $STATE/ssh-rede (0700 dev, chave de host propria); ~/.ssh/authorized_keys NUNCA criado nem sobrescrito"
     run install -o root -g root -m 0755 "$SRC/packaging/nura-power" /usr/bin/nura-power
     run install -o root -g root -m 0755 "$SRC/packaging/nura-charge-control" /usr/bin/nura-charge-control
     run install -o root -g root -m 0440 "$SRC/packaging/nura-power-sudoers" /etc/sudoers.d/nura-power
@@ -313,6 +323,19 @@ else
     say "AVISO: nao consegui instalar pacotes TV + som (offline ou repo); espelhamento de video segue, som indisponivel ate os pacotes existirem"
 fi
 
+# SSH rede local: precisa de um sshd (o de fabrica ja existe no
+# Nubia, sshd.pam). Falha (offline) nao derruba nada: o toggle
+# mostra bloqueado/sem-sshd ate o pacote existir.
+SSH_REDE_PKG_OK=1
+if [ -x /usr/sbin/sshd ] || [ -x /usr/sbin/sshd.pam ]; then
+    say "sshd ja presente; apk pulado (SSH rede local)"
+elif apk add --no-cache openssh; then
+    say "pacote instalado: openssh (SSH rede local)"
+else
+    SSH_REDE_PKG_OK=0
+    say "AVISO: nao consegui instalar openssh (offline ou repo); toggle SSH rede local fica bloqueado ate o sshd existir"
+fi
+
 say "=== 3/5  copiando o codigo ==="
 mkdir -p "$DEST" "$CONF" "$STATE/backup"
 # C1: o servico roda como dev (nunca root). Estado gravavel so por ele;
@@ -323,6 +346,13 @@ getent group dev >/dev/null 2>&1 || addgroup -S dev
 id dev >/dev/null 2>&1 || adduser -S -D -H -G dev dev
 chown dev:dev "$STATE" "$STATE/backup"
 chmod 0750 "$STATE" "$STATE/backup"
+# SSH rede local: chave de host + config gerada vivem aqui, so dev.
+mkdir -p "$STATE/ssh-rede"
+chown dev:dev "$STATE/ssh-rede"
+chmod 0700 "$STATE/ssh-rede"
+# Diretorio de privilege separation do sshd filho (sem ele o sshd
+# morre na largada; o caminho e compile-time e varia por build).
+mkdir -p /var/empty /run/sshd
 chown root:dev "$CONF"
 chmod 0750 "$CONF"
 # grupos minimos do shell: video (fb0), input (toque), audio (amixer)
@@ -347,6 +377,7 @@ if [ -d "$DEST/src" ]; then
              /etc/systemd/system/nura-wake.service \
              /etc/systemd/system/nura-ld36.service /etc/init.d/nura-ld36 \
              /etc/systemd/system/nura-tv-audio.service /etc/init.d/nura-tv-audio \
+             /etc/systemd/system/nura-ssh-rede.service /etc/init.d/nura-ssh-rede \
              /etc/init.d/nura-shell \
              /etc/sudoers.d/nura-brightness \
              /usr/bin/nura-update /etc/sudoers.d/nura-update \
@@ -365,7 +396,7 @@ if [ -d "$DEST/src" ]; then
     if [ "$UNIT_PRIMARIO" != "/etc/systemd/system" ]; then
         mkdir -p "$BACKUP/unitpath-custom"
         for unidade in nura-shell.service nura-wake.service \
-                       nura-ld36.service nura-tv-audio.service nura-power-broker.service; do
+                       nura-ld36.service nura-tv-audio.service nura-ssh-rede.service nura-power-broker.service; do
             if [ -f "$UNIT_PRIMARIO/$unidade" ]; then
                 cp -a "$UNIT_PRIMARIO/$unidade" \
                     "$BACKUP/unitpath-custom/" 2>/dev/null || true
@@ -439,6 +470,12 @@ if [ "$SYSTEMD_PRESENTE" = "1" ]; then
                 fi
             done
         fi
+        if ! install -o root -g root -m 0644 \
+                "$SRC/packaging/nura-ssh-rede.service" \
+                "$dir/nura-ssh-rede.service"; then
+            ENABLE_FALHOU=1
+            say "AVISO: nao consegui instalar nura-ssh-rede.service em $dir; o resto continua"
+        fi
     done
     say "systemd: unidades NURA instaladas em $UNIT_DESTINOS"
     # daemon-reload ANTES de qualquer enable/start de unidade recem-
@@ -478,6 +515,16 @@ if [ "$SYSTEMD_PRESENTE" = "1" ]; then
     else
         say "systemd: desktop NAO habilitado; nura-ld36/nura-tv-audio NAO instalados (fonte ausente)"
     fi
+    # SSH rede local: habilitar a unidade NAO abre porta (o sshd so
+    # sobe no toggle do Control Center, como dev, so na wlan0).
+    if systemctl enable nura-ssh-rede.service || \
+       systemctl enable "$UNIT_PRIMARIO/nura-ssh-rede.service" || \
+       systemctl enable /etc/systemd/system/nura-ssh-rede.service; then
+        say "systemd: nura-ssh-rede habilitado (toggle SSH rede local; sshd desligado ate o toggle)"
+    else
+        ENABLE_FALHOU=1
+        say "AVISO: nao consegui habilitar nura-ssh-rede.service; o resto continua"
+    fi
 else
     install -o root -g root -m 0755 "$SRC/packaging/nura-shell.initd" /etc/init.d/nura-shell
     if [ "$LD36_OK" = "1" ]; then
@@ -490,6 +537,9 @@ else
         say "OpenRC: desktop NAO habilitado; nura-ld36/nura-tv-audio NAO instalados (fonte ausente)"
     fi
     install -o root -g root -m 0755 "$SRC/packaging/nura-power-broker.initd" /etc/init.d/nura-power-broker
+    install -o root -g root -m 0755 "$SRC/packaging/nura-ssh-rede.initd" /etc/init.d/nura-ssh-rede
+    rc-update add nura-ssh-rede default 2>/dev/null || true
+    say "OpenRC: nura-ssh-rede no runlevel default (sshd desligado ate o toggle)"
 fi
 # M11: recovery, teste manual e helper de brilho nao sao exclusivos
 # do systemd. Antes so o ramo systemd os instalava e o OpenRC ficava
@@ -510,6 +560,12 @@ install -o root -g root -m 0755 "$SRC/packaging/nura-brightness" /usr/bin/nura-b
 install -o root -g root -m 0755 "$SRC/packaging/nura-update" /usr/bin/nura-update
 # A2: broker de energia/carga + helpers estreitos (contrato do desktop).
 install -o root -g root -m 0644 "$SRC/packaging/power_broker.py" "$DEST/power_broker.py"
+install -o root -g root -m 0644 "$SRC/packaging/ssh_rede_service.py" "$DEST/ssh_rede_service.py"
+if [ -s /home/dev/.ssh/authorized_keys ]; then
+    say "SSH rede local: ~/.ssh/authorized_keys do dev presente (preservado)"
+else
+    say "SSH rede local: sem chave em /home/dev/.ssh/authorized_keys; toggle fica bloqueado ate uma chave publica ser autorizada (instalador nao cria chave de acesso)"
+fi
 install -o root -g root -m 0755 "$SRC/packaging/nura-power" /usr/bin/nura-power
 install -o root -g root -m 0755 "$SRC/packaging/nura-charge-control" /usr/bin/nura-charge-control
 # A4: autenticacao do Xorg (cookie de sessao + wrapper com -auth).
@@ -551,7 +607,8 @@ for f in "$DEST/src/nura_shell.py" "$DEST/src/nura_terminal.py" \
          /usr/bin/nura-recovery /usr/bin/nura-test \
          /usr/bin/nura-brightness /usr/bin/nura-update \
          /usr/bin/nura-power /usr/bin/nura-charge-control \
-         "$DEST/power_broker.py" "$DEST/nura-xauth.py" /usr/bin/nura-xorg \
+         "$DEST/power_broker.py" "$DEST/ssh_rede_service.py" \
+         "$DEST/nura-xauth.py" /usr/bin/nura-xorg \
          "$DEST/xorg/nura-xorg-glamor.conf"; do
     if [ ! -e "$f" ]; then
         say "FALTA: $f"
@@ -597,10 +654,14 @@ if [ "$SYSTEMD_PRESENTE" = "1" ]; then
                 fi
             done
         fi
+        if [ ! -e "$dir/nura-ssh-rede.service" ]; then
+            say "FALTA: $dir/nura-ssh-rede.service"
+            FALHAS=1
+        fi
     done
 fi
 if [ "$ENABLE_FALHOU" = "1" ]; then
-    say "FALTA: habilitar nura-ld36/nura-tv-audio (destinos: $UNIT_DESTINOS; tente: systemctl daemon-reload && systemctl enable nura-ld36.service nura-tv-audio.service)"
+    say "FALTA: habilitar nura-ld36/nura-tv-audio/nura-ssh-rede (destinos: $UNIT_DESTINOS; tente: systemctl daemon-reload && systemctl enable nura-ld36.service nura-tv-audio.service nura-ssh-rede.service)"
     FALHAS=1
 fi
 if [ "$FALHAS" != "0" ]; then
@@ -626,6 +687,10 @@ say "para habilitar no boot (passo autorizado a parte):"
 say "    systemctl enable nura-shell.service"
 say "glamor+toque NAO habilitado: config inerte em $DEST/xorg/nura-xorg-glamor.conf"
 say "TV + som: servico nura-tv-audio habilitado; som so com receptor em $CONF/tv-audio.conf e pacotes instalados"
+say "SSH rede local: servico nura-ssh-rede habilitado; sshd DESLIGADO ate o toggle no Control Center (dev, so IP da wlan0, porta 2222, so chave)"
+if [ "$SSH_REDE_PKG_OK" != "1" ]; then
+    say "AVISO: sshd ausente; instale openssh antes de usar o toggle SSH rede local"
+fi
 if [ "$TV_AUDIO_PKG_OK" != "1" ]; then
     say "AVISO: pacotes TV + som ausentes; instale pulseaudio bluez bluez-alsa alsa-utils antes de testar o som"
 fi

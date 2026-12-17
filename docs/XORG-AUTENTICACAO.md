@@ -13,9 +13,13 @@ display `:0` — capturar a tela, ler entrada e injetar eventos. O
   e destino symlink recusado. Cada geração rotaciona o cookie.
 - **Servidor**: o wrapper `packaging/nura-xorg` gera o cookie e
   executa o Xorg com `-auth /run/nura/xauthority -nolisten tcp`,
-  sem `-ac`. O lançador físico do aparelho (fora deste repo) deve
-  passar a chamar `nura-xorg` no lugar do Xorg direto; a VM já
-  perdeu o `-ac` e usa `-auth`.
+  sem `-ac`. O lançador físico do aparelho (fora deste repo, o
+  `/run/nura/launcher.py` da imagem, que na CANDU ainda subia o
+  Xorg como root com `-ac`) deve chamar `/usr/bin/nura-xorg` no
+  lugar do Xorg direto; a VM já perdeu o `-ac` e usa `-auth`.
+  Como defesa, o wrapper descarta `-ac` e `-auth <arquivo>` vindos
+  do chamador (com aviso no log): quem decide a autenticação é o
+  wrapper, nunca um `-ac` esquecido no lançador.
 - **Clientes legítimos**: desktop e wake recebem
   `DISPLAY=:0` + `XAUTHORITY=/run/nura/xauthority` nas unidades;
   o ambiente mínimo do Chromium/Matchbox já preservava
@@ -29,6 +33,26 @@ display `:0` — capturar a tela, ler entrada e injetar eventos. O
 - **Instalador**: instala helper e wrapper com dry-run, backup do
   wrapper anterior e verificação final, como os demais itens.
 
+## Toque no boot (corrida Xorg × event3)
+
+Na CANDU (17/12/2026) o desktop subiu sem toque no primeiro boot
+e o toque voltou ao reiniciar só a sessão, com
+`/dev/input/event*` já `root:input 0660` e o Touch0 evdev correto
+na config. Hipótese principal (não provada; a evidência em `/run`
+se perdeu no reboot seguinte): o Xorg subiu antes de o
+`/dev/input/event3` estar pronto e, com `AutoAddDevices false`
+(sem hotplug/udev nesta build), o evdev que falha na abertura
+nunca é tentado de novo.
+
+O wrapper espera o dispositivo de toque existir como nó de
+caractere e abrir para leitura antes do `exec` do Xorg
+(`NURA_TOUCH_DEVICE`, padrão `/dev/input/event3`;
+`NURA_TOUCH_WAIT_SECS`, padrão 10 s, teto de 30 s, `0` ou
+dispositivo vazio desliga a espera). Se o toque não ficar pronto
+no timeout, o wrapper registra o aviso e sobe o Xorg mesmo
+assim: sessão degradada e visível no log é melhor que boot
+travado esperando um dispositivo que talvez nunca venha.
+
 ## Limites honestos
 
 Cookie X11 é fronteira contra outros usuários/processos locais sem
@@ -37,7 +61,10 @@ leitura do arquivo; não protege contra root nem contra quem já lê
 
 ## Validação pendente no aparelho
 
-Instalar a `dev` atualizada, subir pelo `nura-xorg`, confirmar
-desktop/Chromium/Matchbox/wake abrindo, processo sem `XAUTHORITY`
-recusado ao abrir `:0`, espelhamento LD36 capturando e rotação do
-cookie ao reiniciar a sessão.
+Instalar a `dev` atualizada, apontar o lançador do boot para o
+`nura-xorg` (sem `-ac`), confirmar desktop/Chromium/Matchbox/wake
+abrindo, processo sem `XAUTHORITY` recusado ao abrir `:0`,
+espelhamento LD36 capturando, rotação do cookie ao reiniciar a
+sessão e toque presente já no primeiro boot após desligar/religar
+(repetir algumas vezes, porque a falha era intermitente). Nada
+disso foi gravado nem validado no aparelho nesta frente.

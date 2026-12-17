@@ -694,6 +694,79 @@ def _tv_audio_action(state, video_path=LD36_SOCKET,
     return act
 
 
+# ---------------- SSH rede local (toggle) ----------------
+# Servico nura-ssh-rede (dev, sem root) escuta no socket abaixo;
+# o sshd filho so sobe com start, so no IPv4 da wlan0, porta 2222,
+# so chave publica. O cartao mostra o estado REAL que o servico
+# responde (inclusive o endereco para conectar) -- sem servico,
+# indisponivel com o motivo, nada inventado.
+SSH_REDE_SOCKET = "/run/nura/ssh-rede/toggle"
+SSH_REDE_STATES = ("idle", "live", "blocked", "error", "offline")
+SSH_REDE_BLOCKED = {
+    "sem-ip-wlan0": "sem IP na wlan0 (Wi-Fi conectado?)",
+    "ip-nao-local": "IP da wlan0 nao e de rede local; recusado",
+    "sem-sshd": "sshd nao instalado no aparelho",
+    "sem-chave-autorizada": "sem chave em ~/.ssh/authorized_keys",
+}
+
+
+def ssh_rede_request(cmd="status", path=SSH_REDE_SOCKET):
+    """Uma palavra fixa ao servico; devolve (estado, detalhe).
+
+    Detalhe e o endereco ip:porta quando live, o motivo quando
+    blocked, "" nos demais. Sem servico: ("offline", "").
+    """
+    import socket as _socket
+    try:
+        with _socket.socket(_socket.AF_UNIX) as s:
+            s.settimeout(0.3)
+            s.connect(path)
+            s.sendall(cmd.encode("ascii"))
+            parts = s.recv(64).decode("ascii").strip().split(None, 1)
+    except (OSError, UnicodeError):
+        return "offline", ""
+    if not parts or parts[0] not in SSH_REDE_STATES:
+        return "offline", ""
+    return parts[0], (parts[1] if len(parts) > 1 else "")
+
+
+def probe_ssh_rede(path=SSH_REDE_SOCKET):
+    state, detail = ssh_rede_request("status", path)
+    if state == "offline":
+        return {"available": False, "state": state, "detail": "",
+                "value": "servico indisponivel", "on": False,
+                "reason": "servico nura-ssh-rede nao responde em "
+                          + path}
+    if state == "live":
+        value = "ligado - dev@%s" % detail if detail else "ligado"
+        reason = ""
+    elif state == "blocked":
+        value = "bloqueado"
+        reason = SSH_REDE_BLOCKED.get(detail, detail or "bloqueado")
+    elif state == "error":
+        value = "erro no sshd"
+        reason = "sshd recusou a config ou morreu; veja o log do servico"
+    else:
+        value, reason = "desligado", ""
+    return {"available": True, "state": state, "detail": detail,
+            "value": value, "on": state == "live", "reason": reason}
+
+
+def _ssh_rede_action(state, path=SSH_REDE_SOCKET):
+    def act():
+        cmd = "stop" if state == "live" else "start"
+        result, detail = ssh_rede_request(cmd, path)
+        if result == "blocked":
+            return "SSH rede local: " + SSH_REDE_BLOCKED.get(
+                detail, detail or "bloqueado")
+        if result in ("error", "offline"):
+            return "SSH rede local: " + (
+                "erro no sshd" if result == "error"
+                else "servico indisponivel")
+        return None
+    return act
+
+
 def probe_system(si):
     """Informacoes do sistema via nura_sysinfo (None se nao houver)."""
     if si is None:
@@ -1194,6 +1267,24 @@ def build_controls(si, root=SYS_ROOT, proc=PROC_ROOT):
         extra={"tv_audio_state": tv_audio["state"],
                "tv_audio_label": tv_audio["label"]}))
 
+    # ---------------- SSH rede local (toggle) ----------------
+    ssh_rede = probe_ssh_rede()
+    out.append(Control(
+        name="SSH rede local", icon="terminal",
+        available=bool(ssh_rede["available"] and mod_ok),
+        reason=_reason(ssh_rede, mod_ok),
+        value=ssh_rede["value"] if mod_ok else "indisponivel",
+        action=(_ssh_rede_action(ssh_rede["state"])
+                if (ssh_rede["available"] and mod_ok) else None),
+        kind="toggle",
+        state=ssh_rede["on"] if (ssh_rede["available"] and mod_ok)
+        else None,
+        detail=("sshd como dev, so no IP da wlan0, porta 2222, so "
+                "chave publica. Nasce desligado a cada boot; ligue "
+                "so na sua rede. Conectar: ssh -p 2222 dev@<IP>."),
+        extra={"ssh_rede_state": ssh_rede["state"],
+               "ssh_rede_detail": ssh_rede["detail"]}))
+
     # ---------------- Orientacao ----------------
     out.append(Control(
         name="Orientacao", icon="grid",
@@ -1511,7 +1602,8 @@ class ControlDeck(object):
         th = self.theme
         x, y, w, h = rect
         pressed = self.pressed is not None and self.pressed[1] is ctrl
-        label = ctrl.extra.get("ld36_label") or "trocar"
+        label = (ctrl.extra.get("ld36_label")
+                 or ctrl.extra.get("tv_audio_label") or "trocar")
         p.button(x, y, w, h, label, pressed=pressed, size=th.font_small)
 
     # ---------------- toque ----------------

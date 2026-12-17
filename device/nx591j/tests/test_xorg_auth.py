@@ -89,4 +89,81 @@ check("ambiente minimo do Chromium preserva XAUTHORITY",
 vm = open(os.path.join(ROOT, "device/nx591j/vm/build-qemu.sh")).read()
 check("VM sem -ac, com -auth", "-nolisten tcp -ac" not in vm and "-auth" in vm)
 
+# --- Wrapper funcional: espera do toque no boot + -ac descartado ---
+# Xorg e helper falsos; o wrapper faz exec no Xorg falso, que ecoa
+# os argumentos recebidos. Toque "pronto" = /dev/null (no de
+# caractere abrivel); toque atrasado = symlink que passa a apontar
+# para /dev/null depois de um atraso (corrida do boot da CANDU).
+import subprocess
+import threading
+import time
+
+WRAPPER = os.path.join(ROOT, "device/nx591j/packaging/nura-xorg")
+
+
+def roda_wrapper(tmp, args, toque, espera, helper_ok=True):
+    xorg = os.path.join(tmp, "Xorg-falso")
+    with open(xorg, "w") as f:
+        f.write('#!/bin/sh\necho "XORG-ARGS: $@"\n')
+    os.chmod(xorg, 0o755)
+    helper = os.path.join(tmp, "xauth-falso.py")
+    with open(helper, "w") as f:
+        f.write("import sys\nsys.exit(%d)\n" % (0 if helper_ok else 1))
+    env = dict(os.environ)
+    env.update({
+        "NURA_XORG_BIN": xorg,
+        "NURA_XAUTH_HELPER": helper,
+        "NURA_XAUTHORITY": os.path.join(tmp, "xauthority"),
+        "NURA_TOUCH_DEVICE": toque,
+        "NURA_TOUCH_WAIT_SECS": str(espera),
+    })
+    inicio = time.monotonic()
+    r = subprocess.run(["/bin/sh", WRAPPER] + args, env=env,
+                       capture_output=True, text=True, timeout=20)
+    return r, time.monotonic() - inicio
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    r, dt = roda_wrapper(
+        tmp, [":0", "-ac", "-config", "/tmp/x.conf",
+              "-auth", "/tmp/alheio"], "/dev/null", 5)
+    check("toque pronto: sobe sem esperar", dt < 2)
+    check("-ac do chamador descartado, cookie do wrapper vale",
+          " -ac" not in r.stdout and "/tmp/alheio" not in r.stdout
+          and "-auth %s" % os.path.join(tmp, "xauthority") in r.stdout
+          and "-nolisten tcp" in r.stdout
+          and ":0 -config /tmp/x.conf" in r.stdout
+          and "descartado" in r.stderr)
+
+with tempfile.TemporaryDirectory() as tmp:
+    toque = os.path.join(tmp, "event3")
+    threading.Timer(0.4, lambda: os.symlink("/dev/null", toque)).start()
+    r, dt = roda_wrapper(tmp, [":0"], toque, 5)
+    check("toque atrasado: espera o event3 e depois sobe",
+          dt >= 0.35 and "XORG-ARGS:" in r.stdout
+          and "pronto apos" in r.stderr)
+
+with tempfile.TemporaryDirectory() as tmp:
+    r, dt = roda_wrapper(tmp, [":0"], os.path.join(tmp, "event3"), 1)
+    check("toque nunca chega: timeout avisa e Xorg sobe mesmo assim",
+          0.95 <= dt < 4 and "XORG-ARGS:" in r.stdout
+          and "nao ficou pronto" in r.stderr)
+
+with tempfile.TemporaryDirectory() as tmp:
+    r, dt = roda_wrapper(tmp, [":0", "-ac"], "/dev/null", 5,
+                         helper_ok=False)
+    check("cookie falha: fallback sem -auth e sem -ac, com aviso",
+          "-auth" not in r.stdout and " -ac" not in r.stdout
+          and "fallback A4" in r.stderr)
+
+with tempfile.TemporaryDirectory() as tmp:
+    r, dt = roda_wrapper(tmp, [":0"], "", 5)
+    check("espera desligada (device vazio): sobe direto",
+          dt < 2 and "XORG-ARGS:" in r.stdout)
+
+check("timeout padrao 10s com teto de 30s no wrapper",
+      "NURA_TOUCH_WAIT_SECS:-10" in wrapper
+      and '"$TOUCH_WAIT_SECS" -gt 30' in wrapper
+      and "/dev/input/event3" in wrapper)
+
 print("TODOS OS TESTES PASSARAM (%d checks)" % CHECKS)

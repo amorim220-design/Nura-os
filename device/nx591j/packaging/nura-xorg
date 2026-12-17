@@ -1,15 +1,85 @@
 #!/bin/sh
-# A4: sobe o Xorg com autenticacao por cookie de sessao.
+# A4 + toque no boot: sobe o Xorg com autenticacao por cookie de
+# sessao, esperando o dispositivo de toque existir.
 # Uso: nura-xorg [argumentos do Xorg...]  (ex.: :0 -config ... )
 # Gera /run/nura/xauthority (0600, dono dev) e executa o Xorg com
 # -auth e -nolisten tcp, SEM -ac. Se a geracao falhar, registra o
 # aviso e sobe sem -auth: autenticacao nao pode quebrar o boot
 # protegido; o fallback fica visivel no log, nunca silencioso.
+#
+# Corrida do toque (CANDU, 17/12/2026): o desktop subiu sem toque
+# no primeiro boot e o toque voltou ao reiniciar so a sessao, com
+# /dev/input/event* ja root:input 0660 e Touch0 evdev correto.
+# Hipotese principal: Xorg subiu antes de o event3 estar pronto e,
+# com AutoAddDevices false (sem hotplug/udev nesta build), o evdev
+# que falha na abertura nunca e tentado de novo. Por isso este
+# wrapper espera o dispositivo de toque existir e abrir antes do
+# exec do Xorg: timeout curto, aviso no log e o boot segue mesmo
+# sem toque (degradado e visivel, nunca travado esperando).
+#
+# O lancador do boot deve chamar ESTE wrapper, nao o Xorg direto
+# com -ac (era o caminho do /run/nura/launcher.py da imagem).
+# Como defesa, -ac e -auth vindos do chamador sao descartados:
+# quem decide a autenticacao e o wrapper (cookie de sessao).
 XAUTH_FILE="${NURA_XAUTHORITY:-/run/nura/xauthority}"
+XAUTH_HELPER="${NURA_XAUTH_HELPER:-/usr/share/nura/nura-xauth.py}"
 XORG_BIN="${NURA_XORG_BIN:-/usr/libexec/Xorg}"
 [ -x "$XORG_BIN" ] || XORG_BIN=/usr/bin/Xorg
+TOUCH_DEVICE="${NURA_TOUCH_DEVICE-/dev/input/event3}"
+TOUCH_WAIT_SECS="${NURA_TOUCH_WAIT_SECS:-10}"
 
-if python3 /usr/share/nura/nura-xauth.py --path "$XAUTH_FILE" \
+# Descarta -ac (desliga a autenticacao) e -auth <arquivo> do
+# chamador, preservando os demais argumentos na ordem.
+n=$#
+i=0
+while [ "$i" -lt "$n" ]; do
+    arg="$1"
+    shift
+    i=$((i + 1))
+    case "$arg" in
+        -ac)
+            echo "nura-xorg: AVISO: -ac do chamador descartado; vale o cookie de sessao" >&2
+            ;;
+        -auth)
+            echo "nura-xorg: AVISO: -auth do chamador descartado; vale o cookie de sessao" >&2
+            if [ "$i" -lt "$n" ]; then
+                shift
+                i=$((i + 1))
+            fi
+            ;;
+        *)
+            set -- "$@" "$arg"
+            ;;
+    esac
+done
+
+# Espera o toque: no de caractere existente e abrivel para leitura
+# (abrir evdev nao captura o dispositivo; quem captura e o Xorg).
+# TOUCH_DEVICE vazio desliga a espera (VM/sem toque). Valor de
+# timeout invalido cai no padrao; teto de 30 s para nunca segurar
+# o boot alem do razoavel.
+case "$TOUCH_WAIT_SECS" in
+    ''|*[!0-9]*) TOUCH_WAIT_SECS=10 ;;
+esac
+[ "$TOUCH_WAIT_SECS" -gt 30 ] && TOUCH_WAIT_SECS=30
+if [ -n "$TOUCH_DEVICE" ] && [ "$TOUCH_WAIT_SECS" -gt 0 ]; then
+    tentativas=$((TOUCH_WAIT_SECS * 10))
+    espera=0
+    while :; do
+        if [ -c "$TOUCH_DEVICE" ] && (exec 3<"$TOUCH_DEVICE") 2>/dev/null; then
+            [ "$espera" -gt 0 ] && echo "nura-xorg: toque $TOUCH_DEVICE pronto apos ${espera} decimos de segundo" >&2
+            break
+        fi
+        if [ "$espera" -ge "$tentativas" ]; then
+            echo "nura-xorg: AVISO: toque $TOUCH_DEVICE nao ficou pronto em ${TOUCH_WAIT_SECS}s; Xorg sobe mesmo assim (sessao pode ficar sem toque)" >&2
+            break
+        fi
+        sleep 0.1
+        espera=$((espera + 1))
+    done
+fi
+
+if python3 "$XAUTH_HELPER" --path "$XAUTH_FILE" \
         --owner dev >/dev/null 2>&1; then
     exec "$XORG_BIN" -auth "$XAUTH_FILE" -nolisten tcp "$@"
 fi

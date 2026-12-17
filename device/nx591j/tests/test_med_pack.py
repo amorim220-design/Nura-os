@@ -306,7 +306,7 @@ def test_instalador_robustez():
           and depois_enable.index("nura-update\" /usr/bin/nura-update")
           < depois_enable.index("nura-fix-su.sh"))
     check("falha de enable reportada na verificacao final",
-          "FALTA: habilitar nura-ld36/nura-tv-audio" in s)
+          "FALTA: habilitar nura-ld36/nura-tv-audio/nura-ssh-rede" in s)
     check("diretorio de unidades garantido",
           "mkdir -p /etc/systemd/system" in s)
     # Funcional: espaco simulado insuficiente aborta limpo no dry-run.
