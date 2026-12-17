@@ -960,6 +960,16 @@ def _chromium_env(environ, profile):
     runtime = environ.get("XDG_RUNTIME_DIR") or ""
     if runtime and os.path.isdir(runtime) and not os.path.islink(runtime):
         env["XDG_RUNTIME_DIR"] = runtime
+    # TV + som: PulseAudio isolado do servico nura-tv-audio (null-sink
+    # tv). So aponta se o socket existe de verdade; sem servico, o
+    # Chromium fica sem PULSE_SERVER como antes.
+    pulse_socket = "/run/nura/tv-audio/app/client/socket"
+    try:
+        import stat as _stat
+        if _stat.S_ISSOCK(os.stat(pulse_socket).st_mode):
+            env["PULSE_SERVER"] = "unix:" + pulse_socket
+    except (OSError, TypeError, ValueError):
+        pass
     return env
 
 

@@ -1,0 +1,21 @@
+[Unit]
+Description=NurArm OS TV + som (audio Bluetooth do espelhamento LD36)
+Documentation=file:/usr/share/nura/ld36/README.md
+After=local-fs.target bluetooth.service dbus.service nura-ld36.service
+Wants=bluetooth.service
+
+[Service]
+Type=simple
+# Root so para preparar runtime/BlueALSA; PulseAudio e parec rodam
+# como dev, o desktop so fala com o socket do rele (peercred).
+Environment=LD36_DESKTOP_USER=dev
+ExecStart=/usr/bin/python3 -B /usr/share/nura/ld36/tv_audio_service.py
+Restart=on-failure
+RestartSec=2
+KillSignal=SIGTERM
+TimeoutStopSec=10
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

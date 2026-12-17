@@ -616,6 +616,84 @@ def _ld36_action(state, path=LD36_SOCKET):
     return act
 
 
+# ---------------- TV + som (LD36 + audio Bluetooth) ----------------
+# Video pelo servico nura-ld36; audio pelo rele nura-tv-audio
+# (PulseAudio isolado -> BlueALSA A2DP). O cartao so promete o que
+# os dois servicos respondem: sem rele, indisponivel com motivo;
+# audio so entra com video live (o rele recusa sem isso).
+TV_AUDIO_SOCKET = "/run/nura/tv-audio/app/toggle"
+TV_AUDIO_STATES = {
+    "idle": ("desligado", "Iniciar"),
+    "starting": ("conectando som", "Parar"),
+    "live": ("TV + som ativos", "Parar"),
+    "blocked": ("inicie a TV", "Tentar"),
+    "error": ("verificar audio", "Tentar"),
+    "offline": ("som indisponivel", ""),
+}
+
+
+def tv_audio_request(cmd="status", path=TV_AUDIO_SOCKET):
+    import socket as _socket
+    try:
+        with _socket.socket(_socket.AF_UNIX) as s:
+            s.settimeout(0.3)
+            s.connect(path)
+            s.sendall(cmd.encode("ascii"))
+            value = s.recv(32).decode("ascii").strip()
+            return value if value in TV_AUDIO_STATES else "offline"
+    except (OSError, UnicodeError):
+        return "offline"
+
+
+def probe_tv_audio(video_path=LD36_SOCKET, audio_path=TV_AUDIO_SOCKET):
+    audio = tv_audio_request("status", audio_path)
+    video = ld36_request("status", video_path)
+    if audio == "offline":
+        return {"available": False, "state": "offline",
+                "value": TV_AUDIO_STATES["offline"][0], "label": "",
+                "reason": "servico nura-tv-audio nao responde em "
+                          + audio_path}
+    if audio == "live" and video == "live":
+        state = "live"
+    elif audio in ("starting", "live") or video == "starting":
+        state = "starting"
+    elif audio == "error":
+        state = "error"
+    elif audio == "blocked" and video != "live":
+        state = "blocked"
+    else:
+        state = "idle"
+    value, label = TV_AUDIO_STATES[state]
+    return {"available": True, "state": state, "value": value,
+            "label": label, "reason": ""}
+
+
+def _tv_audio_action(state, video_path=LD36_SOCKET,
+                     audio_path=TV_AUDIO_SOCKET, wait_s=30.0):
+    def act():
+        import time as _time
+        if state in ("starting", "live"):
+            tv_audio_request("stop", audio_path)
+            result = ld36_request("stop", video_path)
+            if result in ("error", "offline"):
+                return "TV + som: " + LD36_STATES[result][0]
+            return None
+        result = ld36_request("start", video_path)
+        if result in ("error", "blocked", "offline"):
+            return "TV + som: " + LD36_STATES[result][0]
+        # Audio so entra com video live: espera limitada, sem fingir.
+        deadline = _time.monotonic() + wait_s
+        while _time.monotonic() < deadline:
+            if ld36_request("status", video_path) == "live":
+                audio = tv_audio_request("start", audio_path)
+                if audio in ("starting", "live"):
+                    return None
+                return "TV + som: " + TV_AUDIO_STATES[audio][0]
+            _time.sleep(0.5)
+        return "TV + som: video nao ficou ativo; som nao iniciado"
+    return act
+
+
 def probe_system(si):
     """Informacoes do sistema via nura_sysinfo (None se nao houver)."""
     if si is None:
@@ -1096,6 +1174,25 @@ def build_controls(si, root=SYS_ROOT, proc=PROC_ROOT):
         detail=("LD36 - compartilha a tela inteira em 720p. "
                 "Feche conteudo privado antes de transmitir."),
         extra={"ld36_state": ld36["state"], "ld36_label": ld36["label"]}))
+
+    # ---------------- TV + som (audio Bluetooth) ----------------
+    tv_audio = probe_tv_audio()
+    out.append(Control(
+        name="TV + som", icon="info",
+        available=bool(tv_audio["available"] and mod_ok),
+        reason=_reason(tv_audio, mod_ok),
+        value=tv_audio["value"] if mod_ok else "indisponivel",
+        action=(_tv_audio_action(tv_audio["state"])
+                if (tv_audio["available"] and mod_ok
+                    and tv_audio["label"])
+                else None),
+        kind="button",
+        detail=("Espelha a tela e manda o som do Chromium para a TV "
+                "por Bluetooth (A2DP). Receptor em "
+                "/etc/nura/tv-audio.conf; sem receptor configurado o "
+                "som fica indisponivel e o video segue normal."),
+        extra={"tv_audio_state": tv_audio["state"],
+               "tv_audio_label": tv_audio["label"]}))
 
     # ---------------- Orientacao ----------------
     out.append(Control(

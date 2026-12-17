@@ -1,0 +1,8 @@
+# NurArm OS — receptor de audio Bluetooth da TV (LD36 "TV + som").
+# Copie para /etc/nura/tv-audio.conf e preencha com o receptor real.
+# Sem segredo aqui: MAC e nome do receptor pareado. O pareamento em
+# si fica no BlueZ (/var/lib/bluetooth), persistente na rootfs.
+receiver_address=00:00:00:00:00:00
+receiver_name=Nome do receptor
+# Primeiro pareamento (Just Works) so com confirmacao explicita:
+allow_first_pair=0
