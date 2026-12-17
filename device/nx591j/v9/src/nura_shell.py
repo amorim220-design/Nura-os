@@ -563,7 +563,8 @@ class NuraShell(object):
             else:
                 import base64 as _b64
                 import io as _io
-                raw = _b64.b64decode(open(NEON_WALLPAPER + ".b64", "rb").read())
+                with open(NEON_WALLPAPER + ".b64", "rb") as fh:
+                    raw = _b64.b64decode(fh.read())
                 wallpaper = cairo.ImageSurface.create_from_png(_io.BytesIO(raw))
         except (cairo.Error, OSError, ValueError):
             return False

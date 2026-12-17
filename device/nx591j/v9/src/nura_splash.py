@@ -41,8 +41,8 @@ def find_frame_dir(dirs=None):
             # Manifesto da intro NurArm manda nos frames (png ou
             # png.b64 embutido em texto); sem manifesto, png soltos.
             try:
-                meta = json.loads(open(os.path.join(
-                    d, "clip.json")).read())
+                with open(os.path.join(d, "clip.json")) as fh:
+                    meta = json.loads(fh.read())
                 names = meta["frames"]
                 found = [os.path.join(d, n) for n in names
                          if os.path.isfile(os.path.join(d, n))]
@@ -96,7 +96,8 @@ class Splash(object):
         try:
             path = self.files[index]
             if path.endswith(".b64"):
-                raw = base64.b64decode(open(path, "rb").read())
+                with open(path, "rb") as fh:
+                    raw = base64.b64decode(fh.read())
                 surf = cairo.ImageSurface.create_from_png(io.BytesIO(raw))
             else:
                 surf = cairo.ImageSurface.create_from_png(path)
