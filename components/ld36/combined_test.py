@@ -138,6 +138,40 @@ class RobustnessTest(unittest.TestCase):
         self.assertEqual(os.read(r, 11), b'descritores')
         os.close(r); os.close(w)
 
+    def test_streaming_continuo_desarma_alarme_do_handshake(self):
+        # Fisico 17/12/2026: imagem na TV por segundos e bulk deadline
+        # do alarme de handshake (4 s) matando streaming saudavel.
+        # Continuo desarma; limitado arma o teto proprio de 46 s.
+        session = Mock()
+        session.session.mode.width = 1280
+        session.session.mode.height = 720
+        account = Mock(pw_uid=10000, pw_gid=10000, pw_dir='/home/dev')
+        old = signal.signal(signal.SIGALRM,
+                            lambda *_: (_ for _ in ()).throw(
+                                TimeoutError('bulk deadline')))
+        try:
+            with patch.object(screen_link.pwd, 'getpwuid',
+                              return_value=account), \
+                 patch.dict(os.environ, {'LD36_DESKTOP_UID': '10000',
+                                         'LD36_CONTINUOUS': '1',
+                                         'LD36_DISPLAY': 'invalido'}):
+                signal.setitimer(signal.ITIMER_REAL, 0.2)
+                with self.assertRaises(ValueError):
+                    screen_link.send(session, 1, 2)
+                self.assertEqual(signal.getitimer(signal.ITIMER_REAL)[0], 0)
+                time.sleep(0.3)  # alarme herdado nao dispara
+            with patch.object(screen_link.pwd, 'getpwuid',
+                              return_value=account), \
+                 patch.dict(os.environ, {'LD36_DESKTOP_UID': '10000',
+                                         'LD36_DISPLAY': 'invalido'}):
+                os.environ.pop('LD36_CONTINUOUS', None)
+                with self.assertRaises(ValueError):
+                    screen_link.send(session, 1, 2)
+                self.assertGreater(signal.getitimer(signal.ITIMER_REAL)[0], 40)
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, old)
+
     def test_heartbeats_fragmented_coalesced_and_many(self):
         r, w = os.pipe()
         pending = Queue(512)

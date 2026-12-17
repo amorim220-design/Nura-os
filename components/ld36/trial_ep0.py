@@ -357,6 +357,13 @@ def mirror(lab, fd):
             print('phase', session.session.phase, flush=True)
             if session.session.mode:
                 print('mode', session.session.mode, flush=True)
+                # Handshake concluido: o alarme de inatividade de 4 s
+                # nao pode matar o streaming saudavel (imagem apareceu
+                # por segundos e caiu com bulk deadline). Quem
+                # supervisiona o continuo e o servico/SIGTERM; o
+                # ensaio limitado arma o proprio teto (46 s screen,
+                # 4 s bars) dentro do send.
+                signal.alarm(0)
                 if os.environ.get('LD36_SCREEN') == '1':
                     import screen_link
                     screen_link.send(session, tx, rx)
