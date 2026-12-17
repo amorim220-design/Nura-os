@@ -1007,6 +1007,7 @@ class AssistantApp(App):
         self.input_text = ""
         self._talk_rect = (0, 0, 0, 0)
         self._send_rect = (0, 0, 0, 0)
+        self._input_rect = (0, 0, 0, 0)
 
     def content_rect(self):
         win = getattr(self, "window", None)
@@ -1017,11 +1018,50 @@ class AssistantApp(App):
                 pass
         return (0, 0, self.width, self.height)
 
+    # ---------------------------------------------------------
+    # teclado virtual nativo do shell
+    # ---------------------------------------------------------
+
+    def _open_keyboard(self):
+        """Tocar no campo abre o teclado nativo e registra o Jarvis
+        como alvo das teclas (mesmo padrao do NURA Start/Terminal).
+        Sem isso o campo era so desenho: bug confirmado no aparelho
+        em 17/12/2026."""
+        sh = getattr(self, "shell", None)
+        if sh is None:
+            return False
+        set_focus = getattr(sh, "set_key_focus", None)
+        if callable(set_focus):
+            set_focus(self)
+            return True
+        fn = getattr(sh, "open_keyboard", None)
+        if callable(fn):
+            fn()
+            return True
+        return False
+
+    def _close_keyboard(self):
+        sh = getattr(self, "shell", None)
+        if sh is None:
+            return
+        if getattr(sh, "key_focus", None) is self:
+            set_focus = getattr(sh, "set_key_focus", None)
+            if callable(set_focus):
+                set_focus(None)
+                return
+        fn = getattr(sh, "close_keyboard", None)
+        if callable(fn):
+            fn()
+
+    def on_close(self):
+        self._close_keyboard()
+
     def submit(self, text=None):
         text = (self.input_text if text is None else text).strip()
         if not text:
             return None
         self.input_text = ""
+        self._close_keyboard()
         self.messages.append(("voce", text))
         result = self.assistant.ask(text)
         self.messages.append(("assistente", result["texto"]))
@@ -1043,16 +1083,24 @@ class AssistantApp(App):
         return result
 
     def on_key(self, key):
-        if key in ("\r", "\n"):
+        """Tecla do teclado nativo (objeto .key/.text do shell, com
+        "Return"/"BackSpace") ou string simples (testes/legado)."""
+        if not isinstance(key, str):
+            key = getattr(key, "key", "") or getattr(key, "text", "")
+        if key in ("\r", "\n", "Return", "Enter", "KP_Enter"):
             self.submit()
-        elif key in ("\x7f", "\b"):
+        elif key in ("\x7f", "\b", "BackSpace"):
             self.input_text = self.input_text[:-1]
+        elif key in ("Escape", "Esc"):
+            self._close_keyboard()
         elif isinstance(key, str) and len(key) == 1 and key >= " ":
             self.input_text = (self.input_text + key)[:MAX_TEXT]
+        return True
 
     def on_touch(self, ev):
         x, y = getattr(ev, "x", 0), getattr(ev, "y", 0)
-        for rect, fn in ((self._talk_rect, self.push_to_talk),
+        for rect, fn in ((self._input_rect, self._open_keyboard),
+                         (self._talk_rect, self.push_to_talk),
                          (self._send_rect, self.submit)):
             rx, ry, rw, rh = rect
             if rx <= x <= rx + rw and ry <= y <= ry + rh:
@@ -1093,7 +1141,9 @@ class AssistantApp(App):
         p.round(*self._talk_rect[:2], 220, 52, th.radius,
                 color=th.accent)
         p.text("Segurar e falar", x + th.pad + 16, by + 32, size=16)
-        p.round(x + th.pad + 236, by, w - th.pad * 2 - 392, 52,
+        self._input_rect = (x + th.pad + 236, by,
+                            w - th.pad * 2 - 392, 52)
+        p.round(*self._input_rect[:2], self._input_rect[2], 52,
                 th.radius, color=th.panel_hi)
         p.text(self.input_text[-40:] or "Digite ou fale...",
                x + th.pad + 252, by + 32, size=15, color=th.dim)
