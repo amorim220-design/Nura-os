@@ -23,7 +23,7 @@ import types
 HERE = os.path.dirname(os.path.abspath(__file__))
 NX = os.path.abspath(os.path.join(HERE, ".."))
 REPO = os.path.abspath(os.path.join(NX, "..", ".."))
-sys.path.insert(0, os.path.join(NX, "src"))
+sys.path.insert(0, os.path.join(NX, "v9", "src"))
 
 falhas = []
 
@@ -83,7 +83,7 @@ def main():
     # copia legada de compatibilidade com o CI, criada so via
     # O_CREAT|O_EXCL|O_NOFOLLOW 0600 (nunca segue/sobrescreve).
     helpers = []
-    for rel in ("src/nura_shell.py", "v9/src/nura_shell.py"):
+    for rel in ("v9/src/nura_shell.py",):
         txt = ler(NX, *rel.split("/"))
         codigo = "\n".join(l for l in txt.splitlines()
                            if not l.strip().startswith("#"))
@@ -99,17 +99,15 @@ def main():
         m = re.search(r"\ndef _copiar_mock_legado.*?\n\n\ndef main",
                       txt, re.S)
         helpers.append(m.group(0) if m else None)
-    check("B12 helper espelhado src/v9", helpers[0] is not None
-          and helpers[0] == helpers[1])
+    check("B12 helper presente v9", helpers[0] is not None)
     check("B12 shell usa mkdtemp",
-          "mkdtemp" in ler(NX, "src", "nura_shell.py")
-          and "mkdtemp" in ler(NX, "v9", "src", "nura_shell.py"))
+          "mkdtemp" in ler(NX, "v9", "src", "nura_shell.py"))
     check("B12 tools usam mkstemp/mkdtemp",
           "mkstemp" in ler(NX, "tools", "preview.py")
           and "mkdtemp" in ler(NX, "tools", "preview_apps.py"))
 
     # ---- B14 estatico ----
-    for tree in ("src", "v9/src"):
+    for tree in ("v9/src",):
         shell = ler(NX, tree, "nura_shell.py")
         window = ler(NX, tree, "nura_window.py")
         fb = ler(NX, tree, "nura_fb.py")

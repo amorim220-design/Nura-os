@@ -54,7 +54,7 @@ class FakeService:
                 conn.sendall(self.state.encode())
 
 
-for tree in ("src", os.path.join("v9", "src")):
+for tree in (os.path.join("v9", "src"),):
     label = tree.replace(os.sep, "/")
     for mod in list(sys.modules):
         if mod.startswith("nura_"):

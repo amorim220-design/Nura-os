@@ -19,7 +19,7 @@ H = 1080
 
 
 def novo_shell():
-    sys.path.insert(0, os.path.join(BASE, "src"))
+    sys.path.insert(0, os.path.join(BASE, "v9", "src"))
     from nura_shell import NuraShell
     # B12: nome imprevisivel, O_EXCL, 0600 (tempfile.mkstemp).
     fd, mock = tempfile.mkstemp(prefix="nura-prev-", suffix=".mock")

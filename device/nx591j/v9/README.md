@@ -42,4 +42,4 @@ Manter o limite de quatro núcleos até validar a alimentação do cluster maior
 
 ## Fonte única e árvore legada (M24)
 
-`v9/src/` é a árvore que roda no NX591J e a referência para correções do aparelho. `../src/` é a árvore legada do protótipo/VM, ainda usada pelo instalador genérico e pela prévia do CI; ela não foi apagada nem arquivada — essa decisão é do Johnny. Enquanto as duas coexistirem, vale o teste `../tests/test_paridade_src_v9.py`: os 8 arquivos byte a byte idênticos têm que continuar idênticos (correção em um exige a mesma correção no outro), os 10 divergidos estão declarados, os 3 exclusivos da v9 (boot e carga) idem, e arquivo novo em qualquer árvore precisa ser classificado no teste.
+`v9/src/` é a fonte viva e única do desktop: roda no NX591J, o instalador a copia para `/usr/share/nura/src` no aparelho e os testes a exercitam. A árvore legada `../src/` foi arquivada em `../archive/src-legado/` em 17/12/2026 (ver `../archive/README.md`); o teste `../tests/test_paridade_src_v9.py` trava o arquivamento e a classificação dos módulos da v9.

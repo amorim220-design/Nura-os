@@ -27,7 +27,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BASE = os.path.join(HERE, "..")
-SRC = os.path.join(BASE, "src")
+SRC = os.path.join(BASE, "v9", "src")
 PKG = os.path.join(BASE, "packaging")
 VM = os.path.join(BASE, "vm")
 sys.path.insert(0, SRC)

@@ -270,8 +270,7 @@ def extract_shell(tree_dir):
     return globais["NuraShell"], agora
 
 
-for rotulo, tree_dir in (("v9/src", os.path.join(HERE, "..", "v9", "src")),
-                         ("src", os.path.join(HERE, "..", "src"))):
+for rotulo, tree_dir in (("v9/src", os.path.join(HERE, "..", "v9", "src")),):
     Shell, agora = extract_shell(tree_dir)
     sh = object.__new__(Shell)
     chamadas = [0]

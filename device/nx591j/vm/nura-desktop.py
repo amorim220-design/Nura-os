@@ -9,7 +9,7 @@ from pathlib import Path
 
 from PIL import Image, ImageTk
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "v9" / "src"))
 
 from nura_input import TouchEvent
 from nura_shell import DESK_H, DESK_W, NuraShell, _SimpleKey
