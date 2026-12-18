@@ -171,6 +171,24 @@ def test_tap_sem_duplicar(rotulo, tree_dir):
           app.eventos == ["down", "tap"], str(app.eventos))
 
 
+def test_graca_boot_sem_tap_fantasma(rotulo, tree_dir):
+    print("\n=== %s: graca do boot descarta tap fantasma ===" % rotulo)
+    sh, win, app, inp, _ = novo_shell(tree_dir)
+    TE = inp.TouchEvent
+    cx, cy = win.x + 300, win.y + 200
+    t0 = time.time()
+    sh._input_grace_until = time.monotonic() + 60
+    sh.reader = FakeReader([[TE("down", cx, cy, time=t0)],
+                            [TE("up", cx, cy, time=t0 + 0.1)]])
+    sh._pump_input(); sh._pump_input()
+    check("tap do boot nao chega ao app", app.eventos == [], str(app.eventos))
+    sh._input_grace_until = 0.0
+    sh.reader = FakeReader([[TE("down", cx, cy, time=t0)],
+                            [TE("up", cx, cy, time=t0 + 0.1)]])
+    sh._pump_input(); sh._pump_input()
+    check("toque apos a graca funciona", app.eventos == ["down", "tap"], str(app.eventos))
+
+
 def test_longpress_parado(rotulo, tree_dir):
     print("\n=== %s: long-press com o dedo parado (C3) ===" % rotulo)
     sh, win, app, inp, _ = novo_shell(tree_dir)
@@ -369,6 +387,7 @@ if __name__ == "__main__":
     for rotulo, tree_dir in TREES:
         test_down_e_arrasto(rotulo, tree_dir)
         test_tap_sem_duplicar(rotulo, tree_dir)
+        test_graca_boot_sem_tap_fantasma(rotulo, tree_dir)
         test_longpress_parado(rotulo, tree_dir)
         test_recuperacao_e_fechamento(rotulo, tree_dir)
         test_on_tick_log_uma_vez(rotulo, tree_dir)

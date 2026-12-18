@@ -160,6 +160,15 @@ class NuraShell(object):
         self.theme = T.Theme(theme, ui_scale)
         self.painter = Painter(self.ctx, self.theme)
         self.t0 = time.time()
+        # Jarvis abrindo sozinho (17/12/2026): eventos de toque
+        # enfileirados antes do desktop aparecer (fantasma/stale do
+        # Xorg/evdev) nao podem virar tap no orb/icone. Janela curta
+        # de graca drenando a fila; depois o toque e normal.
+        try:
+            _graca = float(os.environ.get("NURA_BOOT_INPUT_GRACE_S", "1.5"))
+        except ValueError:
+            _graca = 1.5
+        self._input_grace_until = time.monotonic() + max(0.0, min(5.0, _graca))
         self.last_frame = time.time()
         self.bench_timings = None
         self.bench_draw = None
@@ -1403,6 +1412,14 @@ class NuraShell(object):
     def _pump_input(self):
         """Retorna True se despachou algum evento (atividade/dano)."""
         eventos = self.reader.poll() or []
+        if time.monotonic() < getattr(self, "_input_grace_until", 0.0):
+            if eventos:
+                print("[nura] descartando %d evento(s) de toque do boot"
+                      % len(eventos))
+            gesture = getattr(self, "gesture", None)
+            if gesture is not None:
+                gesture.reset()
+            return False
         for ev in eventos:
             self._dispatch(ev)
         # Toque prolongado: o tick precisa rodar mesmo sem eventos
