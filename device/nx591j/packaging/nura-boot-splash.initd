@@ -1,0 +1,17 @@
+#!/sbin/openrc-run
+# NurArm OS — splash cedo (OpenRC) — alternativa ao systemd.
+# Pinta o primeiro quadro da intro antes do shell; fail-safe.
+
+name="nura-boot-splash"
+description="NurArm OS splash cedo (inicializacao limpa)"
+
+command="/usr/bin/python3"
+command_args="-B /usr/share/nura/nura-boot-splash.py"
+command_user="dev"
+output_log="/var/log/nura-boot-splash.log"
+error_log="/var/log/nura-boot-splash.log"
+
+depend() {
+    need localmount
+    before nura-shell
+}
