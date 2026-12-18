@@ -517,17 +517,88 @@ def _normalize(text):
 # --------------------------------------------------------------------
 
 class Voice(object):
-    def __init__(self, cfg, provider, runner=None, which=None):
+    def __init__(self, cfg, provider, runner=None, which=None,
+                 snd_dir="/dev/snd", home=None):
         self.cfg = cfg
         self.provider = provider
         self.runner = runner or _default_runner
         self.which = which or _which
+        self.snd_dir = snd_dir
+        self.home = home or os.path.expanduser("~")
+
+    def _pcm(self, kind):
+        # kind: "c" captura, "p" reproducao (pcmC0D0c / pcmC0D0p)
+        try:
+            names = os.listdir(self.snd_dir)
+        except OSError:
+            return []
+        return sorted(n for n in names
+                      if n.startswith("pcm") and n.endswith(kind))
+
+    def diagnose(self):
+        """Diagnostico somente leitura da voz: PCM e ferramentas.
+
+        Nunca finge: sem PCM de captura nao ha microfone, sem PCM de
+        reproducao nao ha fala, mesmo com os pacotes instalados.
+        """
+        cap, play = self._pcm("c"), self._pcm("p")
+        whisper_model = os.path.join(
+            self.home, ".local/share/nura/whisper.bin")
+        piper_model = os.path.join(
+            self.home, ".local/share/nura/piper.onnx")
+        d = {
+            "pcm_captura": cap, "pcm_reproducao": play,
+            "arecord": bool(self.which("arecord")),
+            "aplay": bool(self.which("aplay")),
+            "whisper_cli": bool(self.which("whisper-cli")),
+            "whisper_modelo": os.path.isfile(whisper_model),
+            "espeak_ng": bool(self.which("espeak-ng")),
+            "piper": bool(self.which("piper")),
+            "piper_modelo": os.path.isfile(piper_model),
+        }
+        d["microfone"] = bool(cap and d["arecord"])
+        d["stt_local"] = bool(d["whisper_cli"] and d["whisper_modelo"])
+        d["fala"] = bool(play and (d["espeak_ng"] or
+                                   (d["piper"] and d["piper_modelo"]
+                                    and d["aplay"])))
+        faltando = []
+        if not cap:
+            faltando.append("PCM de captura (kernel/ADSP/codec)")
+        if not play:
+            faltando.append("PCM de reproducao (kernel/ADSP/codec)")
+        if not d["arecord"] or not d["aplay"]:
+            faltando.append("alsa-utils (arecord/aplay)")
+        if not d["stt_local"]:
+            faltando.append("whisper-cli + modelo em "
+                            "~/.local/share/nura/whisper.bin")
+        if not (d["espeak_ng"] or (d["piper"] and d["piper_modelo"])):
+            faltando.append("espeak-ng ou piper + modelo pt-BR")
+        d["faltando"] = faltando
+        return d
+
+    def diagnose_text(self):
+        d = self.diagnose()
+        linhas = [
+            "microfone: %s" % ("pronto" if d["microfone"]
+                               else "indisponivel"),
+            "reconhecimento local (STT): %s"
+            % ("pronto" if d["stt_local"] else "indisponivel"),
+            "fala local (TTS): %s" % ("pronta" if d["fala"]
+                                      else "indisponivel"),
+        ]
+        if d["faltando"]:
+            linhas.append("falta: " + "; ".join(d["faltando"]))
+        return "\n".join(linhas)
 
     def record(self, seconds=6, out_path=None):
         """Push-to-talk: grava arecord argv fixo em arquivo privado."""
         if not self.which("arecord"):
             raise ActionError("arecord nao encontrado; microfone "
                               "indisponivel neste aparelho")
+        if not self._pcm("c"):
+            raise ActionError("sem PCM de captura em /dev/snd; "
+                              "microfone nao existe para o sistema "
+                              "(kernel/ADSP/codec), pacote nao resolve")
         seconds = max(1, min(30, int(seconds)))
         fd, path = tempfile.mkstemp(prefix="nura-voz-", suffix=".wav")
         os.close(fd)
@@ -548,7 +619,7 @@ class Voice(object):
         if self.which("whisper-cli"):
             rc, out = self.runner(
                 ["whisper-cli", "-m",
-                 os.path.expanduser("~/.local/share/nura/whisper.bin"),
+                 os.path.join(self.home, ".local/share/nura/whisper.bin"),
                  "-l", "pt", "-nt", "-f", wav_path], timeout=120)
             if rc == 0 and out.strip():
                 return out.strip()
@@ -579,6 +650,33 @@ class Voice(object):
             finally:
                 try:
                     os.unlink(path)
+                except OSError:
+                    pass
+        if not self._pcm("p"):
+            raise ActionError("sem PCM de reproducao em /dev/snd; "
+                              "fala nao existe para o sistema "
+                              "(kernel/ADSP/codec), pacote nao resolve")
+        piper_model = os.path.join(
+            self.home, ".local/share/nura/piper.onnx")
+        if self.which("piper") and self.which("aplay") and \
+                os.path.isfile(piper_model):
+            fd, wav = tempfile.mkstemp(prefix="nura-piper-",
+                                       suffix=".wav")
+            os.close(fd)
+            os.chmod(wav, 0o600)
+            try:
+                rc, _out = self.runner(
+                    ["piper", "--model", piper_model,
+                     "--output_file", wav],
+                    timeout=60, stdin_text=text)
+                if rc == 0:
+                    rc, _out = self.runner(["aplay", "-q", wav],
+                                           timeout=60)
+                if rc == 0:
+                    return "piper"
+            finally:
+                try:
+                    os.unlink(wav)
                 except OSError:
                     pass
         if self.which("espeak-ng"):
@@ -1184,6 +1282,9 @@ def main(argv=None):
                  else "modo local (sem chave)",
                  cfg["model"], cfg["base_url"]))
         print("acoes:", assistant.actions.describe())
+        return 0
+    if argv and argv[0] == "--voz-diagnostico":
+        print(assistant.voice.diagnose_text())
         return 0
     if argv and argv[0] in ("--monitor", "--ideias"):
         result = assistant.actions.execute(
