@@ -16,7 +16,9 @@
 #      (nos dois inits: M11)
 #   5. instala e habilita nura-ssh-rede (toggle SSH rede local do
 #      Control Center; o sshd nasce DESLIGADO, so sobe no toggle,
-#      como dev, so no IP da wlan0 -- habilitar nao abre porta)
+#      como dev, so no IP da wlan0 -- habilitar nao abre porta) e
+#      nura-game-mode (toggle Modo jogo; nasce DESLIGADO, trava
+#      termica 55/60 C e bateria no servico)
 #   6. instala a config Xorg glamor+toque INERTE em
 #      /usr/share/nura/xorg/ + drivers evdev/modesetting listados,
 #      SEM habilitar (glamor nao entra persistente sem validacao
@@ -109,6 +111,8 @@ for f in v9/src/nura_shell.py v9/src/nura_terminal.py v9/src/nura_recovery.py \
          packaging/tv-audio.conf.exemplo \
          packaging/ssh_rede_service.py \
          packaging/nura-ssh-rede.service packaging/nura-ssh-rede.initd \
+         packaging/game_mode_service.py \
+         packaging/nura-game-mode.service packaging/nura-game-mode.initd \
          packaging/nura-shell.initd packaging/nura-xauth.py packaging/nura-xorg \
          packaging/nura-xorg-glamor.conf; do
     if [ ! -f "$SRC/$f" ]; then
@@ -232,9 +236,11 @@ if [ "$DRY" = "1" ]; then
             say "(dry-run) systemd: nura-ld36/nura-tv-audio NAO instalados (fonte ausente)"
         fi
         say "(dry-run) systemd: nura-ssh-rede.service em $UNIT_DESTINOS e HABILITADO (toggle SSH rede local; sshd DESLIGADO ate o toggle, como dev, so wlan0:2222)"
+        say "(dry-run) systemd: nura-game-mode.service em $UNIT_DESTINOS e HABILITADO (toggle Modo jogo; DESLIGADO ate o toggle, trava termica 55/60 C)"
     else
         say "(dry-run) OpenRC: nura-shell em /etc/init.d (NAO habilitado); nura-ld36 e nura-tv-audio no runlevel default se a fonte estiver presente"
         say "(dry-run) OpenRC: nura-ssh-rede no runlevel default (sshd DESLIGADO ate o toggle)"
+        say "(dry-run) OpenRC: nura-game-mode no runlevel default (DESLIGADO ate o toggle)"
     fi
     run install -o root -g root -m 0755 "$SRC/packaging/nura-assistant" /usr/bin/nura-assistant
     say "(dry-run) assistente: exemplo de config em $CONF/assistant.json.exemplo (chave real fica em ~/.config/nura/assistant.json 0600, fora do repo)"
@@ -249,6 +255,7 @@ if [ "$DRY" = "1" ]; then
     run install -o root -g root -m 0440 "$SRC/packaging/nura-update-sudoers" /etc/sudoers.d/nura-update
     run install -o root -g root -m 0644 "$SRC/packaging/power_broker.py" "$DEST/power_broker.py"
     run install -o root -g root -m 0644 "$SRC/packaging/ssh_rede_service.py" "$DEST/ssh_rede_service.py"
+    run install -o root -g root -m 0644 "$SRC/packaging/game_mode_service.py" "$DEST/game_mode_service.py"
     say "(dry-run) voz Jarvis: apk add --no-cache alsa-utils espeak-ng (falha = aviso; whisper/piper e modelos sao opcionais do dono; sem PCM fisico a voz segue indisponivel)"
     say "(dry-run) SSH rede local: estado em $STATE/ssh-rede (0700 dev, chave de host propria); ~/.ssh/authorized_keys NUNCA criado nem sobrescrito"
     run install -o root -g root -m 0755 "$SRC/packaging/nura-power" /usr/bin/nura-power
@@ -399,6 +406,7 @@ if [ -d "$DEST/src" ]; then
              /etc/systemd/system/nura-ld36.service /etc/init.d/nura-ld36 \
              /etc/systemd/system/nura-tv-audio.service /etc/init.d/nura-tv-audio \
              /etc/systemd/system/nura-ssh-rede.service /etc/init.d/nura-ssh-rede \
+             /etc/systemd/system/nura-game-mode.service /etc/init.d/nura-game-mode \
              /etc/init.d/nura-shell \
              /etc/sudoers.d/nura-brightness \
              /usr/bin/nura-update /etc/sudoers.d/nura-update \
@@ -417,7 +425,7 @@ if [ -d "$DEST/src" ]; then
     if [ "$UNIT_PRIMARIO" != "/etc/systemd/system" ]; then
         mkdir -p "$BACKUP/unitpath-custom"
         for unidade in nura-shell.service nura-wake.service nura-boot-splash.service \
-                       nura-ld36.service nura-tv-audio.service nura-ssh-rede.service nura-power-broker.service; do
+                       nura-ld36.service nura-tv-audio.service nura-ssh-rede.service nura-game-mode.service nura-power-broker.service; do
             if [ -f "$UNIT_PRIMARIO/$unidade" ]; then
                 cp -a "$UNIT_PRIMARIO/$unidade" \
                     "$BACKUP/unitpath-custom/" 2>/dev/null || true
@@ -497,6 +505,12 @@ if [ "$SYSTEMD_PRESENTE" = "1" ]; then
             ENABLE_FALHOU=1
             say "AVISO: nao consegui instalar nura-ssh-rede.service em $dir; o resto continua"
         fi
+        if ! install -o root -g root -m 0644 \
+                "$SRC/packaging/nura-game-mode.service" \
+                "$dir/nura-game-mode.service"; then
+            ENABLE_FALHOU=1
+            say "AVISO: nao consegui instalar nura-game-mode.service em $dir; o resto continua"
+        fi
     done
     say "systemd: unidades NURA instaladas em $UNIT_DESTINOS"
     # daemon-reload ANTES de qualquer enable/start de unidade recem-
@@ -546,6 +560,14 @@ if [ "$SYSTEMD_PRESENTE" = "1" ]; then
         ENABLE_FALHOU=1
         say "AVISO: nao consegui habilitar nura-ssh-rede.service; o resto continua"
     fi
+    if systemctl enable nura-game-mode.service || \
+       systemctl enable "$UNIT_PRIMARIO/nura-game-mode.service" || \
+       systemctl enable /etc/systemd/system/nura-game-mode.service; then
+        say "systemd: nura-game-mode habilitado (toggle Modo jogo; desligado ate o toggle)"
+    else
+        ENABLE_FALHOU=1
+        say "AVISO: nao consegui habilitar nura-game-mode.service; o resto continua"
+    fi
 else
     install -o root -g root -m 0755 "$SRC/packaging/nura-shell.initd" /etc/init.d/nura-shell
     install -o root -g root -m 0755 "$SRC/packaging/nura-boot-splash.initd" /etc/init.d/nura-boot-splash
@@ -562,6 +584,9 @@ else
     install -o root -g root -m 0755 "$SRC/packaging/nura-ssh-rede.initd" /etc/init.d/nura-ssh-rede
     rc-update add nura-ssh-rede default 2>/dev/null || true
     say "OpenRC: nura-ssh-rede no runlevel default (sshd desligado ate o toggle)"
+    install -o root -g root -m 0755 "$SRC/packaging/nura-game-mode.initd" /etc/init.d/nura-game-mode
+    rc-update add nura-game-mode default 2>/dev/null || true
+    say "OpenRC: nura-game-mode no runlevel default (desligado ate o toggle)"
 fi
 # M11: recovery, teste manual e helper de brilho nao sao exclusivos
 # do systemd. Antes so o ramo systemd os instalava e o OpenRC ficava
@@ -601,6 +626,7 @@ fi
 # A2: broker de energia/carga + helpers estreitos (contrato do desktop).
 install -o root -g root -m 0644 "$SRC/packaging/power_broker.py" "$DEST/power_broker.py"
 install -o root -g root -m 0644 "$SRC/packaging/ssh_rede_service.py" "$DEST/ssh_rede_service.py"
+install -o root -g root -m 0644 "$SRC/packaging/game_mode_service.py" "$DEST/game_mode_service.py"
 if [ -s /home/dev/.ssh/authorized_keys ]; then
     say "SSH rede local: ~/.ssh/authorized_keys do dev presente (preservado)"
 else
@@ -648,7 +674,7 @@ for f in "$DEST/src/nura_shell.py" "$DEST/src/nura_terminal.py" \
          /usr/bin/nura-recovery /usr/bin/nura-test \
          /usr/bin/nura-brightness /usr/bin/nura-update /usr/bin/nura-verify-update \
          /usr/bin/nura-power /usr/bin/nura-charge-control \
-         "$DEST/power_broker.py" "$DEST/ssh_rede_service.py" \
+         "$DEST/power_broker.py" "$DEST/ssh_rede_service.py" "$DEST/game_mode_service.py" \
          "$DEST/nura-xauth.py" /usr/bin/nura-xorg \
          "$DEST/xorg/nura-xorg-glamor.conf"; do
     if [ ! -e "$f" ]; then
@@ -699,10 +725,14 @@ if [ "$SYSTEMD_PRESENTE" = "1" ]; then
             say "FALTA: $dir/nura-ssh-rede.service"
             FALHAS=1
         fi
+        if [ ! -e "$dir/nura-game-mode.service" ]; then
+            say "FALTA: $dir/nura-game-mode.service"
+            FALHAS=1
+        fi
     done
 fi
 if [ "$ENABLE_FALHOU" = "1" ]; then
-    say "FALTA: habilitar nura-ld36/nura-tv-audio/nura-ssh-rede (destinos: $UNIT_DESTINOS; tente: systemctl daemon-reload && systemctl enable nura-ld36.service nura-tv-audio.service nura-ssh-rede.service)"
+    say "FALTA: habilitar nura-ld36/nura-tv-audio/nura-ssh-rede/nura-game-mode (destinos: $UNIT_DESTINOS; tente: systemctl daemon-reload && systemctl enable nura-ld36.service nura-tv-audio.service nura-ssh-rede.service nura-game-mode.service)"
     FALHAS=1
 fi
 if [ "$FALHAS" != "0" ]; then
@@ -729,6 +759,7 @@ say "    systemctl enable nura-shell.service"
 say "glamor+toque NAO habilitado: config inerte em $DEST/xorg/nura-xorg-glamor.conf"
 say "TV + som: servico nura-tv-audio habilitado; som so com receptor em $CONF/tv-audio.conf e pacotes instalados"
 say "SSH rede local: servico nura-ssh-rede habilitado; sshd DESLIGADO ate o toggle no Control Center (dev, so IP da wlan0, porta 2222, so chave)"
+say "Modo jogo: servico nura-game-mode habilitado; DESLIGADO ate o toggle no Control Center (trava termica 55/60 C, bateria 30%)"
 if [ "$SSH_REDE_PKG_OK" != "1" ]; then
     say "AVISO: sshd ausente; instale openssh antes de usar o toggle SSH rede local"
 fi

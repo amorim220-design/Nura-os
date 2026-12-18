@@ -767,6 +767,91 @@ def _ssh_rede_action(state, path=SSH_REDE_SOCKET):
     return act
 
 
+# ---------------- Modo jogo (alto desempenho) ----------------
+# Servico nura-game-mode (root so pelo scaling_governor) escuta no
+# socket abaixo; o desktop (dev) so manda status/start/stop. O
+# servico tem trava termica propria (recusa >=55 C, desliga e
+# restaura >=60 C, bateria <30% sem carregador recusa) e reporta a
+# GPU de verdade (render node) -- sem servico, indisponivel com
+# motivo; sem GPU, o cartao diz que e so CPU. Nada inventado.
+GAME_MODE_SOCKET = "/run/nura/game-mode/toggle"
+GAME_MODE_STATES = ("idle", "live", "blocked", "error", "offline")
+GAME_MODE_BLOCKED = {
+    "superaquecido": "quente demais; espere esfriar (trava 55/60 C)",
+    "bateria-baixa": "bateria abaixo de 30% sem carregador",
+    "sem-governor-performance": "governor performance indisponivel",
+}
+
+
+def game_mode_request(cmd="status", path=GAME_MODE_SOCKET):
+    """Uma palavra fixa; devolve (estado, motivo, gpu, temp)."""
+    import socket as _socket
+    try:
+        with _socket.socket(_socket.AF_UNIX) as s:
+            s.settimeout(0.3)
+            s.connect(path)
+            s.sendall(cmd.encode("ascii"))
+            parts = s.recv(96).decode("ascii").strip().split()
+    except (OSError, UnicodeError):
+        return "offline", "", False, None
+    if not parts or parts[0] not in GAME_MODE_STATES:
+        return "offline", "", False, None
+    reason, gpu, temp = "", False, None
+    for part in parts[1:]:
+        if part == "gpu=on":
+            gpu = True
+        elif part.startswith("temp=") and part[5:] != "-":
+            try:
+                temp = float(part[5:])
+            except ValueError:
+                temp = None
+        elif not reason:
+            reason = part
+    return parts[0], reason, gpu, temp
+
+
+def probe_game_mode(path=GAME_MODE_SOCKET):
+    state, reason, gpu, temp = game_mode_request("status", path)
+    if state == "offline":
+        return {"available": False, "state": state, "gpu": False,
+                "temp": None, "value": "servico indisponivel",
+                "on": False,
+                "reason": "servico nura-game-mode nao responde em "
+                          + path}
+    temp_txt = (" - %.0f C" % temp) if temp is not None else ""
+    if state == "live":
+        value = "ligado - CPU performance%s%s" % (
+            " + GPU" if gpu else " (sem GPU)", temp_txt)
+        why = ""
+    elif state == "blocked":
+        value = "bloqueado" + temp_txt
+        why = GAME_MODE_BLOCKED.get(reason, reason or "bloqueado")
+    elif state == "error":
+        value, why = "erro no governor", "escrita recusada; veja o log"
+    else:
+        value = "desligado%s%s" % (
+            " - GPU presente" if gpu else " - sem GPU", temp_txt)
+        why = ""
+    return {"available": True, "state": state, "gpu": gpu,
+            "temp": temp, "value": value, "on": state == "live",
+            "reason": why}
+
+
+def _game_mode_action(state, path=GAME_MODE_SOCKET):
+    def act():
+        cmd = "stop" if state == "live" else "start"
+        result, reason, _gpu, _temp = game_mode_request(cmd, path)
+        if result == "blocked":
+            return "Modo jogo: " + GAME_MODE_BLOCKED.get(
+                reason, reason or "bloqueado")
+        if result in ("error", "offline"):
+            return "Modo jogo: " + (
+                "erro no governor" if result == "error"
+                else "servico indisponivel")
+        return None
+    return act
+
+
 def probe_system(si):
     """Informacoes do sistema via nura_sysinfo (None se nao houver)."""
     if si is None:
@@ -1284,6 +1369,28 @@ def build_controls(si, root=SYS_ROOT, proc=PROC_ROOT):
                 "so na sua rede. Conectar: ssh -p 2222 dev@<IP>."),
         extra={"ssh_rede_state": ssh_rede["state"],
                "ssh_rede_detail": ssh_rede["detail"]}))
+
+
+    # ---------------- Modo jogo (alto desempenho) ----------------
+    game = probe_game_mode()
+    out.append(Control(
+        name="Modo jogo", icon="cpu",
+        available=bool(game["available"] and mod_ok),
+        reason=_reason(game, mod_ok),
+        value=game["value"] if mod_ok else "indisponivel",
+        action=(_game_mode_action(game["state"])
+                if (game["available"] and mod_ok) else None),
+        kind="toggle",
+        state=game["on"] if (game["available"] and mod_ok) else None,
+        detail=("Governor performance nas CPUs para jogos nativos, "
+                "com trava termica: recusa a partir de 55 C, desliga "
+                "e restaura sozinho a 60 C, e nao liga com bateria "
+                "abaixo de 30% sem carregador. A GPU so entra quando "
+                "a imagem de boot a trouxer ligada; sem ela o modo "
+                "jogo e so CPU e o cartao mostra isso."),
+        extra={"game_mode_state": game["state"],
+               "game_mode_gpu": game["gpu"],
+               "game_mode_temp": game["temp"]}))
 
     # ---------------- Orientacao ----------------
     out.append(Control(

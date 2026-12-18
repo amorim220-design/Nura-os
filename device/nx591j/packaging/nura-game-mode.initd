@@ -1,0 +1,22 @@
+#!/sbin/openrc-run
+# NurArm OS — Modo jogo (OpenRC) — alternativa ao systemd.
+# Root so pelo scaling_governor; nasce desligado, quem liga e o
+# toggle "Modo jogo" do Control Center. Trava termica no servico.
+
+name="nura-game-mode"
+description="NurArm OS Modo jogo (toggle, trava termica)"
+command="/usr/bin/python3"
+command_args="-B /usr/share/nura/game_mode_service.py"
+command_background="yes"
+pidfile="/run/${RC_SVCNAME}.pid"
+output_log="/var/log/nura-game-mode.log"
+error_log="/var/log/nura-game-mode.log"
+export NURA_GAME_MODE_DESKTOP_UID=10000
+
+depend() {
+    need localmount
+}
+
+start_pre() {
+    checkpath -d -o root:dev -m 0750 /run/nura/game-mode
+}
