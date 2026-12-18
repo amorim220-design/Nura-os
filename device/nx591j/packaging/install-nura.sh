@@ -210,6 +210,7 @@ if [ "$DRY" = "1" ]; then
     run apk add --no-cache python3 py3-cairo
     run apk add --no-cache xf86-input-evdev xf86-video-modesetting
     say "(dry-run) TV + som: apk add --no-cache pulseaudio bluez bluez-systemd bluez-alsa bluez-alsa-systemd bluez-alsa-utils alsa-utils alsa-utils-systemd alsa-plugins-pulse (falha = aviso, video segue)"
+    say "(dry-run) voz Jarvis: apk add --no-cache alsa-utils espeak-ng (falha = aviso; whisper/piper e modelos sao opcionais do dono; sem PCM fisico a voz segue indisponivel)"
     say "(dry-run) SSH rede local: apk add --no-cache openssh se nao houver sshd/sshd.pam (falha = aviso, toggle mostra bloqueado)"
     run mkdir -p "$DEST" "$CONF" "$STATE/backup"
     say "(dry-run) backup da instalacao anterior em $STATE/backup (se houver)"
@@ -248,6 +249,7 @@ if [ "$DRY" = "1" ]; then
     run install -o root -g root -m 0440 "$SRC/packaging/nura-update-sudoers" /etc/sudoers.d/nura-update
     run install -o root -g root -m 0644 "$SRC/packaging/power_broker.py" "$DEST/power_broker.py"
     run install -o root -g root -m 0644 "$SRC/packaging/ssh_rede_service.py" "$DEST/ssh_rede_service.py"
+    say "(dry-run) voz Jarvis: apk add --no-cache alsa-utils espeak-ng (falha = aviso; whisper/piper e modelos sao opcionais do dono; sem PCM fisico a voz segue indisponivel)"
     say "(dry-run) SSH rede local: estado em $STATE/ssh-rede (0700 dev, chave de host propria); ~/.ssh/authorized_keys NUNCA criado nem sobrescrito"
     run install -o root -g root -m 0755 "$SRC/packaging/nura-power" /usr/bin/nura-power
     run install -o root -g root -m 0755 "$SRC/packaging/nura-charge-control" /usr/bin/nura-charge-control
@@ -326,6 +328,20 @@ elif apk add --no-cache pulseaudio bluez bluez-systemd bluez-alsa bluez-alsa-sys
 else
     TV_AUDIO_PKG_OK=0
     say "AVISO: nao consegui instalar pacotes TV + som (offline ou repo); espelhamento de video segue, som indisponivel ate os pacotes existirem"
+fi
+
+# Voz do Jarvis: arecord/aplay + espeak-ng locais. whisper-cli e
+# piper (com modelos pt-BR em ~/.local/share/nura/) sao opcionais do
+# dono. Pacote nao cria PCM: sem placa ALSA no kernel/ADSP, o
+# diagnostico (nura-assistant --voz-diagnostico) diz indisponivel.
+VOZ_PKG_OK=1
+if command -v arecord >/dev/null 2>&1 && command -v espeak-ng >/dev/null 2>&1; then
+    say "pacotes de voz ja presentes; apk pulado"
+elif apk add --no-cache alsa-utils espeak-ng; then
+    say "pacotes de voz instalados: alsa-utils espeak-ng"
+else
+    VOZ_PKG_OK=0
+    say "AVISO: nao consegui instalar pacotes de voz (offline ou repo); Jarvis segue por texto"
 fi
 
 # SSH rede local: precisa de um sshd (o de fabrica ja existe no
@@ -715,6 +731,9 @@ say "TV + som: servico nura-tv-audio habilitado; som so com receptor em $CONF/tv
 say "SSH rede local: servico nura-ssh-rede habilitado; sshd DESLIGADO ate o toggle no Control Center (dev, so IP da wlan0, porta 2222, so chave)"
 if [ "$SSH_REDE_PKG_OK" != "1" ]; then
     say "AVISO: sshd ausente; instale openssh antes de usar o toggle SSH rede local"
+fi
+if [ "$VOZ_PKG_OK" != "1" ]; then
+    say "AVISO: pacotes de voz ausentes; instale alsa-utils espeak-ng e confira com nura-assistant --voz-diagnostico"
 fi
 if [ "$TV_AUDIO_PKG_OK" != "1" ]; then
     say "AVISO: pacotes TV + som ausentes; instale pulseaudio bluez bluez-alsa alsa-utils antes de testar o som"

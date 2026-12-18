@@ -41,8 +41,17 @@ copiar personagem de ninguém.
   - `carga` e `energia` — destrutivas, exigem confirmação ("sim").
 - **Voz**: push-to-talk grava com `arecord` (argv fixo, arquivo
   temporário 0600); STT/TTS pela API do provedor ou ferramentas
-  locais quando presentes (whisper.cpp, espeak-ng). Sem ferramenta,
-  erro honesto — nada é fingido.
+  locais quando presentes (whisper.cpp, piper, espeak-ng). Sem
+  ferramenta, erro honesto — nada é fingido.
+- **Diagnóstico de voz**: `nura-assistant --voz-diagnostico` (somente
+  leitura) separa o que falta: PCM de captura/reprodução em
+  `/dev/snd` (kernel/ADSP/codec — pacote não cria), `alsa-utils`,
+  `whisper-cli` + modelo em `~/.local/share/nura/whisper.bin`,
+  `espeak-ng` ou `piper` + modelo pt-BR em
+  `~/.local/share/nura/piper.onnx`. O instalador instala
+  `alsa-utils` + `espeak-ng` (falha = aviso); whisper/piper e os
+  modelos são opcionais do dono. Sem PCM físico, microfone e fala
+  seguem indisponíveis mesmo com os pacotes.
 - **Modo local (sem chave/rede)**: status, hora, brilho, espelhar na
   TV, abrir aplicativo e ajuda, por comandos em pt-BR. O assistente
   diz que está em modo local.

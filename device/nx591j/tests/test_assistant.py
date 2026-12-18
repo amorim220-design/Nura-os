@@ -135,10 +135,14 @@ def main():
 
     # voz: fallbacks honestos e TTS local argv fixo
     log3 = []
+    import tempfile as _tf
+    _snd = _tf.mkdtemp(prefix="nura-snd-")
+    open(os.path.join(_snd, "pcmC0D0c"), "w").close()
+    open(os.path.join(_snd, "pcmC0D0p"), "w").close()
     voice = A.Voice(cfg_on, A.Provider({"api_key": ""}),
                     runner=fake_runner_factory(log3),
                     which=lambda n: "/usr/bin/espeak-ng"
-                    if n == "espeak-ng" else None)
+                    if n == "espeak-ng" else None, snd_dir=_snd)
     check("TTS local espeak-ng", voice.speak("ola") == "espeak-ng"
           and log3[-1][0] == "espeak-ng")
     voice2 = A.Voice(cfg_on, A.Provider({"api_key": ""}),
@@ -154,6 +158,30 @@ def main():
         check("sem STT = erro honesto", False)
     except A.ActionError:
         check("sem STT = erro honesto", True)
+
+    # diagnostico de voz: sem PCM nao finge microfone/fala
+    _vazio = _tf.mkdtemp(prefix="nura-snd-vazio-")
+    open(os.path.join(_vazio, "timer"), "w").close()
+    vd = A.Voice(cfg_on, A.Provider({"api_key": ""}),
+                 runner=fake_runner_factory([]),
+                 which=lambda n: "/usr/bin/" + n, snd_dir=_vazio,
+                 home=_vazio)
+    d = vd.diagnose()
+    check("diagnostico sem PCM = indisponivel honesto",
+          d["microfone"] is False and d["fala"] is False
+          and any("PCM de captura" in f for f in d["faltando"]))
+    try:
+        vd.record()
+        check("record sem PCM = erro honesto", False)
+    except A.ActionError as exc:
+        check("record sem PCM = erro honesto", "PCM" in str(exc))
+    try:
+        vd.speak("ola")
+        check("speak sem PCM = erro honesto", False)
+    except A.ActionError as exc:
+        check("speak sem PCM = erro honesto", "PCM" in str(exc))
+    check("diagnostico texto legivel",
+          "indisponivel" in vd.diagnose_text())
 
     # painel: instancia, conversa e desenha (cairo se houver)
     app = A.AssistantApp(assistant=off)
