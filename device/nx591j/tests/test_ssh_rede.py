@@ -212,7 +212,7 @@ check("cartao SSH rede local registrado (toggle)",
 check("cartao sem servico/sem sysinfo: indisponivel, sem acao",
       card and not card[0].available and card[0].action is None
       and card[0].state is not True)
-check("11 controles no total", len(cards) == 11, len(cards))
+check("12 controles no total", len(cards) == 12, len(cards))
 
 # --- unidades e instalador ------------------------------------------
 def ler(nome):
