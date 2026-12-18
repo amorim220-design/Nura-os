@@ -1,0 +1,26 @@
+[Unit]
+Description=NurArm OS Modo jogo (toggle do Control Center)
+Documentation=file:/usr/share/nura/docs/MODO-JOGO.md
+After=local-fs.target
+
+[Service]
+Type=simple
+# Root so porque scaling_governor exige; o desktop continua dev e
+# so manda status/start/stop pelo socket (peercred). Nasce DESLIGADO:
+# habilitar a unidade nao muda governor nenhum. Trava termica no
+# servico: recusa >=55 C, desliga e restaura sozinho >=60 C.
+Environment=NURA_GAME_MODE_DESKTOP_UID=10000
+RuntimeDirectory=nura/game-mode
+RuntimeDirectoryMode=0750
+ExecStart=/usr/bin/python3 -B /usr/share/nura/game_mode_service.py
+Restart=on-failure
+RestartSec=2
+KillSignal=SIGTERM
+TimeoutStopSec=10
+ProtectSystem=full
+PrivateTmp=true
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
