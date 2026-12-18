@@ -110,6 +110,35 @@ _ENV_ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.S)
 _SHELL_EXPAND_RE = re.compile(r"\$\(|`|\$\{?[A-Za-z_]")
 
 
+#: Wrapper de prioridade do Modo jogo (Game Hub): tenta nice -5 e
+#: ionice best-effort 0 no proprio processo e executa o jogo. Sem
+#: privilegio o nice negativo e recusado pelo kernel e o jogo abre
+#: mesmo assim, com a prioridade que der -- degradar, nunca falhar
+#: por prioridade e nunca pedir sudo. Prioridade e do processo do
+#: jogo; ao sair, some com ele (reversivel por construcao).
+_GAME_PRIORITY_WRAPPER = (
+    "import os, shutil, sys\n"
+    "argv = sys.argv[2:]\n"
+    "try:\n"
+    "    os.nice(-5)\n"
+    "except Exception:\n"
+    "    pass\n"
+    "ionice = shutil.which('ionice')\n"
+    "if ionice:\n"
+    "    try:\n"
+    "        os.execvp(ionice, [ionice, '-c2', '-n0', '--'] + argv)\n"
+    "    except OSError:\n"
+    "        pass\n"
+    "os.execvp(argv[0], argv)\n"
+)
+
+
+def _priority_argv(argv):
+    """argv do jogo atras do wrapper de prioridade (sem shell)."""
+    return [sys.executable or "python3", "-c",
+            _GAME_PRIORITY_WRAPPER, "--"] + list(argv)
+
+
 def _parse_launch(cmd):
     """Traduz um comando de catalogo em (argv, env_extra).
 
@@ -491,12 +520,17 @@ class NuraShell(object):
         y = max(0, min(DESK_H - self.theme.taskbar_h - h, y))
         return x, y
 
-    def launch(self, cmd):
+    def launch(self, cmd, priority=False, on_exit=None):
         """Executa um comando real (usado pelo Start e pelo Game Hub).
 
         Sem shell (A11): argv via _parse_launch, filho guardado em
         _children e reapado no tick -- nada de zumbi nem de expansao
         de metacaracteres vindos de .desktop/catalogo.
+
+        priority=True (Modo jogo do Game Hub) executa atras do
+        wrapper nice/ionice que degrada sem privilegio; on_exit e
+        chamado uma vez quando o filho termina e e reapado no tick
+        (e assim que o Game Hub restaura o modo jogo ao sair).
         """
         try:
             import subprocess
@@ -506,9 +540,11 @@ class NuraShell(object):
                 env = dict(os.environ)
                 env.update(extra)
             self._reap_children()
-            proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL,
+            exec_argv = _priority_argv(argv) if priority else argv
+            proc = subprocess.Popen(exec_argv, stdin=subprocess.DEVNULL,
                                     stdout=subprocess.DEVNULL,
                                     stderr=subprocess.DEVNULL, env=env)
+            proc._nura_on_exit = on_exit
             children = getattr(self, "_children", None)
             if children is None:
                 children = self._children = []
@@ -529,8 +565,17 @@ class NuraShell(object):
             try:
                 if proc.poll() is None:
                     vivos.append(proc)
+                    continue
             except Exception:
                 pass
+            on_exit = getattr(proc, "_nura_on_exit", None)
+            proc._nura_on_exit = None
+            if on_exit is not None:
+                try:
+                    on_exit()
+                except Exception as e:
+                    self.notify("callback de saida falhou: %s" % e,
+                                "err")
         self._children = vivos
 
     # ==================================================================

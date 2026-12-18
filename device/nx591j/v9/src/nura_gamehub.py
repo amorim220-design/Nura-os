@@ -4,7 +4,21 @@
 O Game Hub e um *catalogo honesto* do que existe de fato no aparelho:
 
   * **Biblioteca**   -> jogos declarados nos `.desktop` do sistema
-                       (`Categories=Game;...`) que realmente existem.
+                       (`Categories=Game;...`) que realmente existem,
+                       filtrados em Nativos / Ports de PC /
+                       Emuladores pelo que esta instalado de fato.
+  * **Modo jogo**    -> toggle por jogo: ao jogar com ele ligado,
+                       ativa o servico nura-game-mode (governor
+                       performance com trava termica/bateria do
+                       PR #43) e a prioridade do processo, e
+                       restaura ao sair. RAM "dedicada" e
+                       prioridade + RAM livre mostrada, nunca
+                       reserva fisica exclusiva; GPU/aceleracao
+                       so quando presentes na build, com o estado
+                       real na tela. Port de PC fechado (Windows
+                       x86) nao vira nativo: so aparece aqui se
+                       estiver instalado via camada de traducao
+                       ou engine aberta, sem promessa de titulo.
   * **Emuladores**   -> binarios de emulador que estao de fato no PATH
                        (os ausentes aparecem marcados, nunca sao
                        instalados pelo hub).
@@ -80,9 +94,30 @@ try:
 except ImportError:
     SysInfo = None
 
+try:
+    from nura_game_mode_client import (
+        GAME_MODE_SOCKET, game_mode_reason_text, game_mode_request,
+        probe_game_mode)
+except Exception:                                     # pragma: no cover
+    GAME_MODE_SOCKET = "/run/nura/game-mode/toggle"
+
+    def game_mode_request(cmd="status", path=GAME_MODE_SOCKET):
+        return "offline", "", False, None
+
+    def game_mode_reason_text(reason):
+        return reason or "bloqueado"
+
+    def probe_game_mode(path=GAME_MODE_SOCKET, request=None):
+        return {"available": False, "state": "offline", "gpu": False,
+                "temp": None, "value": "servico indisponivel",
+                "on": False,
+                "reason": "cliente do modo jogo indisponivel"}
+
 __all__ = ["GameEntry", "GameHub", "scan_games", "scan_emulators",
            "scan_roms", "scan_controllers", "graphics_status",
-           "emulator_catalog", "EMULATORS", "ROM_EXTENSIONS"]
+           "emulator_catalog", "EMULATORS", "ROM_EXTENSIONS",
+           "classify_source", "system_status", "SOURCE_LABELS",
+           "LIBRARY_FILTERS"]
 
 
 # --------------------------------------------------------------------
@@ -193,6 +228,19 @@ NO_ACCEL_NOTE = "sem aceleracao 3D (sem GPU/OpenGL)"
 NO_ACCEL_BANNER = "sem aceleracao 3D — jogos 3D nao sao viáveis"
 
 TABS = ("Biblioteca", "Emuladores", "Controles", "Configuracoes")
+
+#: origem honesta de cada item da biblioteca. "port" so quando o
+#: .desktop declara (X-NurArm-Source=port, convencao de empacotamento
+#: de port com engine aberta) ou o Exec passa por camada de traducao
+#: de PC/Windows conhecida -- nunca por nome bonito do jogo.
+SOURCE_LABELS = {"nativo": "Nativo", "port": "Port de PC",
+                 "emulador": "Emulador"}
+LIBRARY_FILTERS = (("todos", "Todos"), ("nativo", "Nativos"),
+                   ("port", "Ports de PC"), ("emulador", "Emuladores"))
+PORT_RUNNERS = ("wine", "wine64", "box64", "box86", "proton",
+                "lutris", "gamescope-wine")
+PORT_SOURCE_VALUES = ("port", "pc-port", "windows", "pc")
+NATIVE_SOURCE_VALUES = ("nativo", "native", "linux")
 
 #: codigos de campo do Exec (nao existem para um jogo sem arquivo)
 _FIELD_CODE = re.compile(r"%[fFuUicdDkmNvN]")
@@ -420,6 +468,35 @@ def _default_rom_dirs():
     return out
 
 
+def classify_source(kind="jogo", program="", args=(), data=None):
+    """Origem do item: "nativo" | "port" | "emulador".
+
+    Honesto por construcao: ROM/emulador e emulador; port so com
+    declaracao X-NurArm-Source/X-NURA-Source no .desktop, Exec por
+    camada de traducao conhecida (wine/box64/proton/lutris) ou
+    alvo .exe/.bat; o resto e jogo Linux instalado (nativo). Um
+    titulo de PC fechado sem nada disso instalado simplesmente nao
+    aparece -- o hub nao promete port que nao existe no aparelho.
+    """
+    if kind in ("rom", "emulador"):
+        return "emulador"
+    data = data or {}
+    declared = (data.get("X-NurArm-Source")
+                or data.get("X-NURA-Source") or "").strip().lower()
+    if declared in PORT_SOURCE_VALUES:
+        return "port"
+    if declared in NATIVE_SOURCE_VALUES:
+        return "nativo"
+    prog = os.path.basename(program or "").lower()
+    if prog in PORT_RUNNERS:
+        return "port"
+    for arg in list(args or ()) + [program or ""]:
+        low = str(arg).lower()
+        if low.endswith((".exe", ".bat", ".msi")):
+            return "port"
+    return "nativo"
+
+
 # --------------------------------------------------------------------
 # GameEntry
 # --------------------------------------------------------------------
@@ -429,7 +506,7 @@ class GameEntry(object):
 
     def __init__(self, name="", path="", launch_cmd=None, kind="jogo",
                  icon="gamepad", size="-", platform="Linux", playable=False,
-                 reason="", size_bytes=0):
+                 reason="", size_bytes=0, source=None):
         self.name = name or "sem nome"
         self.path = path or ""
         self.launch_cmd = launch_cmd
@@ -440,6 +517,9 @@ class GameEntry(object):
         self.platform = platform
         self.playable = bool(playable)
         self.reason = reason or ""
+        # nativo | port | emulador (filtro da biblioteca)
+        self.source = source if source in SOURCE_LABELS else \
+            classify_source(kind=kind)
 
     def as_dict(self):
         return {
@@ -453,11 +533,12 @@ class GameEntry(object):
             "platform": self.platform,
             "playable": self.playable,
             "reason": self.reason,
+            "source": self.source,
         }
 
     def __repr__(self):
-        return "<GameEntry %r kind=%s playable=%s>" % (
-            self.name, self.kind, self.playable)
+        return "<GameEntry %r kind=%s source=%s playable=%s>" % (
+            self.name, self.kind, self.source, self.playable)
 
 
 # --------------------------------------------------------------------
@@ -561,6 +642,8 @@ def scan_games(dirs=None, emulators=None):
             playable=playable,
             reason=reason,
             size_bytes=size_bytes,
+            source=classify_source(kind=kind, program=program,
+                                   args=args, data=data),
         ))
     out.sort(key=lambda e: e.name.lower())
     return out
@@ -677,6 +760,7 @@ def scan_roms(dirs=None, limit=500, max_depth=3, deadline=None):
                     playable=playable,
                     reason=reason,
                     size_bytes=size_bytes,
+                    source="emulador",
                 ))
                 if len(out) >= limit:
                     return out
@@ -866,6 +950,74 @@ def graphics_status():
             "detail": detail}
 
 
+def system_status(sysinfo=None, gfx=None, game=None):
+    """Estado real p/ a faixa do Game Hub (nada inventado).
+
+    Governor e RAM vem do nura_sysinfo; temperatura e GPU do
+    servico nura-game-mode; aceleracao do graphics_status. Campo
+    sem leitura vira None e a tela mostra "sem leitura", nunca um
+    numero chutado. RAM e a disponivel (MemAvailable): e o que o
+    jogo pode usar; nao existe reserva exclusiva de RAM.
+    """
+    governor = None
+    ram_available = None
+    si = sysinfo
+    if si is None and SysInfo is not None:
+        try:
+            si = SysInfo()
+        except Exception:
+            si = None
+    if si is not None:
+        try:
+            govs = [g for g in (si.cpu_governor() or []) if g]
+        except Exception:
+            govs = []
+        if govs:
+            uniq = sorted(set(govs))
+            governor = uniq[0] if len(uniq) == 1 else "/".join(uniq)
+        try:
+            ram = si.ram_info() or {}
+        except Exception:
+            ram = {}
+        avail_kb = ram.get("available_kb")
+        if avail_kb:
+            ram_available = human_size(int(avail_kb) * 1024)
+    gfx = gfx or {}
+    game = game or {}
+    return {
+        "governor": governor,
+        "ram_available": ram_available,
+        "temp": game.get("temp"),
+        "gpu": bool(game.get("gpu")),
+        "gpu_known": bool(game.get("available")),
+        "accel": bool(gfx.get("accel")),
+        "accel_note": gfx.get("note") or NO_ACCEL_NOTE,
+        "game_state": game.get("state") or "offline",
+        "game_value": game.get("value") or "servico indisponivel",
+        "game_reason": game.get("reason") or "",
+    }
+
+
+def _status_lines(status):
+    """Duas linhas honestas da faixa de estado da biblioteca."""
+    temp = status.get("temp")
+    line1 = "Modo jogo: %s | CPU: %s | Temp: %s" % (
+        status.get("game_value") or "servico indisponivel",
+        status.get("governor") or "sem leitura",
+        ("%.0f C" % temp) if temp is not None else "sem leitura")
+    if not status.get("gpu_known"):
+        gpu_txt = "sem leitura (servico fora)"
+    elif status.get("gpu"):
+        gpu_txt = "presente"
+    else:
+        gpu_txt = "ausente nesta build"
+    line2 = "RAM livre: %s | GPU: %s | %s" % (
+        status.get("ram_available") or "sem leitura", gpu_txt,
+        "aceleracao 3D disponivel" if status.get("accel")
+        else NO_ACCEL_BANNER)
+    return line1, line2
+
+
 # --------------------------------------------------------------------
 # o aplicativo
 # --------------------------------------------------------------------
@@ -897,6 +1049,26 @@ class GameHub(App):
         # diretorios usados pelas varreduras (None = padrao do sistema)
         self.game_dirs = None
         self.rom_dirs = None
+
+        # biblioteca: filtro por origem + Modo jogo por jogo.
+        # O toggle nasce DESLIGADO para todo jogo; quem liga e o
+        # dono, jogo a jogo. _game_mode_refs conta jogos rodando
+        # com o modo ligado por nos (restaura quando o ultimo sai);
+        # se ja estava ligado pelo Control Center, nao desligamos.
+        self.filter = "todos"
+        self.game_mode_per_game = set()
+        self.game_mode_socket = GAME_MODE_SOCKET
+        self.game_mode_request_fn = None   # injecao p/ teste
+        self.sysinfo = None                # injecao p/ teste
+        self.game_status = {"available": False, "state": "offline",
+                            "gpu": False, "temp": None,
+                            "value": "nao verificado", "on": False,
+                            "reason": ""}
+        self.sys_status = system_status(gfx=self.gfx,
+                                        game=self.game_status)
+        self._game_mode_refs = 0
+        self._game_mode_ours = False
+        self._status_acc = 0.0
 
         # leitura ao vivo do joystick
         self.ctrl_test = False
@@ -931,6 +1103,10 @@ class GameHub(App):
 
     def on_close(self):
         self._close_js()
+        # Fechar o hub nao desliga jogo rodando; sem jogo nosso
+        # rodando, nao deixar performance preso por nossa causa.
+        if self._game_mode_ours and self._game_mode_refs <= 0:
+            self._stop_game_mode()
 
     def on_focus(self, focused):
         pass
@@ -957,7 +1133,56 @@ class GameHub(App):
             self.roms = []
         self.controllers = scan_controllers()
         self._sync_js_path()
+        self._refresh_game_status()
         return self
+
+    def _request_game_mode(self, cmd):
+        fn = self.game_mode_request_fn or game_mode_request
+        return fn(cmd, self.game_mode_socket)
+
+    def _refresh_game_status(self):
+        self.game_status = probe_game_mode(
+            self.game_mode_socket,
+            request=lambda cmd, path: self._request_game_mode(cmd))
+        self.sys_status = system_status(sysinfo=self.sysinfo,
+                                        gfx=self.gfx,
+                                        game=self.game_status)
+        return self.game_status
+
+    @staticmethod
+    def _entry_key(entry):
+        return (getattr(entry, "path", "") or "",
+                getattr(entry, "name", "") or "")
+
+    def game_mode_enabled(self, entry):
+        return self._entry_key(entry) in self.game_mode_per_game
+
+    def _toggle_game_mode(self, entry):
+        key = self._entry_key(entry)
+        if key in self.game_mode_per_game:
+            self.game_mode_per_game.discard(key)
+            self._notify("Modo jogo desligado para %s" % entry.name)
+        else:
+            self.game_mode_per_game.add(key)
+            self._refresh_game_status()
+            if not self.game_status.get("available"):
+                self._notify(
+                    "Modo jogo marcado para %s, mas o servico "
+                    "nura-game-mode nao responde" % entry.name, "warn")
+            elif not self.game_status.get("gpu"):
+                self._notify(
+                    "Modo jogo ligado para %s (CPU + prioridade; "
+                    "sem GPU nesta build)" % entry.name)
+            else:
+                self._notify("Modo jogo ligado para %s" % entry.name)
+        return self.game_mode_enabled(entry)
+
+    def _library_items(self):
+        items = list(self.entries) + list(self.roms)
+        if self.filter == "todos":
+            return items
+        return [e for e in items
+                if getattr(e, "source", "nativo") == self.filter]
 
     def _scan_roms_later(self):
         """Busca as ROMs (uma vez, depois que a janela ja apareceu)."""
@@ -1053,6 +1278,36 @@ class GameHub(App):
     # acoes
     # ---------------------------------------------------------------
 
+    def _stop_game_mode(self):
+        """Desliga o modo jogo se fomos nos que ligamos."""
+        if not self._game_mode_ours:
+            return
+        self._game_mode_ours = False
+        state, reason, _gpu, _temp = self._request_game_mode("stop")
+        self._refresh_game_status()
+        if state == "error":
+            self._notify("Modo jogo: restaurar governor falhou; "
+                         "veja o log do servico", "error")
+
+    def _game_exited(self):
+        """Callback do shell: um jogo com modo jogo terminou."""
+        if self._game_mode_refs > 0:
+            self._game_mode_refs -= 1
+        if self._game_mode_refs <= 0:
+            self._stop_game_mode()
+            self._notify("Jogo encerrado: modo jogo restaurado")
+
+    @staticmethod
+    def _launch_supports(shell):
+        """shell.launch aceita priority/on_exit? (shell antigo nao)"""
+        fn = getattr(shell, "launch", None)
+        code = getattr(fn, "__code__", None)
+        if code is None:
+            return False
+        names = code.co_varnames[:code.co_argcount
+                                 + code.co_kwonlyargcount]
+        return "priority" in names and "on_exit" in names
+
     def _launch_entry(self, entry):
         if entry is None or not entry.playable or not entry.launch_cmd:
             self._notify("Este item nao pode ser iniciado aqui.", "warn")
@@ -1063,20 +1318,100 @@ class GameHub(App):
                          "warn")
             return
         cmd = entry.launch_cmd
+        use_mode = self.game_mode_enabled(entry)
+
+        def _plain():
+            """Joga sem modo jogo (escolha do dono ou toggle off)."""
+            try:
+                ok = shell.launch(cmd)
+            except Exception as e:
+                self._notify("Falha ao iniciar: %s" % e, "error")
+                return False
+            if ok is False:
+                self._notify("Falha ao iniciar %s" % entry.name,
+                             "error")
+                return False
+            self._notify("Iniciando %s" % entry.name)
+            return True
+
+        def _with_mode():
+            # Ja ligado pelo Control Center? Nao e nosso: nao
+            # desligamos na saida do jogo.
+            before = self._request_game_mode("status")[0]
+            state, reason, gpu, _temp = \
+                self._request_game_mode("start")
+            self._refresh_game_status()
+            if state != "live":
+                # Recusa honesta (termica/bateria/servico fora):
+                # nunca forcar; o dono decide jogar sem ou cancelar.
+                if state == "blocked":
+                    why = game_mode_reason_text(reason)
+                elif state == "error":
+                    why = "erro no governor; veja o log do servico"
+                else:
+                    why = "servico nura-game-mode indisponivel"
+                self._notify("Modo jogo recusado: %s" % why, "warn")
+                if hasattr(shell, "confirm"):
+                    try:
+                        shell.confirm(
+                            "Jogar sem modo jogo?",
+                            "%s\n\n%s continua jogavel sem o modo "
+                            "jogo." % (why, entry.name), _plain)
+                        return
+                    except TypeError:
+                        pass
+                return
+            if before != "live":
+                self._game_mode_ours = True
+            self._game_mode_refs += 1
+            try:
+                if self._launch_supports(shell):
+                    ok = shell.launch(cmd, priority=True,
+                                      on_exit=self._game_exited)
+                else:
+                    # Shell antigo sem on_exit: nao da para saber
+                    # quando o jogo sai; avisa em vez de fingir.
+                    ok = shell.launch(cmd)
+                    if ok is not False:
+                        self._notify(
+                            "Modo jogo ligado; este shell nao avisa "
+                            "a saida do jogo -- desligue no Control "
+                            "Center ao sair", "warn")
+                        self._game_mode_refs -= 1
+                        return
+            except Exception as e:
+                ok = False
+                self._notify("Falha ao iniciar: %s" % e, "error")
+            if ok is False:
+                # Falha de lancamento restaura na hora.
+                self._game_mode_refs -= 1
+                if self._game_mode_refs <= 0:
+                    self._stop_game_mode()
+                self._notify("Falha ao iniciar %s; modo jogo "
+                             "restaurado" % entry.name, "error")
+                return
+            self._notify(
+                "Iniciando %s com modo jogo (CPU performance + "
+                "prioridade%s)" % (
+                    entry.name,
+                    " + GPU" if gpu else "; sem GPU nesta build"))
 
         def _go():
-            if hasattr(shell, "launch"):
-                try:
-                    shell.launch(cmd)
-                    self._notify("Iniciando %s" % entry.name)
-                except Exception as e:
-                    self._notify("Falha ao iniciar: %s" % e, "error")
+            if use_mode:
+                _with_mode()
             else:
-                self._notify("O shell nao expoe launch().", "warn")
+                _plain()
 
         if hasattr(shell, "confirm"):
+            detail = cmd
+            if use_mode:
+                detail += ("\n\nModo jogo ligado para este jogo: "
+                           "CPU performance + prioridade do "
+                           "processo, restaura ao sair. Trava "
+                           "termica/bateria do servico continua "
+                           "valendo.")
             try:
-                shell.confirm("Jogar %s?" % entry.name, cmd, _go)
+                shell.confirm("Jogar %s?" % entry.name, detail, _go)
                 return
             except TypeError:
                 pass
@@ -1268,16 +1603,28 @@ class GameHub(App):
 
     def _layout_library(self, geo, th, content, gap, pad):
         x, y, w, h = content
-        banner_h = 0
-        if not self.gfx.get("accel"):
-            banner_h = 40
-            geo["banner"] = (x, y, w, banner_h)
-        top = y + banner_h + (gap if banner_h else 0)
+        # faixa de estado real (modo jogo/CPU/temp/RAM/GPU/aceleracao)
+        status_h = 58
+        geo["banner"] = (x, y, w, status_h)
+        # chips de filtro por origem instalada de verdade
+        chip_y = y + status_h + gap
+        chip_h = 44
+        chip_w = 170
+        cx = x
+        geo["filters"] = []
+        for key, label in LIBRARY_FILTERS:
+            rect = (cx, chip_y, chip_w, chip_h)
+            geo["filters"].append({"key": key, "label": label,
+                                   "rect": rect,
+                                   "active": key == self.filter})
+            geo["hot"].append(("filter:%s" % key, rect,
+                               ("filter", key)))
+            cx += chip_w + gap
+        top = chip_y + chip_h + gap
 
-        # lista = jogos + ROMs encontradas
-        items = list(self.entries) + list(self.roms)
+        items = self._library_items()
         card_w = 210
-        card_h = 244
+        card_h = 292
         cols = max(1, int((w + gap) // (card_w + gap)))
         rows = (len(items) + cols - 1) // cols if items else 0
         content_h = rows * (card_h + gap) - gap if rows else 0
@@ -1297,10 +1644,14 @@ class GameHub(App):
             cy2 = top + row * (card_h + gap) - self.scroll
             card = (cx, cy2, card_w, card_h)
             btn = (cx + 10, cy2 + card_h - 54, card_w - 20, 44)
+            toggle = (cx + 10, cy2 + card_h - 104, card_w - 20, 44)
             geo["cards"].append({"rect": card, "entry": entry,
-                                 "button": btn, "index": i})
+                                 "button": btn, "toggle": toggle,
+                                 "index": i})
             if entry.playable:
                 geo["hot"].append(("play:%d" % i, btn, ("play", i)))
+                geo["hot"].append(("game_mode:%d" % i, toggle,
+                                   ("game_mode", i)))
         geo["scroll"] = {"max": max_scroll, "view": view_h, "top": top,
                          "x": x + w - 10, "h": view_h}
         geo["items"] = items
@@ -1463,33 +1814,61 @@ class GameHub(App):
         x, y, w, h = content
         items = geo.get("items") or []
 
-        # banner honesto
+        # faixa de estado honesto: modo jogo, CPU, temp, RAM, GPU
         banner = geo.get("banner")
         if banner:
             bx, by, bw, bh = banner
-            p.round(bx, by, bw, bh, th.radius, th.warn, 0.16)
-            p.round(bx, by, bw, bh, th.radius, th.warn, 0.0, filled=False,
-                    width=1.0)
-            p.icon("info", bx + 20, by + bh / 2, 22, th.warn)
-            p.text(self._fit(p, NO_ACCEL_BANNER, bw - 44),
-                   bx + 38, by + bh / 2 + th.font_small / 3, th.font_small,
-                   th.warn)
+            live = self.sys_status.get("game_state") == "live"
+            color = th.ok if live else th.warn
+            p.round(bx, by, bw, bh, th.radius, color, 0.14)
+            p.round(bx, by, bw, bh, th.radius, color, 0.0,
+                    filled=False, width=1.0)
+            p.icon("gamepad", bx + 20, by + bh / 2, 22, color)
+            line1, line2 = _status_lines(self.sys_status)
+            p.text(self._fit(p, line1, bw - 44), bx + 38,
+                   by + 24, th.font_small, th.text, "bold")
+            p.text(self._fit(p, line2, bw - 44), bx + 38,
+                   by + 46, th.font_small, th.dim)
+
+        # chips de filtro (Todos/Nativos/Ports de PC/Emuladores)
+        for chip in geo.get("filters") or []:
+            cx, cy, cw, ch = chip["rect"]
+            if chip["active"]:
+                p.round(cx, cy, cw, ch, th.radius, th.accent, 0.22)
+                p.round(cx, cy, cw, ch, th.radius, th.accent, 0.0,
+                        filled=False, width=1.0)
+                p.text(chip["label"], cx + cw / 2,
+                       cy + ch / 2 + th.font_small / 3, th.font_small,
+                       th.accent, "bold", "center")
+            else:
+                p.round(cx, cy, cw, ch, th.radius, th.panel_hi, 0.55)
+                p.text(chip["label"], cx + cw / 2,
+                       cy + ch / 2 + th.font_small / 3, th.font_small,
+                       th.dim, "normal", "center")
 
         if not items:
-            # estado vazio honesto
+            # estado vazio honesto, por filtro
+            vazio = {
+                "todos": "Nenhum jogo instalado",
+                "nativo": "Nenhum jogo nativo instalado",
+                "port": "Nenhum port de PC instalado",
+                "emulador": "Nenhuma ROM/emulador encontrado",
+            }.get(self.filter, "Nenhum jogo instalado")
             cx = x + w / 2
-            cy = y + min(160, h / 2)
+            cy = y + min(280, h / 2 + 80)
             p.app_icon("gamepad", cx, cy, 84)
-            p.text("Nenhum jogo instalado", cx, cy + 74, th.font_title,
+            p.text(vazio, cx, cy + 74, th.font_title,
                    th.text, "bold", "center")
             p.text("o hub apenas detecta o que ja existe no aparelho",
-                   cx, cy + 102, th.font_small, th.dim, "normal", "center")
-            p.text("(nada e instalado automaticamente)", cx, cy + 126,
-                   th.font_small, th.dim2, "normal", "center")
-            # botao desabilitado
+                   cx, cy + 102, th.font_small, th.dim, "normal",
+                   "center")
+            p.text("(nada e instalado automaticamente; port de PC "
+                   "fechado nao vira nativo)",
+                   cx, cy + 126, th.font_small, th.dim2, "normal",
+                   "center")
             bw2 = 160
-            p.round(cx - bw2 / 2, cy + 146, bw2, 44, th.radius, th.panel_hi,
-                    0.35)
+            p.round(cx - bw2 / 2, cy + 146, bw2, 44, th.radius,
+                    th.panel_hi, 0.35)
             p.text("Jogar", cx, cy + 146 + 22 + th.font_small / 3,
                    th.font_small, th.dim2, "normal", "center")
             return
@@ -1500,7 +1879,6 @@ class GameHub(App):
                 continue
             entry = card["entry"]
             p.panel(cx, cy, cw, ch, th.panel, 0.92, r=th.radius)
-            # capa
             cover = (cx + 10, cy + 10, cw - 20, 112)
             p.round(cover[0], cover[1], cover[2], cover[3], th.radius,
                     th.panel_hi, 0.85)
@@ -1508,17 +1886,42 @@ class GameHub(App):
                     th.accent, 0.35, filled=False, width=1.0)
             p.app_icon("gamepad", cover[0] + cover[2] / 2,
                        cover[1] + cover[3] / 2, 60)
-            # textos
-            p.text(self._fit(p, entry.name, cw - 20), cx + 10, cy + 142,
+            p.text(self._fit(p, entry.name, cw - 20), cx + 10, cy + 140,
                    th.font_small, th.text, "bold")
-            p.text(self._fit(p, entry.platform, cw - 20), cx + 10, cy + 163,
+            origem = "%s - %s" % (
+                SOURCE_LABELS.get(getattr(entry, "source", "nativo"),
+                                  "Nativo"), entry.platform)
+            p.text(self._fit(p, origem, cw - 20), cx + 10, cy + 160,
                    th.font_small, th.dim)
             if entry.playable:
-                p.text(entry.size, cx + 10, cy + 183, th.font_small, th.dim2)
+                p.text(entry.size, cx + 10, cy + 180, th.font_small,
+                       th.dim2)
             else:
-                p.text(self._fit(p, entry.reason or "nao jogavel", cw - 20),
-                       cx + 10, cy + 183, th.font_small, th.warn)
-            # botao jogar
+                p.text(self._fit(p, entry.reason or "nao jogavel",
+                                 cw - 20),
+                       cx + 10, cy + 180, th.font_small, th.warn)
+            # toggle Modo jogo por jogo (nasce desligado)
+            tx, ty, tw, tht = card["toggle"]
+            if entry.playable:
+                ligado = self.game_mode_enabled(entry)
+                label = ("Modo jogo: ligado" if ligado
+                         else "Modo jogo: desligado")
+                if ligado:
+                    p.round(tx, ty, tw, tht, th.radius, th.ok, 0.22)
+                    p.round(tx, ty, tw, tht, th.radius, th.ok, 0.0,
+                            filled=False, width=1.0)
+                    p.text(label, tx + tw / 2,
+                           ty + tht / 2 + th.font_small / 3,
+                           th.font_small, th.ok, "bold", "center")
+                else:
+                    p.button(tx, ty, tw, tht, label,
+                             pressed=("game_mode:%d" % card["index"])
+                             == self._pressed)
+            else:
+                p.round(tx, ty, tw, tht, th.radius, th.panel_hi, 0.35)
+                p.text("Modo jogo: indisponivel", tx + tw / 2,
+                       ty + tht / 2 + th.font_small / 3, th.font_small,
+                       th.dim2, "normal", "center")
             bx, by, bw, bh = card["button"]
             if entry.playable:
                 p.button(bx, by, bw, bh, "Jogar",
@@ -1679,6 +2082,15 @@ class GameHub(App):
             idx = action[1]
             if 0 <= idx < len(items):
                 self._launch_entry(items[idx])
+        elif kind == "game_mode":
+            items = self._layout().get("items") or []
+            idx = action[1]
+            if 0 <= idx < len(items):
+                self._toggle_game_mode(items[idx])
+        elif kind == "filter":
+            if action[1] in dict(LIBRARY_FILTERS):
+                self.filter = action[1]
+                self.scroll = 0.0
         elif kind == "rescan":
             self._rescan()
         elif kind == "emu":
@@ -1743,7 +2155,7 @@ class GameHub(App):
     # ---------------------------------------------------------------
 
     def on_tick(self, dt):
-        """So atualiza a leitura do controle (~150 ms)."""
+        """Controle (~150 ms) + estado do modo jogo (~2 s)."""
         changed = False
         try:
             dt = float(dt)
@@ -1755,6 +2167,12 @@ class GameHub(App):
             if self.ctrl_test:
                 self._read_js()
                 changed = True
+        # faixa de estado viva sem martelar o socket a cada quadro
+        self._status_acc += dt
+        if self.tab == 0 and self._status_acc >= 2.0:
+            self._status_acc = 0.0
+            self._refresh_game_status()
+            changed = True
         # a busca de ROMs roda uma vez, depois que a janela ja apareceu
         if not self._roms_scanned and \
                 (time.time() - getattr(self, "_open_time", 0.0)) > 0.6:
@@ -1779,8 +2197,11 @@ def _cli():
     games = scan_games()
     print("  jogos: %d" % len(games))
     for g in games:
-        print("    - %s [%s] jogavel=%s %s" %
-              (g.name, g.platform, g.playable, g.reason))
+        print("    - %s [%s/%s] jogavel=%s %s" %
+              (g.name, g.source, g.platform, g.playable, g.reason))
+    status = system_status(gfx=gfx, game=probe_game_mode())
+    for line in _status_lines(status):
+        print("  %s" % line)
     ctrls = scan_controllers()
     print("  controles: %d" % len(ctrls))
     for c in ctrls:

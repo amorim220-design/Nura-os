@@ -41,3 +41,11 @@ desktop continua `dev`, sem sudo geral: fala três comandos fixos
 Governor real nas CPUs do NX591J, temperatura sob jogo, ganho de
 fps, comportamento com a GPU ligada numa candidata futura e o
 cartão na tela. Nada disso é provado por teste simulado.
+
+## No Game Hub
+
+O mesmo serviço é acionado pelo toggle **Modo jogo** de cada
+jogo no Game Hub (liga ao jogar, restaura ao sair, recusa com
+motivo e escolha de jogar sem). Detalhes, filtros
+Nativos/Ports de PC/Emuladores e limites honestos de
+RAM/GPU/ports em `docs/GAME-HUB.md`.

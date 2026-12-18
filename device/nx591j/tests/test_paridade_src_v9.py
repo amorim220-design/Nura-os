@@ -25,7 +25,8 @@ V9 = os.path.join(NX, "v9", "src")
 MODULOS_V9 = [
     "nura_apps.py", "nura_assistant.py", "nura_boot_media.py", "nura_boot_native.py",
     "nura_charge.py", "nura_controlcenter.py", "nura_explorer.py",
-    "nura_fb.py", "nura_filemgr.py", "nura_gamehub.py",
+    "nura_fb.py", "nura_filemgr.py",
+    "nura_game_mode_client.py", "nura_gamehub.py",
     "nura_input.py", "nura_keyboard.py", "nura_performance.py",
     "nura_recovery.py", "nura_shell.py", "nura_splash.py",
     "nura_start.py", "nura_sysinfo.py", "nura_terminal.py",
