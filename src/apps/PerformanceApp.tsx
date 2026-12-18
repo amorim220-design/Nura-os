@@ -1,5 +1,5 @@
 import { Cpu, HardDrive, MemoryStick, Thermometer } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { simulatedTelemetryProvider } from '../services/telemetryService';
 import { PowerProfile, TelemetrySnapshot } from '../types/os';
 
@@ -54,18 +54,19 @@ export function PerformanceApp({ powerProfile }: PerformanceAppProps) {
     Array.from({ length: 24 }, () => 18)
   );
 
+  const snapshotRef = useRef(snapshot);
+
   useEffect(() => {
     const timer = window.setInterval(() => {
-      setSnapshot((prev) => {
-        const next = simulatedTelemetryProvider.nextSnapshot(prev, powerProfile);
-        setCpuSeries((s) => [...s.slice(1), next.cpuTotalPercent]);
-        setRamSeries((s) => [
-          ...s.slice(1),
-          Math.round((next.ramUsedGb / next.ramTotalGb) * 100),
-        ]);
-        setGpuSeries((s) => [...s.slice(1), next.gpuPercent]);
-        return next;
-      });
+      const next = simulatedTelemetryProvider.nextSnapshot(snapshotRef.current, powerProfile);
+      snapshotRef.current = next;
+      setSnapshot(next);
+      setCpuSeries((s) => [...s.slice(1), next.cpuTotalPercent]);
+      setRamSeries((s) => [
+        ...s.slice(1),
+        Math.round((next.ramUsedGb / next.ramTotalGb) * 100),
+      ]);
+      setGpuSeries((s) => [...s.slice(1), next.gpuPercent]);
     }, 1200);
     return () => window.clearInterval(timer);
   }, [powerProfile]);

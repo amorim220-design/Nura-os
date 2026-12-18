@@ -1,5 +1,9 @@
 import { Gamepad2, Heart, Search, Sliders, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import cover_velocity from '../assets/images/game_cover_velocity_1794651525012.jpg';
+import cover_orbital from '../assets/images/game_cover_orbital_1794651525939.jpg';
+import cover_fracture from '../assets/images/game_cover_fracture_1794651526324.jpg';
+import cover_prism from '../assets/images/game_cover_prism_1794651525844.jpg';
 import { GameCategory, GameItem, GamepadMapping } from '../types/os';
 
 const INITIAL_GAMES: GameItem[] = [
@@ -9,7 +13,7 @@ const INITIAL_GAMES: GameItem[] = [
     category: 'Corrida',
     developer: 'NURA Interactive Showcase',
     releaseYear: 2026,
-    coverImage: '/src/assets/images/game_cover_velocity_1794651525012.jpg',
+    coverImage: cover_velocity,
     description:
       'Corrida futurista em circuitos de basalto pensada para demonstrar perfis de desempenho GPU e resposta de gatilhos analógicos no catálogo NURA Game Hub.',
     engineTarget: 'OpenGL ES 3.2 / Vulkan (Referência Linux ARM64)',
@@ -25,7 +29,7 @@ const INITIAL_GAMES: GameItem[] = [
     category: 'Estratégia',
     developer: 'Kestrel Horizon Lab',
     releaseYear: 2025,
-    coverImage: '/src/assets/images/game_cover_orbital_1794651525939.jpg',
+    coverImage: cover_orbital,
     description:
       'Estratégia tática em órbita planetária com planejamento de trajetórias e interface otimizada para telas horizontais de alta densidade.',
     engineTarget: 'Godot 4 Forward+ (Alvo Linux nativo)',
@@ -41,7 +45,7 @@ const INITIAL_GAMES: GameItem[] = [
     category: 'Ação RPG',
     developer: 'Obsidian Spire Studio',
     releaseYear: 2026,
-    coverImage: '/src/assets/images/game_cover_fracture_1794651526324.jpg',
+    coverImage: cover_fracture,
     description:
       'Aventura isométrica em ruínas monolíticas com iluminação em cobalto, explorando mapeamento de botões ABXY e pré-visualização de controles.',
     engineTarget: 'SDL2 / Mesa Freedreno (Referência Adreno)',
@@ -57,7 +61,7 @@ const INITIAL_GAMES: GameItem[] = [
     category: 'Puzzle',
     developer: 'Monolith Works',
     releaseYear: 2025,
-    coverImage: '/src/assets/images/game_cover_prism_1794651525844.jpg',
+    coverImage: cover_prism,
     description:
       'Quebra-cabeça arquitetônico com refração de feixes ciano em câmaras geométricas minimalistas, ideal para sessões rápidas por toque.',
     engineTarget: 'WebGL / Wayland Native Shell',

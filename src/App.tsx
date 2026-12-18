@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AboutApp } from './apps/AboutApp';
 import { ControlCenterApp } from './apps/ControlCenterApp';
 import { ExplorerApp } from './apps/ExplorerApp';
@@ -21,18 +21,32 @@ import { useWindowManager } from './hooks/useWindowManager';
 import { WindowState } from './types/os';
 import { WindowFrame } from './window-manager/WindowFrame';
 
+const BOOT_SEEN_KEY = 'nura_os_boot_seen_v1';
+
 export default function App() {
   const os = useOsState();
   const wm = useWindowManager();
-  const [isBooting, setIsBooting] = useState(true);
+  const [isBooting, setIsBooting] = useState(() => {
+    try {
+      return sessionStorage.getItem(BOOT_SEEN_KEY) !== '1';
+    } catch {
+      return true;
+    }
+  });
   const [bootKey, setBootKey] = useState(1);
   const [virtualInputSignal, setVirtualInputSignal] = useState<{
     key: string;
     seq: number;
+    targetId: string | null;
   } | null>(null);
   const desktopLongPressRef = useRef<number | null>(null);
 
   const handleBootComplete = useCallback(() => {
+    try {
+      sessionStorage.setItem(BOOT_SEEN_KEY, '1');
+    } catch {
+      // Ignore
+    }
     setIsBooting(false);
   }, []);
 
@@ -40,6 +54,15 @@ export default function App() {
     setBootKey((k) => k + 1);
     setIsBooting(true);
   }, []);
+
+  const { closeTransientOverlays } = os;
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeTransientOverlays();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [closeTransientOverlays]);
 
   const unreadCount = os.notifications.filter((n) => !n.read).length;
 
@@ -58,29 +81,48 @@ export default function App() {
       let nextCursor = start;
 
       if (key === 'BACKSPACE') {
-        if (start > 0) {
+        if (start !== end) {
+          nextVal = activeEl.value.slice(0, start) + activeEl.value.slice(end);
+          nextCursor = start;
+        } else if (start > 0) {
           nextVal = activeEl.value.slice(0, start - 1) + activeEl.value.slice(end);
           nextCursor = start - 1;
         }
       } else if (key === 'ENTER') {
-        activeEl.form?.requestSubmit();
-        return;
+        if (activeEl instanceof HTMLTextAreaElement) {
+          nextVal = activeEl.value.slice(0, start) + '\n' + activeEl.value.slice(end);
+          nextCursor = start + 1;
+        } else {
+          activeEl.form?.requestSubmit();
+          return;
+        }
       } else if (key.length === 1) {
         nextVal = activeEl.value.slice(0, start) + key + activeEl.value.slice(end);
         nextCursor = start + 1;
+      } else {
+        return;
       }
 
-      const nativeSetter = Object.getOwnPropertyDescriptor(
-        window.HTMLInputElement.prototype,
-        'value'
-      )?.set;
+      const proto =
+        activeEl instanceof HTMLTextAreaElement
+          ? window.HTMLTextAreaElement.prototype
+          : window.HTMLInputElement.prototype;
+      const nativeSetter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
       nativeSetter?.call(activeEl, nextVal);
       activeEl.dispatchEvent(new Event('input', { bubbles: true }));
-      activeEl.setSelectionRange(nextCursor, nextCursor);
+      try {
+        activeEl.setSelectionRange(nextCursor, nextCursor);
+      } catch {
+        // Some input types do not support selection ranges
+      }
       return;
     }
 
-    setVirtualInputSignal((prev) => ({ key, seq: (prev?.seq ?? 0) + 1 }));
+    setVirtualInputSignal((prev) => ({
+      key,
+      seq: (prev?.seq ?? 0) + 1,
+      targetId: wm.activeWindowId,
+    }));
   };
 
   const renderAppContent = (win: WindowState) => {
@@ -101,9 +143,8 @@ export default function App() {
             vfsNodes={os.vfsNodes}
             setVfsNodes={os.setVfsNodes}
             themeId={os.themeId}
-            virtualInputSignal={
-              wm.activeWindowId === win.id ? virtualInputSignal : null
-            }
+            windowId={win.id}
+            virtualInputSignal={virtualInputSignal}
           />
         );
       case 'control-center':
@@ -161,7 +202,11 @@ export default function App() {
       onPointerCancel={clearDesktopLongPress}
       onPointerMove={clearDesktopLongPress}
       onContextMenu={(e) => {
+        const target = e.target as HTMLElement;
+        // Keep the native menu (copy/paste) inside app windows and text fields
+        if (target.closest('[data-nura-window], input, textarea')) return;
         e.preventDefault();
+        if (target.closest('footer, aside, [role="menu"], [role="dialog"]')) return;
         os.setStartMenuOpen(false);
         os.setNotificationsOpen(false);
         os.setContextMenu({ x: e.clientX, y: e.clientY, targetType: 'desktop' });

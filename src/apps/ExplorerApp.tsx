@@ -20,6 +20,8 @@ import {
   formatBytes,
   getBreadcrumbs,
   getNodePath,
+  isWritableFolder,
+  newId,
 } from '../services/vfsService';
 import { VfsNode } from '../types/os';
 
@@ -116,7 +118,16 @@ export function ExplorerApp({ vfsNodes, setVfsNodes, onNotify }: ExplorerAppProp
       minute: '2-digit',
     });
 
+    if (trimmed.includes('/')) {
+      onNotify('Nome inválido', 'O nome não pode conter "/".');
+      return;
+    }
+
     if (inlinePrompt.mode === 'new-folder') {
+      if (!isWritableFolder(vfsNodes, currentFolderId)) {
+        onNotify('Pasta protegida', 'Esta pasta do sistema virtual é somente leitura.');
+        return;
+      }
       const duplicate = vfsNodes.some(
         (n) => n.parentId === currentFolderId && n.name.toLowerCase() === trimmed.toLowerCase()
       );
@@ -125,7 +136,7 @@ export function ExplorerApp({ vfsNodes, setVfsNodes, onNotify }: ExplorerAppProp
         return;
       }
       const created: VfsNode = {
-        id: `dir-${Date.now()}`,
+        id: newId('dir'),
         name: trimmed,
         type: 'folder',
         parentId: currentFolderId,
@@ -135,6 +146,17 @@ export function ExplorerApp({ vfsNodes, setVfsNodes, onNotify }: ExplorerAppProp
       setVfsNodes((prev) => [...prev, created]);
       setSelectedId(created.id);
     } else if (inlinePrompt.mode === 'rename' && inlinePrompt.targetId) {
+      const target = vfsNodes.find((n) => n.id === inlinePrompt.targetId);
+      const clash = vfsNodes.some(
+        (n) =>
+          n.id !== inlinePrompt.targetId &&
+          n.parentId === target?.parentId &&
+          n.name.toLowerCase() === trimmed.toLowerCase()
+      );
+      if (clash) {
+        onNotify('Nome já existente', `Já existe um item chamado "${trimmed}" nesta pasta.`);
+        return;
+      }
       setVfsNodes((prev) =>
         prev.map((n) =>
           n.id === inlinePrompt.targetId ? { ...n, name: trimmed, modifiedAt: nowStr } : n
@@ -154,6 +176,10 @@ export function ExplorerApp({ vfsNodes, setVfsNodes, onNotify }: ExplorerAppProp
     if (!clipboard) return;
     const source = vfsNodes.find((n) => n.id === clipboard.nodeId);
     if (!source) return;
+    if (!isWritableFolder(vfsNodes, currentFolderId)) {
+      onNotify('Pasta protegida', 'Esta pasta do sistema virtual é somente leitura.');
+      return;
+    }
 
     const nowStr = new Date().toLocaleString('pt-BR', {
       year: 'numeric',
@@ -166,13 +192,18 @@ export function ExplorerApp({ vfsNodes, setVfsNodes, onNotify }: ExplorerAppProp
     const cloneSubtree = (srcId: string, newParentId: string, isTop: boolean): VfsNode[] => {
       const orig = vfsNodes.find((n) => n.id === srcId);
       if (!orig) return [];
-      const copyId = `copy-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const copyId = newId('copy');
       let finalName = orig.name;
       if (isTop) {
-        const exists = vfsNodes.some(
-          (n) => n.parentId === newParentId && n.name === finalName
-        );
-        if (exists) finalName = `${orig.name} (cópia)`;
+        const taken = (name: string) =>
+          vfsNodes.some(
+            (n) => n.parentId === newParentId && n.name.toLowerCase() === name.toLowerCase()
+          );
+        let counter = 1;
+        while (taken(finalName)) {
+          counter += 1;
+          finalName = counter === 2 ? `${orig.name} (cópia)` : `${orig.name} (cópia ${counter - 1})`;
+        }
       }
       const cloned: VfsNode = {
         ...orig,
@@ -680,7 +711,7 @@ export function ExplorerApp({ vfsNodes, setVfsNodes, onNotify }: ExplorerAppProp
                 <X size={15} />
               </button>
             </div>
-            <pre className="p-4 text-xs font-mono whitespace-pre-wrap overflow-y-auto nura-scroll leading-relaxed">
+            <pre className="p-4 text-xs font-mono whitespace-pre-wrap overflow-y-auto nura-scroll leading-relaxed select-text">
               {previewNode.content ?? 'Arquivo demonstrativo sem conteúdo textual.'}
             </pre>
           </div>

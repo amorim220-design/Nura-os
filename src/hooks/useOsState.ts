@@ -153,6 +153,9 @@ export function useOsState() {
       };
       setNotifications((prev) => [item, ...prev].slice(0, 20));
       setToastQueue((prev) => [...prev, item].slice(-3));
+      window.setTimeout(() => {
+        setToastQueue((prev) => prev.filter((t) => t.id !== item.id));
+      }, 7000);
     },
     []
   );

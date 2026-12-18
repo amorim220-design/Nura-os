@@ -1,4 +1,5 @@
 import { ThemeConfig, ThemeId } from '../types/os';
+import neonWallpaper from '../assets/images/nura_wallpaper_neon_1794651524289.jpg';
 
 export const THEMES: Record<ThemeId, ThemeConfig> = {
   'neon-blue': {
@@ -22,7 +23,7 @@ export const THEMES: Record<ThemeId, ThemeConfig> = {
       taskbar: 'rgba(5, 10, 20, 0.88)',
       shadow: '0 24px 60px rgba(0, 0, 0, 0.72)',
     },
-    wallpaperImage: '/src/assets/images/nura_wallpaper_neon_1794651524289.jpg',
+    wallpaperImage: neonWallpaper,
     wallpaperGradient:
       'radial-gradient(circle at 68% 42%, rgba(6, 182, 212, 0.16) 0%, rgba(37, 99, 235, 0.08) 38%, #03060c 78%)',
     accentSwatch: ['#03060c', '#2563eb', '#06b6d4'],

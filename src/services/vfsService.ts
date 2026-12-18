@@ -212,13 +212,43 @@ Tela: 5.5" 1920x1080 IPS (modo desktop horizontal)`,
   },
 ];
 
+function isValidNode(n: unknown): n is VfsNode {
+  if (!n || typeof n !== 'object') return false;
+  const v = n as Partial<VfsNode>;
+  return (
+    typeof v.id === 'string' &&
+    typeof v.name === 'string' &&
+    (v.type === 'folder' || v.type === 'file') &&
+    (v.parentId === null || typeof v.parentId === 'string') &&
+    typeof v.sizeBytes === 'number'
+  );
+}
+
+export function newId(prefix = ''): string {
+  const rand =
+    typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  return prefix ? `${prefix}-${rand}` : rand;
+}
+
+/** A folder accepts new children unless it is marked readonly. */
+export function isWritableFolder(nodes: VfsNode[], folderId: string): boolean {
+  const node = nodes.find((n) => n.id === folderId);
+  return !!node && node.type === 'folder' && !node.readonly;
+}
+
 export function loadVfs(): VfsNode[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return INITIAL_VFS_NODES;
-    const parsed = JSON.parse(raw) as VfsNode[];
-    if (Array.isArray(parsed) && parsed.some((n) => n.id === 'user-home')) {
-      return parsed;
+    const parsed = JSON.parse(raw) as unknown[];
+    if (
+      Array.isArray(parsed) &&
+      parsed.every(isValidNode) &&
+      parsed.some((n) => n.id === 'user-home')
+    ) {
+      return parsed as VfsNode[];
     }
   } catch {
     // Fallback to initial tree

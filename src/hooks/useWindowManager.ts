@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { APPS_REGISTRY } from '../services/appsRegistry';
+import { TASKBAR_HEIGHT } from '../constants';
 import { AppId, WindowState } from '../types/os';
 
-const TASKBAR_HEIGHT = 54;
 
 function getViewportBounds() {
   return {
