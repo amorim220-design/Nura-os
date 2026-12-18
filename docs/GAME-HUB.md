@@ -15,6 +15,8 @@ baixado ou criado pelo hub.
   (convenção de empacotamento de port com engine aberta) ou
   `Exec` passando por camada de tradução conhecida
   (wine/box64/box86/proton/lutris) ou alvo `.exe`/`.bat`.
+- **Ports web** — catálogo de ports pesados de navegador
+  (WebAssembly), com selo de tecnologia por jogo (ver abaixo).
 - **Emuladores** — ROMs encontradas com emulador instalado.
 
 Jogo de PC fechado (Windows x86, ex.: NFSU2) **não vira nativo**
@@ -23,6 +25,45 @@ ou camada de tradução instalada e validada no aparelho, ele
 simplesmente não aparece no hub. Viabilidade é título a título,
 sem promessa — tradução x86→ARM num Snapdragon 653 tende a ser
 pesada para corrida 3D, e isso só o teste físico prova.
+
+## Ports pesados de navegador (filtro "Ports web")
+
+Catálogo verificado na web em 18/12/2026. Selos por card:
+tecnologia (**WebGL 2** ou **WebGPU**), arquivos da própria
+cópia quando exigidos, toque/controle quando há. Nenhum jogo
+comercial é embutido ou baixado pelo hub, e nenhum fps é
+prometido.
+
+| Jogo | Selo | No Nubia |
+|---|---|---|
+| GTA Vice City (reVC web) | WebGL 2, arquivos da sua cópia, controle | caminho com GPU ligada; página pede a pasta do seu GTA de PC |
+| Super Mario 64 (web) | WebGL 2, toque, controle | caminho com GPU ligada; assets regenerados, sem ROM |
+| Zelda: Ocarina of Time (web) | WebGL 2, toque, controle | caminho com GPU ligada; assets regenerados, sem ROM |
+| Half-Life / CS 1.6 (webXash) | WebGL 2, arquivos da sua cópia, teclado e mouse | caminho com GPU ligada; pede pasta `valve`/`cstrike` da sua cópia |
+| GTA San Andreas (WebAndreas) | WebGL 2, arquivos da sua cópia, sem URL | port existe, mas o hospedado serve os dados do jogo: sem link, só build próprio com a sua cópia |
+| NFS Underground (2003) | WebGPU c/ fallback WebGL 2, toque, controle, sem URL | fallback WebGL 2 teria caminho, mas o site serve os dados do jogo: sem link |
+| NFS Underground 2 (Revived) | WebGPU, fora no Nubia, futuro | só WebGPU; Adreno 510 sem Vulkan aberto (Turnip é Adreno 6xx+) |
+| NFS Most Wanted (web) | WebGPU, fora no Nubia, futuro | idem |
+| Crash Bandicoot (original) | sem port de navegador | não existe port real; sites que mostram são emulador de PS1 |
+
+Regra de URL: só entra link de página pública do port que pede
+os arquivos da cópia do dono ou usa assets regenerados
+(clean-room). Página que serve os dados do jogo comercial não
+vira link — a entrada fica no catálogo sem URL, com o motivo no
+card. Os ports são projetos de fãs, sem afiliação com as
+detentoras; o reVC já sofreu DMCA da Take-Two (2021), então
+página pode sair do ar sem aviso.
+
+Estado real: na build atual, com a GPU desligada, abrir um port
+WebGL 2 cai para renderização por software na CPU e trava — o
+card e a confirmação avisam isso antes de abrir. Com a GPU
+ligada (candidata própria, bateria cheia e OK separado), WebGL 2
+tem caminho via Freedreno/GLES. WebGPU continua fora neste
+aparelho; é item para aparelho futuro com Vulkan aberto. O
+toggle Modo jogo vale igual para port web (CPU + prioridade,
+travas térmicas/bateria do serviço). Abrir usa o Chromium do
+sistema no perfil padrão (saves e permissão da pasta do jogo
+persistem), sem `--no-sandbox`.
 
 ## Botão "Modo jogo" por jogo
 

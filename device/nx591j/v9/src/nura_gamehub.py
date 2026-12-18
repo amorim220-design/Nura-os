@@ -19,6 +19,14 @@ O Game Hub e um *catalogo honesto* do que existe de fato no aparelho:
                        x86) nao vira nativo: so aparece aqui se
                        estiver instalado via camada de traducao
                        ou engine aberta, sem promessa de titulo.
+  * **Ports web**    -> catalogo de ports pesados de navegador
+                       (WebAssembly) com selo honesto de tecnologia:
+                       WebGL 2 tem caminho no Nubia com a GPU ligada;
+                       so-WebGPU fica fora neste aparelho (Adreno 510
+                       sem Vulkan aberto) e aparece marcado, nunca
+                       jogavel aqui. Nada de jogo comercial embutido:
+                       ou a pagina pede os arquivos da copia do dono,
+                       ou a entrada fica sem URL (ver WEB_PORTS).
   * **Emuladores**   -> binarios de emulador que estao de fato no PATH
                        (os ausentes aparecem marcados, nunca sao
                        instalados pelo hub).
@@ -117,7 +125,8 @@ __all__ = ["GameEntry", "GameHub", "scan_games", "scan_emulators",
            "scan_roms", "scan_controllers", "graphics_status",
            "emulator_catalog", "EMULATORS", "ROM_EXTENSIONS",
            "classify_source", "system_status", "SOURCE_LABELS",
-           "LIBRARY_FILTERS"]
+           "LIBRARY_FILTERS", "WEB_PORTS", "web_catalog",
+           "web_launch_warning"]
 
 
 # --------------------------------------------------------------------
@@ -234,9 +243,81 @@ TABS = ("Biblioteca", "Emuladores", "Controles", "Configuracoes")
 #: de port com engine aberta) ou o Exec passa por camada de traducao
 #: de PC/Windows conhecida -- nunca por nome bonito do jogo.
 SOURCE_LABELS = {"nativo": "Nativo", "port": "Port de PC",
-                 "emulador": "Emulador"}
+                 "emulador": "Emulador", "web": "Port web"}
 LIBRARY_FILTERS = (("todos", "Todos"), ("nativo", "Nativos"),
-                   ("port", "Ports de PC"), ("emulador", "Emuladores"))
+                   ("port", "Ports de PC"), ("web", "Ports web"),
+                   ("emulador", "Emuladores"))
+
+#: navegadores aceitos para abrir port web (o do sistema, sem baixar)
+WEB_BROWSERS = ("chromium", "chromium-browser", "google-chrome")
+
+#: aviso honesto ao abrir port pesado sem aceleracao real
+WEB_NO_GPU_WARNING = ("sem GPU/aceleracao nesta build: o WebGL cai "
+                      "para software na CPU e o jogo pesado trava. "
+                      "Com a GPU ligada (candidata propria), WebGL 2 "
+                      "tem caminho no Nubia.")
+
+#: Ports pesados de navegador (verificado na web em 18/12/2026).
+#: Campos: nome, tech ("webgl2" | "webgpu" | "sem-port"), url
+#: (None = sem URL publica limpa), selos, nota.
+#: Regra de URL: so pagina publica do port que pede os arquivos da
+#: copia do dono ou usa assets regenerados (clean-room). Pagina que
+#: serve os dados do jogo comercial NAO entra como link -- a
+#: entrada fica no catalogo sem URL, com o motivo escrito.
+#: "webgpu" = fora do Nubia (Adreno 510 sem Vulkan aberto; Turnip e
+#: Adreno 6xx+): aparece marcado para aparelho futuro, nunca jogavel
+#: aqui. Nenhum fps e prometido em nenhum item.
+WEB_PORTS = (
+    {"name": "GTA Vice City (reVC web)", "tech": "webgl2",
+     "url": "https://revc.wasm.ltd/",
+     "badges": ("WebGL 2", "arquivos da sua copia", "controle"),
+     "note": "reVC em WebAssembly; le a pasta do seu GTA Vice City "
+             "de PC, nada e baixado do jogo"},
+    {"name": "Super Mario 64 (web)", "tech": "webgl2",
+     "url": "https://recomp.gg/play/super-mario-64",
+     "badges": ("WebGL 2", "toque", "controle"),
+     "note": "decompilacao compilada p/ WebAssembly, assets "
+             "regenerados (sem ROM)"},
+    {"name": "Zelda: Ocarina of Time (web)", "tech": "webgl2",
+     "url": "https://recomp.gg/play/zelda-ocarina-of-time",
+     "badges": ("WebGL 2", "toque", "controle"),
+     "note": "Ship of Harkinian em WebAssembly/WebGL 2, assets "
+             "regenerados (sem ROM)"},
+    {"name": "Half-Life / Counter-Strike 1.6 (webXash)",
+     "tech": "webgl2",
+     "url": "https://x8bitrain.github.io/webXash/",
+     "badges": ("WebGL 2", "arquivos da sua copia",
+                "teclado e mouse"),
+     "note": "Xash3D FWGS em WebAssembly; pede a pasta valve/cstrike "
+             "da sua copia (ex.: Steam)"},
+    {"name": "GTA San Andreas (WebAndreas)", "tech": "webgl2",
+     "url": None,
+     "badges": ("WebGL 2", "arquivos da sua copia", "sem URL"),
+     "note": "port WebGL 2 existe, mas o hospedado serve os dados "
+             "do jogo; sem link aqui -- so build proprio com a sua "
+             "copia"},
+    {"name": "Need for Speed Underground (2003)", "tech": "webgl2",
+     "url": None,
+     "badges": ("WebGPU c/ fallback WebGL 2", "toque", "controle",
+                "sem URL"),
+     "note": "recompilado p/ WebAssembly com fallback WebGL 2, mas "
+             "o site serve os dados do jogo; sem link aqui"},
+    {"name": "Need for Speed Underground 2 (Revived)",
+     "tech": "webgpu", "url": None,
+     "badges": ("WebGPU", "fora no Nubia", "futuro"),
+     "note": "so WebGPU (Direct3D 9 refeito em WebGPU); Adreno 510 "
+             "sem Vulkan aberto -- aparelho futuro"},
+    {"name": "Need for Speed Most Wanted (web)", "tech": "webgpu",
+     "url": None,
+     "badges": ("WebGPU", "fora no Nubia", "futuro"),
+     "note": "port WebGPU experimental; fora do Nubia, aparelho "
+             "futuro"},
+    {"name": "Crash Bandicoot (original)", "tech": "sem-port",
+     "url": None,
+     "badges": ("sem port de navegador",),
+     "note": "nao existe port real de navegador do Crash original; "
+             "sites que mostram sao emulador de PS1 -- nao inventamos"},
+)
 PORT_RUNNERS = ("wine", "wine64", "box64", "box86", "proton",
                 "lutris", "gamescope-wine")
 PORT_SOURCE_VALUES = ("port", "pc-port", "windows", "pc")
@@ -480,6 +561,8 @@ def classify_source(kind="jogo", program="", args=(), data=None):
     """
     if kind in ("rom", "emulador"):
         return "emulador"
+    if kind == "web":
+        return "web"
     data = data or {}
     declared = (data.get("X-NurArm-Source")
                 or data.get("X-NURA-Source") or "").strip().lower()
@@ -506,7 +589,8 @@ class GameEntry(object):
 
     def __init__(self, name="", path="", launch_cmd=None, kind="jogo",
                  icon="gamepad", size="-", platform="Linux", playable=False,
-                 reason="", size_bytes=0, source=None):
+                 reason="", size_bytes=0, source=None, badges=(),
+                 url="", tech=""):
         self.name = name or "sem nome"
         self.path = path or ""
         self.launch_cmd = launch_cmd
@@ -517,9 +601,13 @@ class GameEntry(object):
         self.platform = platform
         self.playable = bool(playable)
         self.reason = reason or ""
-        # nativo | port | emulador (filtro da biblioteca)
+        # nativo | port | web | emulador (filtro da biblioteca)
         self.source = source if source in SOURCE_LABELS else \
             classify_source(kind=kind)
+        # port web: selos honestos, URL publica limpa e tecnologia
+        self.badges = tuple(badges or ())
+        self.url = url or ""
+        self.tech = tech or ""
 
     def as_dict(self):
         return {
@@ -534,6 +622,9 @@ class GameEntry(object):
             "playable": self.playable,
             "reason": self.reason,
             "source": self.source,
+            "badges": list(self.badges),
+            "url": self.url,
+            "tech": self.tech,
         }
 
     def __repr__(self):
@@ -1018,6 +1109,75 @@ def _status_lines(status):
     return line1, line2
 
 
+def web_catalog(browser=None, path=None):
+    """Entradas do catalogo de ports web, com estado honesto.
+
+    Jogavel aqui so o que e WebGL 2, tem URL publica limpa e tem
+    navegador instalado. WebGPU aparece marcado como fora do Nubia
+    (sem Vulkan aberto na Adreno 510) e nunca jogavel neste
+    aparelho; sem URL limpa, a entrada explica o motivo em vez de
+    linkar pagina que serve dados do jogo comercial. Abrir usa o
+    perfil padrao do Chromium (saves e arquivos da copia do dono
+    persistem entre visitas), sem --no-sandbox e sem baixar nada
+    pelo hub -- quem baixa e a pagina do port, se o dono abrir.
+    """
+    if browser is None:
+        found = _which_many(WEB_BROWSERS, path=path)
+        browser = None
+        for name in WEB_BROWSERS:
+            if found.get(name):
+                browser = found[name]
+                break
+    out = []
+    for port in WEB_PORTS:
+        tech = port["tech"]
+        url = port.get("url") or ""
+        playable = bool(tech == "webgl2" and url and browser)
+        if tech == "webgpu":
+            reason = ("WebGPU: fora no Nubia (sem Vulkan aberto) -- "
+                      "aparelho futuro")
+        elif tech == "sem-port":
+            reason = "sem port real de navegador"
+        elif not url:
+            reason = "sem URL publica limpa (ver nota do catalogo)"
+        elif not browser:
+            reason = "Chromium nao encontrado no PATH"
+        else:
+            reason = ""
+        launch_cmd = None
+        if playable:
+            launch_cmd = "%s --no-first-run %s" % (browser, url)
+        out.append(GameEntry(
+            name=port["name"],
+            path="web:" + port["name"],
+            launch_cmd=launch_cmd,
+            kind="web",
+            icon="gamepad",
+            size=port.get("note", "-"),
+            platform="Navegador",
+            playable=playable,
+            reason=reason,
+            source="web",
+            badges=port.get("badges", ()),
+            url=url,
+            tech=tech,
+        ))
+    return out
+
+
+def web_launch_warning(entry, gfx):
+    """Aviso ao abrir port web; '' quando nao ha o que avisar.
+
+    Sem aceleracao real o WebGL cai para software na CPU: o card e
+    a confirmacao dizem isso antes de abrir, sem prometer fps.
+    """
+    if entry is None or getattr(entry, "source", "") != "web":
+        return ""
+    if gfx and gfx.get("accel"):
+        return ""
+    return WEB_NO_GPU_WARNING
+
+
 # --------------------------------------------------------------------
 # o aplicativo
 # --------------------------------------------------------------------
@@ -1038,6 +1198,7 @@ class GameHub(App):
         self.tab = 0
         self.scroll = 0.0
         self.entries = []          # biblioteca (jogos/atalhos)
+        self.web = []              # catalogo de ports web (selos)
         self.roms = []             # ROMs encontradas
         self.emu_catalog = []      # todos os emuladores conhecidos
         self.controllers = []
@@ -1124,6 +1285,7 @@ class GameHub(App):
         self.gfx = graphics_status()
         self.emu_catalog = emulator_catalog(force=True)
         self.entries = scan_games(dirs=game_dirs, emulators=self.emu_catalog)
+        self.web = web_catalog()
         if deep:
             deadline = time.time() + 3.0
             self.roms = scan_roms(dirs=rom_dirs, limit=500, max_depth=3,
@@ -1178,7 +1340,7 @@ class GameHub(App):
         return self.game_mode_enabled(entry)
 
     def _library_items(self):
-        items = list(self.entries) + list(self.roms)
+        items = list(self.entries) + list(self.web) + list(self.roms)
         if self.filter == "todos":
             return items
         return [e for e in items
@@ -1404,6 +1566,9 @@ class GameHub(App):
 
         if hasattr(shell, "confirm"):
             detail = cmd
+            aviso = web_launch_warning(entry, self.gfx)
+            if aviso:
+                detail += "\n\nAVISO: " + aviso
             if use_mode:
                 detail += ("\n\nModo jogo ligado para este jogo: "
                            "CPU performance + prioridade do "
@@ -1472,8 +1637,9 @@ class GameHub(App):
 
     def _rescan(self):
         self.refresh()
-        self._notify("Varredura concluida: %d jogo(s), %d ROM(s)" %
-                     (len(self.entries), len(self.roms)))
+        self._notify("Varredura concluida: %d jogo(s), %d port(s) "
+                     "web, %d ROM(s)" %
+                     (len(self.entries), len(self.web), len(self.roms)))
 
     def _toggle_ctrl_test(self):
         if not self.controllers:
@@ -1609,7 +1775,7 @@ class GameHub(App):
         # chips de filtro por origem instalada de verdade
         chip_y = y + status_h + gap
         chip_h = 44
-        chip_w = 170
+        chip_w = 150
         cx = x
         geo["filters"] = []
         for key, label in LIBRARY_FILTERS:
@@ -1624,7 +1790,7 @@ class GameHub(App):
 
         items = self._library_items()
         card_w = 210
-        card_h = 292
+        card_h = 320
         cols = max(1, int((w + gap) // (card_w + gap)))
         rows = (len(items) + cols - 1) // cols if items else 0
         content_h = rows * (card_h + gap) - gap if rows else 0
@@ -1852,6 +2018,7 @@ class GameHub(App):
                 "todos": "Nenhum jogo instalado",
                 "nativo": "Nenhum jogo nativo instalado",
                 "port": "Nenhum port de PC instalado",
+                "web": "Nenhum port web no catalogo",
                 "emulador": "Nenhuma ROM/emulador encontrado",
             }.get(self.filter, "Nenhum jogo instalado")
             cx = x + w / 2
@@ -1893,13 +2060,23 @@ class GameHub(App):
                                   "Nativo"), entry.platform)
             p.text(self._fit(p, origem, cw - 20), cx + 10, cy + 160,
                    th.font_small, th.dim)
-            if entry.playable:
-                p.text(entry.size, cx + 10, cy + 180, th.font_small,
-                       th.dim2)
+            # selos honestos do port web (WebGL 2/WebGPU/copia/toque)
+            selos = " - ".join(getattr(entry, "badges", ()) or ())
+            if selos:
+                p.text(self._fit(p, selos, cw - 20), cx + 10, cy + 180,
+                       th.font_small, th.accent)
+            aviso = web_launch_warning(entry, self.gfx)
+            if entry.playable and aviso:
+                p.text(self._fit(p, "sem GPU: software, trava",
+                                 cw - 20),
+                       cx + 10, cy + 200, th.font_small, th.warn)
+            elif entry.playable:
+                p.text(self._fit(p, entry.size, cw - 20), cx + 10,
+                       cy + 200, th.font_small, th.dim2)
             else:
                 p.text(self._fit(p, entry.reason or "nao jogavel",
                                  cw - 20),
-                       cx + 10, cy + 180, th.font_small, th.warn)
+                       cx + 10, cy + 200, th.font_small, th.warn)
             # toggle Modo jogo por jogo (nasce desligado)
             tx, ty, tw, tht = card["toggle"]
             if entry.playable:
@@ -2199,6 +2376,11 @@ def _cli():
     for g in games:
         print("    - %s [%s/%s] jogavel=%s %s" %
               (g.name, g.source, g.platform, g.playable, g.reason))
+    web = web_catalog()
+    print("  ports web: %d" % len(web))
+    for w in web:
+        print("    - %s [%s] jogavel=%s %s" %
+              (w.name, " - ".join(w.badges), w.playable, w.reason))
     status = system_status(gfx=gfx, game=probe_game_mode())
     for line in _status_lines(status):
         print("  %s" % line)

@@ -807,6 +807,111 @@ def test_modo_jogo():
           and [e.name for e in hub._library_items()] == ["Nativo"])
 
 
+def test_ports_web(tmp):
+    print("\n=== Ports web pesados: catalogo, selos e aviso sem GPU ===")
+    # navegador falso no PATH de teste
+    bindir = os.path.join(tmp, "webbin")
+    os.makedirs(bindir, exist_ok=True)
+    make_exec(os.path.join(bindir, "chromium"))
+    cat = GH.web_catalog(path=bindir)
+    by_name = dict((e.name, e) for e in cat)
+    check("catalogo web tem os ports pesados pedidos",
+          len(cat) == len(GH.WEB_PORTS) and len(cat) >= 9,
+          "%r" % [e.name for e in cat])
+    check("todas as entradas sao source=web/kind=web",
+          all(e.source == "web" and e.kind == "web" for e in cat))
+    check("filtro Ports web existe",
+          ("web", "Ports web") in GH.LIBRARY_FILTERS
+          and GH.SOURCE_LABELS.get("web") == "Port web")
+    check("classify_source web", GH.classify_source(kind="web") == "web")
+
+    vc = by_name["GTA Vice City (reVC web)"]
+    check("Vice City WebGL 2 jogavel com Chromium",
+          vc.playable and vc.tech == "webgl2"
+          and vc.url == "https://revc.wasm.ltd/"
+          and "arquivos da sua copia" in vc.badges
+          and vc.launch_cmd.endswith(vc.url)
+          and "--no-sandbox" not in vc.launch_cmd,
+          repr(vc.as_dict()))
+    mario = by_name["Super Mario 64 (web)"]
+    check("Mario 64 WebGL 2 com toque/controle",
+          mario.playable and "toque" in mario.badges
+          and "controle" in mario.badges)
+    hl = by_name["Half-Life / Counter-Strike 1.6 (webXash)"]
+    check("Half-Life pede arquivos da copia",
+          hl.playable and "arquivos da sua copia" in hl.badges)
+
+    # WebGPU: fora do Nubia, nunca jogavel aqui, sem URL de jogo
+    for nome in ("Need for Speed Underground 2 (Revived)",
+                 "Need for Speed Most Wanted (web)"):
+        e = by_name[nome]
+        check("%s WebGPU fora no Nubia" % nome,
+              e.tech == "webgpu" and not e.playable and not e.url
+              and "fora no Nubia" in e.badges
+              and "WebGPU" in e.reason, repr(e.as_dict()))
+
+    # sem URL limpa: catalogo explica, nao linka dado comercial
+    for nome in ("GTA San Andreas (WebAndreas)",
+                 "Need for Speed Underground (2003)"):
+        e = by_name[nome]
+        check("%s sem URL publica limpa" % nome,
+              not e.playable and not e.url and "sem URL" in e.badges,
+              repr(e.as_dict()))
+
+    crash = by_name["Crash Bandicoot (original)"]
+    check("Crash original sem port inventado",
+          crash.tech == "sem-port" and not crash.playable
+          and not crash.url
+          and "sem port de navegador" in crash.badges)
+
+    # sem navegador: WebGL 2 com URL vira nao jogavel com motivo
+    sem_nav = GH.web_catalog(browser="")
+    vc2 = [e for e in sem_nav if e.name == vc.name][0]
+    check("sem Chromium nao joga e diz o motivo",
+          not vc2.playable and "Chromium" in vc2.reason)
+
+    # aviso sem GPU: so port web, so sem aceleracao
+    check("aviso sem GPU presente",
+          "software" in GH.web_launch_warning(vc, {"accel": False}))
+    check("com GPU nao avisa",
+          GH.web_launch_warning(vc, {"accel": True}) == "")
+    nativo = GameEntry(name="N", kind="jogo", playable=True,
+                       source="nativo")
+    check("jogo nativo nao recebe aviso web",
+          GH.web_launch_warning(nativo, {"accel": False}) == "")
+
+    # filtro da biblioteca + desenho do card com selos
+    shell = FakeShell()
+    hub = GameHub(shell=shell)
+    hub.entries = [nativo]
+    hub.web = cat
+    hub.roms = []
+    hub.filter = "web"
+    check("filtro Ports web so mostra port web",
+          len(hub._library_items()) == len(cat)
+          and all(e.source == "web" for e in hub._library_items()))
+    hub.gfx = {"accel": False, "gl": False, "drm": [],
+               "note": GH.NO_ACCEL_NOTE}
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 1920, 1080)
+    p = Painter(cairo.Context(surf), shell.theme)
+    ok = True
+    try:
+        hub.tab = 0
+        hub.draw(p)
+    except Exception as e:                                     # noqa: BLE001
+        ok = False
+        print("    excecao no draw web: %r" % (e,))
+    check("draw() dos cards web com selos nao levanta excecao", ok)
+    hot = [h[0] for h in hub._hot]
+    check("hotspot do filtro web", "filter:web" in hot, repr(hot))
+
+    # confirmacao de abertura carrega o aviso sem GPU
+    hub._launch_entry(vc)
+    detail = shell.confirmed[-1][1] if shell.confirmed else ""
+    check("confirmacao avisa software sem GPU",
+          "AVISO" in detail and "software" in detail, detail)
+
+
 def main():
     print("NurArm OS — teste do NURA Game Hub")
     tmp = tempfile.mkdtemp(prefix="nura-gamehub-")
@@ -820,6 +925,7 @@ def main():
         test_game_entry()
         test_categorias(tmp)
         test_modo_jogo()
+        test_ports_web(tmp)
         test_hub(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
