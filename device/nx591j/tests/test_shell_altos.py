@@ -76,15 +76,18 @@ def espera(condicao, limite=5.0):
 
 def novo_shell_launch(tree_dir):
     globais = {"os": os, "re": re, "shlex": shlex, "time": time,
+               "sys": sys,
                "DESK_W": 1920, "DESK_H": 1080, "nura_recovery": None}
     caminho = os.path.join(tree_dir, "nura_shell.py")
     with open(caminho, "rb") as f:
         tree = ast.parse(f.read())
     helpers = [n for n in tree.body
-               if isinstance(n, ast.FunctionDef) and n.name == "_parse_launch"]
+               if isinstance(n, ast.FunctionDef)
+               and n.name in ("_parse_launch", "_priority_argv")]
     consts = [n for n in tree.body if isinstance(n, ast.Assign)
               and getattr(n.targets[0], "id", "").startswith(
-                  ("_FIELD_CODE", "_SHELL_", "_ENV_ASSIGN"))]
+                  ("_FIELD_CODE", "_SHELL_", "_ENV_ASSIGN",
+                   "_GAME_PRIORITY"))]
     exec(compile(ast.Module(body=consts + helpers, type_ignores=[]),
                  caminho, "exec"), globais)
     extract(caminho, ["NuraShell"], globais)
@@ -137,6 +140,17 @@ def test_launch(rotulo, tree_dir):
               "ok=%r notices=%r" % (ok, sh.notices[-1:]))
     time.sleep(0.2)
     check("nenhum metacaractere executou", not os.path.exists(marcador))
+    # Modo jogo: priority degrada sem privilegio e on_exit avisa 1x
+    saidas = []
+    ok = sh.launch("/bin/true", priority=True,
+                   on_exit=lambda: saidas.append(1))
+    check("launch com priority retorna True", ok is True,
+          str(sh.notices[-1:]))
+    check("on_exit chamado ao reapir o jogo",
+          espera(lambda: reap() or saidas) and saidas == [1],
+          repr(saidas))
+    reap()
+    check("on_exit nao repete", saidas == [1], repr(saidas))
     check("comando vazio recusado", sh.launch("") is False)
     check("aspas quebradas recusadas", sh.launch("echo 'aberto") is False)
 

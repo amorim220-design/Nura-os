@@ -90,6 +90,8 @@ class FakeShell(object):
         self.confirmed = []
         self.notifications = []
         self.fullscreen = None
+        self.launch_kwargs = []
+        self.launch_ok = True
 
     def notify(self, msg, kind="info"):
         self.notifications.append((msg, kind))
@@ -99,8 +101,11 @@ class FakeShell(object):
         if on_ok is not None:
             on_ok()
 
-    def launch(self, cmd):
+    def launch(self, cmd, priority=False, on_exit=None):
         self.launched.append(cmd)
+        self.launch_kwargs.append({"priority": priority,
+                                   "on_exit": on_exit})
+        return getattr(self, "launch_ok", True)
 
     def set_fullscreen(self, flag):
         self.fullscreen = bool(flag)
@@ -555,6 +560,253 @@ def test_game_entry():
 
 # ----------------------------------------------------------------------
 
+# ----------------------------------------------------------------------
+# 9) categorias nativo/port/emulador + estado honesto
+# ----------------------------------------------------------------------
+
+def test_categorias(tmp):
+    print("\n=== categorias: nativo, port de PC, emulador ===")
+    check("jogo Linux comum e nativo",
+          GH.classify_source("jogo", "/usr/bin/jogo", []) == "nativo")
+    check("Exec via wine e port",
+          GH.classify_source("jogo", "wine", ["jogo.exe"]) == "port")
+    check("Exec via box64 e port",
+          GH.classify_source("jogo", "/opt/box64", ["jogo"]) == "port")
+    check("alvo .exe e port",
+          GH.classify_source("jogo", "runner", ["NFSU2.EXE"]) == "port")
+    check("X-NurArm-Source=port declara port (engine aberta)",
+          GH.classify_source("jogo", "/usr/bin/port", [],
+                             {"X-NurArm-Source": "port"}) == "port")
+    check("ROM e emulador",
+          GH.classify_source("rom", "mgba", []) == "emulador")
+    check("nome bonito nao inventa port",
+          GH.classify_source("jogo", "/usr/bin/corrida", []) == "nativo")
+
+    apps = os.path.join(tmp, "apps-port")
+    os.makedirs(apps)
+    write(os.path.join(apps, "nativo.desktop"),
+          "[Desktop Entry]\nType=Application\nName=Nativo\n"
+          "Exec=/bin/true\nCategories=Game;\n")
+    write(os.path.join(apps, "port.desktop"),
+          "[Desktop Entry]\nType=Application\nName=Port PC\n"
+          "Exec=/bin/true\nCategories=Game;\n"
+          "X-NurArm-Source=port\n")
+    games = GH.scan_games(dirs=[apps])
+    por_nome = dict((g.name, g.source) for g in games)
+    check("scan_games classifica nativo/port pelo .desktop",
+          por_nome == {"Nativo": "nativo", "Port PC": "port"},
+          repr(por_nome))
+
+    # estado sem GPU: honesto, sem fingir aceleracao
+    class FakeSysInfo(object):
+        def cpu_governor(self):
+            return ["schedutil", "schedutil"]
+
+        def ram_info(self):
+            return {"available_kb": 3 * 1024 * 1024}
+
+    status = GH.system_status(
+        sysinfo=FakeSysInfo(),
+        gfx={"accel": False, "note": GH.NO_ACCEL_NOTE},
+        game={"available": True, "state": "idle", "gpu": False,
+              "temp": 47.0, "value": "desligado - sem GPU - 47 C",
+              "reason": ""})
+    check("governor real no estado", status["governor"] == "schedutil")
+    check("RAM livre real no estado",
+          status["ram_available"] == "3.0 GB", status["ram_available"])
+    check("sem GPU reportado", status["gpu"] is False)
+    line1, line2 = GH._status_lines(status)
+    check("linha de estado cita CPU/temp",
+          "schedutil" in line1 and "47 C" in line1, line1)
+    check("linha de estado honesta sem GPU/aceleracao",
+          "GPU: ausente" in line2 and "sem aceleracao 3D" in line2,
+          line2)
+
+    class EmptySysInfo(object):
+        def cpu_governor(self):
+            return []
+
+        def ram_info(self):
+            return None
+
+    status_off = GH.system_status(sysinfo=EmptySysInfo(), gfx={},
+                                  game={})
+    check("sem leitura nao inventa numero",
+          status_off["governor"] is None
+          and status_off["ram_available"] is None)
+
+
+# ----------------------------------------------------------------------
+# 10) Modo jogo por jogo: ligar/restaurar/recusa/falha
+# ----------------------------------------------------------------------
+
+class FakeGameMode(object):
+    """Servico nura-game-mode falso (mesmo protocolo de respostas)."""
+
+    def __init__(self, start_reply=("live", "", False, 47.0),
+                 initial="idle"):
+        self.state = initial
+        self.start_reply = start_reply
+        self.calls = []
+
+    def __call__(self, cmd, path):
+        self.calls.append(cmd)
+        if cmd == "status":
+            return (self.state, "", False, 47.0)
+        if cmd == "start":
+            if self.start_reply[0] == "live":
+                self.state = "live"
+            else:
+                self.state = self.start_reply[0]
+            return self.start_reply
+        if cmd == "stop":
+            self.state = "idle"
+            return ("idle", "", False, 47.0)
+        return ("offline", "", False, None)
+
+
+def _hub_com_modo(shell, fake):
+    hub = GameHub(shell=shell)
+    hub.game_mode_request_fn = fake
+    hub._refresh_game_status()
+    return hub
+
+
+def test_modo_jogo():
+    print("\n=== Modo jogo por jogo ===")
+    entry = GameEntry(name="Corrida", path="corrida.desktop",
+                      launch_cmd="/bin/true", kind="jogo",
+                      playable=True)
+
+    # toggle nasce desligado: joga normal, sem tocar no servico
+    shell, fake = FakeShell(), FakeGameMode()
+    hub = _hub_com_modo(shell, fake)
+    check("toggle nasce desligado", not hub.game_mode_enabled(entry))
+    hub._launch_entry(entry)
+    check("sem toggle nao chama start", "start" not in fake.calls,
+          repr(fake.calls))
+    check("sem toggle sem prioridade",
+          shell.launch_kwargs[-1]["priority"] is False)
+
+    # toggle ligado: start antes, prioridade, restaura ao sair
+    shell, fake = FakeShell(), FakeGameMode()
+    hub = _hub_com_modo(shell, fake)
+    hub._toggle_game_mode(entry)
+    check("toggle liga por jogo", hub.game_mode_enabled(entry))
+    hub._launch_entry(entry)
+    check("start chamado ao jogar", "start" in fake.calls,
+          repr(fake.calls))
+    check("prioridade pedida ao shell",
+          shell.launch_kwargs[-1]["priority"] is True)
+    on_exit = shell.launch_kwargs[-1]["on_exit"]
+    check("on_exit registrado", callable(on_exit))
+    check("modo segue ligado durante o jogo", fake.state == "live")
+    on_exit()
+    check("sair do jogo restaura (stop)", fake.state == "idle"
+          and "stop" in fake.calls, repr(fake.calls))
+
+    # recusa termica: motivo honesto + dono decide jogar sem
+    shell = FakeShell()
+    fake = FakeGameMode(
+        start_reply=("blocked", "superaquecido", False, 58.0))
+    hub = _hub_com_modo(shell, fake)
+    hub._toggle_game_mode(entry)
+    hub._launch_entry(entry)
+    check("recusa termica avisa o motivo",
+          any("quente demais" in m for m, _ in shell.notifications),
+          repr(shell.notifications))
+    check("recusa pergunta jogar sem modo jogo",
+          any("sem modo jogo" in t for t, _ in shell.confirmed),
+          repr(shell.confirmed))
+    check("dono aceitou: jogou sem prioridade",
+          shell.launched == ["/bin/true"]
+          and shell.launch_kwargs[-1]["priority"] is False)
+    check("recusa nao forcou governor", fake.state == "blocked")
+
+    # recusa bateria + dono cancela: nada joga
+    class ShellCancela(FakeShell):
+        def __init__(self):
+            FakeShell.__init__(self)
+            self.respostas = [True, False]
+
+        def confirm(self, title, message, on_ok=None):
+            self.confirmed.append((title, message))
+            if self.respostas.pop(0) and on_ok is not None:
+                on_ok()
+
+    shell = ShellCancela()
+    fake = FakeGameMode(
+        start_reply=("blocked", "bateria-baixa", False, 40.0))
+    hub = _hub_com_modo(shell, fake)
+    hub._toggle_game_mode(entry)
+    hub._launch_entry(entry)
+    check("recusa bateria cita 30% sem carregador",
+          any("bateria abaixo de 30%" in m
+              for m, _ in shell.notifications),
+          repr(shell.notifications))
+    check("dono cancelou: nada foi lancado", shell.launched == [])
+
+    # servico fora do ar: idem, sem fingir modo jogo
+    shell = FakeShell()
+    fake = FakeGameMode(start_reply=("offline", "", False, None))
+    hub = _hub_com_modo(shell, fake)
+    hub._toggle_game_mode(entry)
+    hub._launch_entry(entry)
+    check("servico fora avisa indisponivel",
+          any("indisponivel" in m for m, _ in shell.notifications),
+          repr(shell.notifications))
+
+    # falha de lancamento com modo ligado restaura na hora
+    shell, fake = FakeShell(), FakeGameMode()
+    shell.launch_ok = False
+    hub = _hub_com_modo(shell, fake)
+    hub._toggle_game_mode(entry)
+    hub._launch_entry(entry)
+    check("falha de lancamento restaura o modo jogo",
+          fake.state == "idle" and "stop" in fake.calls,
+          repr(fake.calls))
+
+    # ja ligado pelo Control Center: sair do jogo NAO desliga
+    shell = FakeShell()
+    fake = FakeGameMode(initial="live")
+    hub = _hub_com_modo(shell, fake)
+    hub._toggle_game_mode(entry)
+    hub._launch_entry(entry)
+    shell.launch_kwargs[-1]["on_exit"]()
+    check("modo ligado por fora nao e desligado pelo hub",
+          fake.state == "live" and "stop" not in fake.calls,
+          repr(fake.calls))
+
+    # filtro da biblioteca + hotspots do toggle/filtro
+    hub.entries = [
+        GameEntry(name="Nativo", path="a", launch_cmd="/bin/true",
+                  kind="jogo", playable=True, source="nativo"),
+        GameEntry(name="Port", path="b", launch_cmd="/bin/true",
+                  kind="jogo", playable=True, source="port"),
+    ]
+    hub.roms = [GameEntry(name="ROM", path="c", launch_cmd="/bin/true",
+                          kind="rom", playable=True,
+                          source="emulador")]
+    hub.filter = "port"
+    check("filtro Ports de PC so mostra port instalado",
+          [e.name for e in hub._library_items()] == ["Port"])
+    hub.filter = "emulador"
+    check("filtro Emuladores mostra ROM",
+          [e.name for e in hub._library_items()] == ["ROM"])
+    hub.filter = "todos"
+    geo = hub._layout()
+    hot = [h[0] for h in geo["hot"]]
+    check("hotspot do toggle Modo jogo por card",
+          any(h.startswith("game_mode:") for h in hot), repr(hot))
+    check("hotspots dos filtros",
+          all(("filter:%s" % k) in hot
+              for k, _ in GH.LIBRARY_FILTERS), repr(hot))
+    hub._do_action(("filter", "nativo"))
+    check("toque no filtro troca a lista",
+          hub.filter == "nativo"
+          and [e.name for e in hub._library_items()] == ["Nativo"])
+
+
 def main():
     print("NurArm OS — teste do NURA Game Hub")
     tmp = tempfile.mkdtemp(prefix="nura-gamehub-")
@@ -566,6 +818,8 @@ def main():
         test_scan_controllers(tmp)
         test_graphics_status()
         test_game_entry()
+        test_categorias(tmp)
+        test_modo_jogo()
         test_hub(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

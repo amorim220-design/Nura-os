@@ -133,4 +133,42 @@ if cc is not None:
     check("cartao offline indisponivel",
           not probe["available"] and "nura-game-mode" in probe["reason"])
 
+# cliente compartilhado (Control Center + Game Hub): socket real
+import socket  # noqa: E402
+import threading  # noqa: E402
+import nura_game_mode_client as client  # noqa: E402
+
+check("control center usa o cliente compartilhado",
+      cc is None or cc.game_mode_request is client.game_mode_request)
+with tempfile.TemporaryDirectory() as td:
+    path = os.path.join(td, "toggle")
+    srv = socket.socket(socket.AF_UNIX)
+    srv.bind(path)
+    srv.listen(4)
+    replies = {"status": "idle gpu=off temp=47",
+               "start": "blocked bateria-baixa gpu=off temp=40",
+               "stop": "idle gpu=off temp=46"}
+
+    def serve():
+        for _ in range(3):
+            conn, _ = srv.accept()
+            with conn:
+                cmd = conn.recv(32).decode("ascii").strip()
+                conn.sendall(replies[cmd].encode("ascii"))
+
+    t = threading.Thread(target=serve, daemon=True)
+    t.start()
+    check("cliente parse status",
+          client.game_mode_request("status", path)
+          == ("idle", "", False, 47.0))
+    state, reason, gpu, temp = client.game_mode_request("start", path)
+    check("cliente parse blocked bateria",
+          (state, reason) == ("blocked", "bateria-baixa"))
+    check("motivo em linguagem do dono",
+          "30%" in client.game_mode_reason_text(reason))
+    check("cliente parse stop",
+          client.game_mode_request("stop", path)[0] == "idle")
+    t.join(timeout=2)
+    srv.close()
+
 print("OK %d checks" % len(CHECKS))

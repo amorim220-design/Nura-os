@@ -46,6 +46,9 @@ if _HERE not in sys.path:
 
 import nura_theme as T                        # noqa: E402
 import nura_charge                           # noqa: E402
+from nura_game_mode_client import (          # noqa: E402
+    GAME_MODE_BLOCKED, GAME_MODE_SOCKET, GAME_MODE_STATES,
+    game_mode_request, probe_game_mode)
 from nura_window import App, Widget           # noqa: E402
 
 try:                                         # modulo de metricas (opcional)
@@ -768,73 +771,10 @@ def _ssh_rede_action(state, path=SSH_REDE_SOCKET):
 
 
 # ---------------- Modo jogo (alto desempenho) ----------------
-# Servico nura-game-mode (root so pelo scaling_governor) escuta no
-# socket abaixo; o desktop (dev) so manda status/start/stop. O
-# servico tem trava termica propria (recusa >=55 C, desliga e
-# restaura >=60 C, bateria <30% sem carregador recusa) e reporta a
-# GPU de verdade (render node) -- sem servico, indisponivel com
-# motivo; sem GPU, o cartao diz que e so CPU. Nada inventado.
-GAME_MODE_SOCKET = "/run/nura/game-mode/toggle"
-GAME_MODE_STATES = ("idle", "live", "blocked", "error", "offline")
-GAME_MODE_BLOCKED = {
-    "superaquecido": "quente demais; espere esfriar (trava 55/60 C)",
-    "bateria-baixa": "bateria abaixo de 30% sem carregador",
-    "sem-governor-performance": "governor performance indisponivel",
-}
-
-
-def game_mode_request(cmd="status", path=GAME_MODE_SOCKET):
-    """Uma palavra fixa; devolve (estado, motivo, gpu, temp)."""
-    import socket as _socket
-    try:
-        with _socket.socket(_socket.AF_UNIX) as s:
-            s.settimeout(0.3)
-            s.connect(path)
-            s.sendall(cmd.encode("ascii"))
-            parts = s.recv(96).decode("ascii").strip().split()
-    except (OSError, UnicodeError):
-        return "offline", "", False, None
-    if not parts or parts[0] not in GAME_MODE_STATES:
-        return "offline", "", False, None
-    reason, gpu, temp = "", False, None
-    for part in parts[1:]:
-        if part == "gpu=on":
-            gpu = True
-        elif part.startswith("temp=") and part[5:] != "-":
-            try:
-                temp = float(part[5:])
-            except ValueError:
-                temp = None
-        elif not reason:
-            reason = part
-    return parts[0], reason, gpu, temp
-
-
-def probe_game_mode(path=GAME_MODE_SOCKET):
-    state, reason, gpu, temp = game_mode_request("status", path)
-    if state == "offline":
-        return {"available": False, "state": state, "gpu": False,
-                "temp": None, "value": "servico indisponivel",
-                "on": False,
-                "reason": "servico nura-game-mode nao responde em "
-                          + path}
-    temp_txt = (" - %.0f C" % temp) if temp is not None else ""
-    if state == "live":
-        value = "ligado - CPU performance%s%s" % (
-            " + GPU" if gpu else " (sem GPU)", temp_txt)
-        why = ""
-    elif state == "blocked":
-        value = "bloqueado" + temp_txt
-        why = GAME_MODE_BLOCKED.get(reason, reason or "bloqueado")
-    elif state == "error":
-        value, why = "erro no governor", "escrita recusada; veja o log"
-    else:
-        value = "desligado%s%s" % (
-            " - GPU presente" if gpu else " - sem GPU", temp_txt)
-        why = ""
-    return {"available": True, "state": state, "gpu": gpu,
-            "temp": temp, "value": value, "on": state == "live",
-            "reason": why}
+# Cliente do socket em nura_game_mode_client (compartilhado com o
+# Game Hub): trava termica, bateria e GPU real sao do servico
+# nura-game-mode; sem servico, o cartao fica indisponivel com
+# motivo; sem GPU, diz que e so CPU. Nada inventado.
 
 
 def _game_mode_action(state, path=GAME_MODE_SOCKET):
