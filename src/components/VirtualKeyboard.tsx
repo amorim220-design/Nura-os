@@ -12,6 +12,8 @@ const ROWS_LOWER = [
   ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'],
   ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', '~'],
   ['z', 'x', 'c', 'v', 'b', 'n', 'm', '.', '_'],
+  ['ç', 'ã', 'á', 'é', 'í', 'ó', 'ú', 'â', 'ê', 'ô'],
+  [',', ';', '=', "'", '"', '\\', '<', '>', '[', ']'],
 ];
 
 const ROWS_UPPER = [
@@ -19,6 +21,8 @@ const ROWS_UPPER = [
   ['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P'],
   ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', ':'],
   ['Z', 'X', 'C', 'V', 'B', 'N', 'M', ',', '?'],
+  ['Ç', 'Ã', 'Á', 'É', 'Í', 'Ó', 'Ú', 'Â', 'Ê', 'Ô'],
+  ['`', '{', '}', '^', '%', '€', '£', '¿', '¡', '·'],
 ];
 
 export function VirtualKeyboard({ isOpen, onClose, onKeyPress }: VirtualKeyboardProps) {
@@ -44,6 +48,7 @@ export function VirtualKeyboard({ isOpen, onClose, onKeyPress }: VirtualKeyboard
         boxShadow: 'var(--nura-shadow)',
       }}
       onPointerDown={(e) => e.preventDefault()}
+      onMouseDown={(e) => e.preventDefault()}
       aria-label="Teclado Virtual Demonstrativo NURA OS"
     >
       <div className="flex items-center justify-between px-1 pb-2 mb-2 border-b border-white/10">

@@ -1,12 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { getNodePath, resolvePathToNodeId } from '../services/vfsService';
+import { getNodePath, isWritableFolder, newId, resolvePathToNodeId } from '../services/vfsService';
 import { ThemeId, VfsNode } from '../types/os';
 
 interface TerminalAppProps {
   vfsNodes: VfsNode[];
   setVfsNodes: React.Dispatch<React.SetStateAction<VfsNode[]>>;
   themeId: ThemeId;
-  virtualInputSignal?: { key: string; seq: number } | null;
+  windowId: string;
+  virtualInputSignal?: { key: string; seq: number; targetId: string | null } | null;
 }
 
 interface TerminalLine {
@@ -21,6 +22,7 @@ export function TerminalApp({
   vfsNodes,
   setVfsNodes,
   themeId,
+  windowId,
   virtualInputSignal,
 }: TerminalAppProps) {
   const [cwdId, setCwdId] = useState<string>('user-home');
@@ -42,6 +44,7 @@ export function TerminalApp({
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const lastSeqRef = useRef<number>(virtualInputSignal?.seq ?? 0);
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
@@ -50,6 +53,10 @@ export function TerminalApp({
   // Support virtual keyboard key injection when terminal is open
   useEffect(() => {
     if (!virtualInputSignal) return;
+    // Ignore signals already seen (e.g. when this window is re-activated or just mounted)
+    if (virtualInputSignal.seq <= lastSeqRef.current) return;
+    lastSeqRef.current = virtualInputSignal.seq;
+    if (virtualInputSignal.targetId !== windowId) return;
     const { key } = virtualInputSignal;
     if (key === 'ENTER') {
       runCommand(input);
@@ -62,14 +69,21 @@ export function TerminalApp({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [virtualInputSignal]);
 
+  // If the current directory was removed elsewhere (e.g. in Explorer), go back home
+  useEffect(() => {
+    if (!vfsNodes.some((n) => n.id === cwdId)) setCwdId('user-home');
+  }, [vfsNodes, cwdId]);
+
   const cwdPath = getNodePath(vfsNodes, cwdId);
   const promptPrefix = `nura@nubia-z17-lite:${cwdPath === '/home/nura' ? '~' : cwdPath}$`;
 
   const appendLines = (entries: Omit<TerminalLine, 'id'>[]) => {
-    setLines((prev) => [
-      ...prev,
-      ...entries.map((e, i) => ({ ...e, id: `ln-${Date.now()}-${i}-${Math.random()}` })),
-    ]);
+    setLines((prev) =>
+      [
+        ...prev,
+        ...entries.map((e, i) => ({ ...e, id: `ln-${Date.now()}-${i}-${Math.random()}` })),
+      ].slice(-500)
+    );
   };
 
   const runCommand = (rawCmd: string) => {
@@ -116,11 +130,12 @@ export function TerminalApp({
         break;
 
       case 'ls': {
-        const targetId = args[0]
-          ? resolvePathToNodeId(vfsNodes, cwdId, args[0])
+        const lsArgs = args.filter((a) => !a.startsWith('-'));
+        const targetId = lsArgs[0]
+          ? resolvePathToNodeId(vfsNodes, cwdId, lsArgs[0])
           : cwdId;
         if (!targetId) {
-          appendLines([{ type: 'output', text: `ls: '${args[0]}': Arquivo ou diretório inexistente` }]);
+          appendLines([{ type: 'output', text: `ls: '${lsArgs[0]}': Arquivo ou diretório inexistente` }]);
           break;
         }
         const children = vfsNodes
@@ -154,9 +169,17 @@ export function TerminalApp({
       }
 
       case 'mkdir': {
-        const folderName = args[0];
+        const folderName = args.join(' ');
         if (!folderName) {
           appendLines([{ type: 'output', text: 'mkdir: informe o nome da pasta' }]);
+          break;
+        }
+        if (folderName.includes('/')) {
+          appendLines([{ type: 'output', text: "mkdir: o nome não pode conter '/'" }]);
+          break;
+        }
+        if (!isWritableFolder(vfsNodes, cwdId)) {
+          appendLines([{ type: 'output', text: `mkdir: '${cwdPath}': Diretório protegido (somente leitura)` }]);
           break;
         }
         const exists = vfsNodes.some(
@@ -167,7 +190,7 @@ export function TerminalApp({
           break;
         }
         const newNode: VfsNode = {
-          id: `dir-${Date.now()}`,
+          id: `dir-${newId()}`,
           name: folderName,
           type: 'folder',
           parentId: cwdId,
@@ -328,7 +351,7 @@ export function TerminalApp({
         {lines.map((line) => (
           <pre
             key={line.id}
-            className="whitespace-pre-wrap break-words leading-relaxed font-mono"
+            className="whitespace-pre-wrap break-words leading-relaxed font-mono select-text"
             style={{
               color:
                 line.type === 'input'

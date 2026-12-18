@@ -1,6 +1,7 @@
 import { Maximize2, Minimize2, Minus, X } from 'lucide-react';
 import React, { useRef } from 'react';
 import { AppIcon } from '../components/AppIcon';
+import { TASKBAR_HEIGHT } from '../constants';
 import { WindowState } from '../types/os';
 
 interface WindowFrameProps {
@@ -49,8 +50,6 @@ export function WindowFrame({
     originW: number;
     originH: number;
   } | null>(null);
-
-  if (win.isMinimized) return null;
 
   const handleTitlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest('button')) return;
@@ -141,7 +140,7 @@ export function WindowFrame({
         left: 0,
         top: 0,
         width: '100%',
-        height: 'calc(100% - 54px)',
+        height: `calc(100% - ${TASKBAR_HEIGHT}px)`,
         zIndex: win.zIndex,
         borderRadius: 0,
       }
@@ -156,6 +155,8 @@ export function WindowFrame({
   return (
     <section
       aria-label={win.title}
+      data-nura-window=""
+      hidden={win.isMinimized}
       onPointerDown={() => onFocus(win.id)}
       style={{
         ...frameStyle,
@@ -165,6 +166,7 @@ export function WindowFrame({
           ? `var(--nura-shadow), 0 0 28px var(--nura-glow), inset 0 1px 0 rgba(255,255,255,0.12)`
           : '0 14px 36px rgba(0, 0, 0, 0.45)',
         color: 'var(--nura-text)',
+        display: win.isMinimized ? 'none' : undefined,
       }}
       className="fixed top-0 left-0 flex flex-col overflow-hidden backdrop-blur-2xl transition-opacity duration-150"
     >
