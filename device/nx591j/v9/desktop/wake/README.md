@@ -8,6 +8,8 @@ Após dez minutos sem atividade detectada no toque ou nos botões físicos, o pr
 
 Em repouso, a capa preta fica fora do gerenciador de janelas (`override_redirect`), recebe o foco e captura ponteiro e teclado (`XGrabPointer`/`XGrabKeyboard`, M19): um teclado externo não digita no aplicativo focado com a tela escura. Qualquer evento de entrada — toque, botões, mouse ou teclado externo, lidos via `/dev/input` — acorda e reinicia a contagem; o primeiro evento só acorda. Ao acordar, o foco anterior é restaurado. Se a captura de teclado/ponteiro for recusada, a tela não escurece e há nova tentativa em 30 s (M20), em vez de esperar outro ciclo inteiro de inatividade.
 
+Log próprio em `/run/nura/wake.log` (padrão `nura_log`: 0640 grupo `dev`, teto de tamanho, carimbo monotônico de boot), porque o journal do aparelho não sobe. É lá que ficam os eventos `blank`, `wake`, o reataque do toque via `xinput` após acordar — e a ausência do binário `xinput`, se ele faltar. O log vive em `/run` e some no reboot: coletar antes de reiniciar.
+
 Permissões pressupostas: leitura de `/dev/input/event*` (grupo `input`, mantido após a queda de privilégios) e escrita do brilho — direta no sysfs do backlight (grupo `video`/regra udev) ou, sem ela, pelo helper `/usr/bin/nura-brightness` autorizado no sudoers para o usuário `dev`. Sem nenhum dos dois, o brilho não muda, a capa é removida e a restauração é retentada com backoff, com registro em log.
 
 ## Verificação no Nubia

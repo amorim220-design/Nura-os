@@ -7,6 +7,8 @@ cai para o helper e nao trava; wake e lancado pelo desktop.
 """
 import importlib.util
 import os
+import re
+import stat
 import sys
 import tempfile
 import threading
@@ -33,6 +35,19 @@ def load(name, path):
 
 
 wake = load("nura_wake", WAKE)
+
+# Log proprio redirecionado para arquivo temporario: os eventos
+# blank/wake/reataque dos testes nao tocam /run/nura de verdade.
+_LOG_TD = tempfile.mkdtemp(prefix="nura-wake-log-")
+wake.WAKE_LOG = os.path.join(_LOG_TD, "wake.log")
+
+
+def log_texto():
+    try:
+        with open(wake.WAKE_LOG, encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return ""
 
 
 class FakeCover:
@@ -72,6 +87,16 @@ act = ctl.handle_event("touch", 1, 330, 1, 700)
 ctl.tick(700, act)
 check("toque acorda com brilho restaurado", not ctl.dark and st["brightness"] == 1500)
 check("toque chama DPMS on", st["dpms"] >= 1)
+check("log proprio padrao e /run/nura/wake.log",
+      wake.DEFAULT_LOG == "/run/nura/wake.log")
+check("evento blank no wake.log com carimbo monotonico",
+      re.search(r"\[\+\d+\.\ds\] wake: blank: tela escura",
+                log_texto()) is not None, log_texto())
+check("evento wake no wake.log com brilho restaurado",
+      re.search(r"wake: wake: brilho restaurado para 1500",
+                log_texto()) is not None, log_texto())
+check("wake.log 0640 (legivel por grupo dev, nao por todos)",
+      stat.S_IMODE(os.stat(wake.WAKE_LOG).st_mode) == 0o640)
 
 # volume e qualquer outro dispositivo tambem acordam
 for device, kind, code in [("volume", 1, 115), ("any", 1, 30), ("any", 3, 0)]:
@@ -340,6 +365,45 @@ check("reenable_touch habilita o toque",
       and habilitados == ["11"], repr(habilitados))
 check("reenable_touch sem xinput nao levanta",
       wake.reenable_touch(which=lambda n: None) == 0)
+check("evento reataque no wake.log com id do toque",
+      "reataque xinput: toque reatado (1 dispositivo(s), id=11)"
+      in log_texto(), log_texto())
+check("xinput ausente registrado no wake.log",
+      log_texto().count("xinput ausente: reataque do toque "
+                        "indisponivel") == 1, log_texto())
+wake.reenable_touch(which=lambda n: None)
+check("xinput ausente nao inunda o log (uma vez por processo)",
+      log_texto().count("xinput ausente") == 1, log_texto())
+check("reenable_touch sem toque na listagem retorna 0",
+      wake.reenable_touch(
+          runner=lambda cmd, timeout=None, capture_output=False,
+          text=False: _R(0, "Virtual core pointer id=2\n"),
+          which=lambda n: "/usr/bin/xinput") == 0)
+check("sem toque na listagem registrado (evdev descartado?)",
+      "nenhum dispositivo de toque na listagem" in log_texto(),
+      log_texto())
+
+# log sem o helper nura_log cai para stderr, nunca levanta
+_helper = wake.nura_log
+wake.nura_log = None
+try:
+    wake.log("sem helper (teste)")
+    sem_helper_ok = True
+except Exception:
+    sem_helper_ok = False
+finally:
+    wake.nura_log = _helper
+check("log sem nura_log nao levanta (fallback stderr)", sem_helper_ok)
+check("helper nura_log encontrado no layout do repo",
+      _helper is not None)
+
+# preparar o arquivo: modo 0640 e dono entregue (root -> dev)
+with tempfile.TemporaryDirectory() as td:
+    alvo = os.path.join(td, "run-nura", "wake.log")
+    ok = wake._prepare_log_file(alvo, uid=os.getuid(), gid=os.getgid())
+    check("_prepare_log_file cria 0640 com dono entregue",
+          ok and stat.S_IMODE(os.stat(alvo).st_mode) == 0o640
+          and os.stat(alvo).st_uid == os.getuid())
 
 # CANDW: instancia unica (servico + supervisor nao duplicam)
 with tempfile.TemporaryDirectory() as td:
@@ -413,6 +477,15 @@ check("nura-wake.service como dev com Restart=always",
       "User=dev" in svc and "Restart=always" in svc and "wake.py" in svc)
 check("nura-wake segue o shell (WantedBy nura-shell.service)",
       "WantedBy=nura-shell.service" in svc)
+check("nura-wake sem journal, log proprio /run/nura/wake.log",
+      "StandardOutput=null" in svc
+      and "StandardError=append:/run/nura/wake.log" in svc
+      and "StandardOutput=journal" not in svc
+      and "StandardError=journal" not in svc)
+check("nura-wake prepara wake.log legivel/gravavel por dev",
+      "install -d -o root -g dev -m 0750 /run/nura" in svc
+      and "chown dev:dev /run/nura/wake.log" in svc
+      and "chmod 0640 /run/nura/wake.log" in svc)
 inst = open(os.path.join(HERE, "..", "packaging", "install-nura.sh")).read()
 check("instalador copia wake e servico",
       "desktop/wake" in inst and "nura-wake.service" in inst)

@@ -109,6 +109,11 @@ except ImportError:
     SysInfo = None
 
 try:
+    import nura_gpu
+except Exception:                                     # pragma: no cover
+    nura_gpu = None
+
+try:
     from nura_game_mode_client import (
         GAME_MODE_SOCKET, game_mode_reason_text, game_mode_request,
         probe_game_mode)
@@ -1059,11 +1064,6 @@ def _drm_connectors():
     return out
 
 
-#: drivers de DRM que NAO sao GPU de verdade (painel/framebuffer virtual)
-_FAKE_GPU_DRIVERS = ("simple-framebuffer", "simplefb", "ofdrm", "bochs-drm",
-                     "bochs", "vesa", "vgem", "vgacon", "drm_kms_helper")
-
-
 def _drm_cards():
     """Cartoes DRM do sistema: driver + conectores (leitura de /sys)."""
     cards = []
@@ -1094,14 +1094,19 @@ def _drm_cards():
     return cards
 
 
-def graphics_status():
+def graphics_status(gpu=None):
     """Estado honesto do subsistema grafico.
 
-    Devolve ``{'accel': bool, 'gl': bool, 'drm': [...], 'note': str}``.
+    Devolve ``{'accel': bool, 'gl': bool, 'gpu': bool, 'drm': [...],
+    'note': str}``.
 
     So existe aceleracao 3D de verdade quando ha OpenGL **e** uma GPU
-    real (um cartao DRM cujo driver nao e um framebuffer virtual). Sem
+    real. GPU real e a leitura do nura_gpu (Adreno habilitada no DT
+    e render node): card DRM com conector nao basta, porque o
+    display msm expoe card/render node mesmo com a GPU disabled no
+    DT -- era o que fazia o hub prometer aceleracao sem GPU. Sem
     isso a nota e exatamente ``"sem aceleracao 3D (sem GPU/OpenGL)"``.
+    ``gpu`` injetavel p/ teste; None le do sistema.
     """
     gl = _has_gl()
     cards = _drm_cards()
@@ -1115,13 +1120,11 @@ def graphics_status():
         except Exception:
             drm = []
 
-    real_gpu = False
-    for c in cards:
-        drv = (c.get("driver") or "").lower()
-        if drv in _FAKE_GPU_DRIVERS:
-            continue
-        if c["connectors"]:
-            real_gpu = True
+    if gpu is None:
+        real_gpu = bool(nura_gpu is not None
+                        and nura_gpu.gpu_present())
+    else:
+        real_gpu = bool(gpu)
 
     accel = bool(gl and real_gpu)
     detail = ""
@@ -1132,12 +1135,12 @@ def graphics_status():
     else:
         note = NO_ACCEL_NOTE
         if gl and not real_gpu:
-            detail = ("OpenGL esta no sistema, mas nao ha GPU real "
-                      "(so framebuffer virtual)")
+            detail = ("OpenGL esta no sistema, mas a GPU esta "
+                      "desligada/ausente (DT/render node)")
         elif not gl:
             detail = "OpenGL/GLES nao encontrado no sistema"
-    return {"accel": accel, "gl": gl, "drm": drm, "note": note,
-            "detail": detail}
+    return {"accel": accel, "gl": gl, "gpu": real_gpu, "drm": drm,
+            "note": note, "detail": detail}
 
 
 def system_status(sysinfo=None, gfx=None, game=None):
@@ -1208,7 +1211,7 @@ def _status_lines(status):
     return line1, line2
 
 
-def web_catalog(browser=None, path=None):
+def web_catalog(browser=None, path=None, environ=None):
     """Entradas do catalogo de ports web, com estado honesto.
 
     Jogavel aqui so o que e WebGL 2, tem URL publica limpa e tem
@@ -1219,6 +1222,8 @@ def web_catalog(browser=None, path=None):
     perfil padrao do Chromium (saves e arquivos da copia do dono
     persistem entre visitas), sem --no-sandbox e sem baixar nada
     pelo hub -- quem baixa e a pagina do port, se o dono abrir.
+    Flags de GPU/WebGL so com NURA_CHROMIUM_GPU=on (nura_gpu,
+    desligado por padrao): sem a chave o comando e o de sempre.
     """
     if browser is None:
         found = _which_many(WEB_BROWSERS, path=path)
@@ -1245,7 +1250,12 @@ def web_catalog(browser=None, path=None):
             reason = ""
         launch_cmd = None
         if playable:
-            launch_cmd = "%s --no-first-run %s" % (browser, url)
+            flags = ""
+            if nura_gpu is not None and nura_gpu.chromium_gpu_enabled(
+                    environ if environ is not None else os.environ):
+                flags = " " + " ".join(nura_gpu.CHROMIUM_GPU_FLAGS)
+            launch_cmd = "%s --no-first-run%s %s" % (browser, flags,
+                                                      url)
         out.append(GameEntry(
             name=port["name"],
             path="web:" + port["name"],

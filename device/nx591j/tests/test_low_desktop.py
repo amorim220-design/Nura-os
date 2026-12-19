@@ -72,6 +72,36 @@ for ruim in ("0.5", "3", "abc", "nan", "inf", ""):
     check("NURA_CHROMIUM_SCALE=%r volta ao padrao" % ruim,
           desktop._chromium_scale({"NURA_CHROMIUM_SCALE": ruim}) == 1.5)
 
+# Etapa A GPU: chave desligada por padrao, args atuais intactos;
+# ligada, sai --disable-gpu e entram as flags (paridade nura_gpu).
+check("padrao mantem --disable-gpu sem flags de GPU",
+      "--disable-gpu" in args
+      and not any(f in args for f in desktop._CHROMIUM_GPU_FLAGS), args)
+args_gpu = desktop._chromium_args("/tmp/perfil", (160, 110, 1600, 830),
+                                  sandbox=True, gpu=True)
+check("gpu=True tira --disable-gpu e poe flags",
+      "--disable-gpu" not in args_gpu
+      and all(f in args_gpu for f in desktop._CHROMIUM_GPU_FLAGS),
+      args_gpu)
+check("resto dos args igual com/sem GPU",
+      [a for a in args_gpu
+       if a not in desktop._CHROMIUM_GPU_FLAGS]
+      == [a for a in args if a != "--disable-gpu"])
+for env, esperado in (({}, False), ({"NURA_CHROMIUM_GPU": "off"}, False),
+                      ({"NURA_CHROMIUM_GPU": "auto"}, False),
+                      ({"NURA_CHROMIUM_GPU": "on"}, True),
+                      ({"NURA_CHROMIUM_GPU": " ON "}, True)):
+    check("_chromium_gpu %r = %r" % (env, esperado),
+          desktop._chromium_gpu(env) is esperado)
+import nura_gpu  # noqa: E402
+check("flags desktop == nura_gpu.CHROMIUM_GPU_FLAGS",
+      desktop._CHROMIUM_GPU_FLAGS == nura_gpu.CHROMIUM_GPU_FLAGS)
+check("chave desktop == nura_gpu.chromium_gpu_enabled",
+      all(desktop._chromium_gpu(e)
+          == nura_gpu.chromium_gpu_enabled(e)
+          for e in ({}, {"NURA_CHROMIUM_GPU": "on"},
+                    {"NURA_CHROMIUM_GPU": "off"})))
+
 # ---------------------------------------------------------------- B2
 print("\n=== B2: adocao por _NET_WM_PID e teto de erros X ===")
 client = object.__new__(desktop.Clients)

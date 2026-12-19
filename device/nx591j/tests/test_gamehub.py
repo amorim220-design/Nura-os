@@ -363,6 +363,15 @@ def test_graphics_status():
     check("'drm' traz os conectores reais",
           all(set(["card", "connector"]).issubset(d.keys())
               for d in g["drm"]))
+    # Etapa A: card/conector do display nao prova GPU; quem decide
+    # e a leitura DT+render (injetada aqui).
+    sem = GH.graphics_status(gpu=False)
+    check("sem GPU real nao promete aceleracao",
+          sem["gpu"] is False and sem["accel"] is False
+          and sem["note"].startswith(GH.NO_ACCEL_NOTE), repr(sem))
+    com = GH.graphics_status(gpu=True)
+    check("accel so com GPU real e OpenGL",
+          com["gpu"] is True and com["accel"] == com["gl"], repr(com))
 
 
 # ----------------------------------------------------------------------
@@ -863,6 +872,23 @@ def test_ports_web(tmp):
           crash.tech == "sem-port" and not crash.playable
           and not crash.url
           and "sem port de navegador" in crash.badges)
+
+    # flags de GPU do Chromium atras da chave (Etapa A): sem a
+    # chave o comando e o de sempre; com =on entram as flags.
+    vc_off = [e for e in GH.web_catalog(path=bindir, environ={})
+              if e.name == vc.name][0]
+    check("sem NURA_CHROMIUM_GPU comando inalterado",
+          "--enable-gpu-rasterization" not in vc_off.launch_cmd
+          and "--ignore-gpu-blocklist" not in vc_off.launch_cmd,
+          vc_off.launch_cmd)
+    vc_on = [e for e in GH.web_catalog(
+        path=bindir, environ={"NURA_CHROMIUM_GPU": "on"})
+        if e.name == vc.name][0]
+    check("NURA_CHROMIUM_GPU=on entra flags WebGL/GPU",
+          "--enable-gpu-rasterization" in vc_on.launch_cmd
+          and "--ignore-gpu-blocklist" in vc_on.launch_cmd
+          and vc_on.launch_cmd.endswith(vc_on.url),
+          vc_on.launch_cmd)
 
     # sem navegador: WebGL 2 com URL vira nao jogavel com motivo
     sem_nav = GH.web_catalog(browser="")

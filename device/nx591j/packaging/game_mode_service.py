@@ -16,8 +16,10 @@ toggle do dono liga. Segurancas, sem excecao:
   - restaura EXATAMENTE os governors anteriores ao desligar, ao
     superaquecer e ao receber SIGTERM;
   - GPU: este servico NAO liga a GPU (isso e device tree/imagem,
-    com validacao fisica propria). Ele so reporta se o render node
-    existe; sem GPU o modo jogo e CPU, e o cartao diz isso.
+    com validacao fisica propria). Ele so reporta a GPU real
+    (nura_gpu: no da Adreno habilitado no DT E render node; o
+    render node do display msm existe mesmo com a GPU disabled
+    e nao conta); sem GPU o modo jogo e CPU, e o cartao diz isso.
   - socket Unix com tres comandos fixos (status/start/stop),
     peercred: root, o proprio uid e o uid do desktop (dev).
     Roda como root so porque scaling_governor exige; o desktop
@@ -38,7 +40,8 @@ import threading
 
 try:
     import nura_log
-except ImportError:  # repo sem instalar: helper vive em v9/src
+    import nura_gpu
+except ImportError:  # repo sem instalar: helpers vivem em v9/src
     for _cand in ("/usr/share/nura/src",
                   os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                "..", "v9", "src")):
@@ -46,6 +49,10 @@ except ImportError:  # repo sem instalar: helper vive em v9/src
             sys.path.insert(0, _cand)
             break
     import nura_log
+    try:
+        import nura_gpu
+    except ImportError:
+        nura_gpu = None  # instalacao parcial: gpu=off, nunca inventa
 
 
 def _log(line):
@@ -55,6 +62,7 @@ def _log(line):
 SOCKET_PATH = os.environ.get(
     'NURA_GAME_MODE_SOCKET', '/run/nura/game-mode/toggle')
 SYS_ROOT = os.environ.get('NURA_GAME_MODE_SYS', '/sys')
+PROC_ROOT = os.environ.get('NURA_GAME_MODE_PROC', '/proc')
 COMMANDS = ('status', 'start', 'stop')
 STATES = ('idle', 'live', 'blocked', 'error')
 TEMP_START_MAX_C = 55.0
@@ -137,30 +145,33 @@ def battery(sys_root=SYS_ROOT):
     return None, False
 
 
-def gpu_present(sys_root=SYS_ROOT, dev_root='/dev'):
-    """Render node DRM existe? (GPU ligada na imagem de boot)."""
-    if os.path.exists(os.path.join(dev_root, 'dri', 'renderD128')):
-        return True
-    base = os.path.join(sys_root, 'class', 'drm')
-    try:
-        return any(n.startswith('renderD') for n in os.listdir(base))
-    except OSError:
+def gpu_present(sys_root=SYS_ROOT, dev_root='/dev',
+                proc_root=PROC_ROOT):
+    """GPU real: Adreno habilitada no DT e render node (nura_gpu).
+
+    Render node sozinho nao basta: o display msm registra um mesmo
+    com a GPU disabled no DT, e era isso que fazia gpu=on mentir."""
+    if nura_gpu is None:
         return False
+    return nura_gpu.gpu_present(sys_root, dev_root, proc_root)
 
 
 class GameMode(object):
     """Maquina de estados com dependencias injetaveis p/ teste."""
 
     def __init__(self, sys_root=SYS_ROOT, dev_root='/dev',
+                 proc_root=PROC_ROOT,
                  governors=None, temp=None, batt=None, gpu=None,
                  write=None):
         self.sys_root = sys_root
         self.dev_root = dev_root
+        self.proc_root = proc_root
         self._governors = governors or (
             lambda: cpu_governors(sys_root))
         self._temp = temp or (lambda: max_temp_c(sys_root))
         self._batt = batt or (lambda: battery(sys_root))
-        self._gpu = gpu or (lambda: gpu_present(sys_root, dev_root))
+        self._gpu = gpu or (lambda: gpu_present(sys_root, dev_root,
+                                                proc_root))
         self._write = write or self._write_real
         self._lock = threading.Lock()
         self._state = 'idle'

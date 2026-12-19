@@ -26,7 +26,11 @@ PrivateTmp=true
 Environment=DISPLAY=:0
 Environment=XAUTHORITY=/run/nura/xauthority
 # Diretorio/arquivo do log legiveis por dev desde o boot.
-ExecStartPre=+/bin/sh -c 'install -d -o root -g dev -m 0750 /run/nura && touch /run/nura/shell.log && chown dev:dev /run/nura/shell.log && chmod 0640 /run/nura/shell.log'
+ExecStartPre=+/bin/sh -c 'install -d -o root -g dev -m 0750 /run/nura && touch /run/nura/shell.log /run/nura/cache.log && chown dev:dev /run/nura/shell.log /run/nura/cache.log && chmod 0640 /run/nura/shell.log /run/nura/cache.log'
+# Teto do cache do Chromium no overlay (Etapa A GPU): roda como dev
+# (sem '+'), antes do desktop e com o Chromium fechado; '-' = falha
+# aqui nunca bloqueia o boot. So diretorios de cache sao podados.
+ExecStartPre=-/usr/bin/python3 -B /usr/share/nura/nura-cache-limpeza.py
 # --keep-if-alive: restart so do shell nao rotaciona o cookie com
 # o X vivo (wake/captura/clientes leem o mesmo XAUTHORITY).
 ExecStartPre=+/usr/bin/python3 /usr/share/nura/nura-xauth.py --path /run/nura/xauthority --owner dev --keep-if-alive

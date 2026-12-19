@@ -8,7 +8,8 @@ O servico (root so pelo scaling_governor) escuta em
 /run/nura/game-mode/toggle; o desktop (dev) so manda
 status/start/stop. O servico tem trava termica propria (recusa
 ligar >=55 C, desliga e restaura >=60 C, bateria <30% sem
-carregador recusa) e reporta a GPU de verdade (render node) --
+carregador recusa) e reporta a GPU de verdade (DT + render
+node; render node do display sozinho nao conta) --
 sem servico, o estado e "offline" com motivo; sem GPU, quem
 mostra diz que e so CPU. Nada inventado, nada de sudo.
 """

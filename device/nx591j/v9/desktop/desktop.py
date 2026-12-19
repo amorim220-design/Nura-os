@@ -1151,15 +1151,34 @@ def _chromium_scale(environ):
     return escala if 1.0 <= escala <= 2.0 else 1.5
 
 
-def _chromium_args(profile, rect, sandbox, scale=1.5):
+# Etapa A GPU: flags de GPU/WebGL atras de NURA_CHROMIUM_GPU=on
+# (desligado por padrao; sem a chave os args sao os de sempre, com
+# --disable-gpu). A tupla repete nura_gpu.CHROMIUM_GPU_FLAGS porque
+# os testes extraem estas funcoes por AST; test_low_desktop trava a
+# paridade. Ligar a chave nao liga a GPU (isso e DT/candidata, Etapa
+# B/C com OK separado) -- so prepara o caminho p/ validar WebGL 2.
+_CHROMIUM_GPU_FLAGS = ("--enable-gpu-rasterization",
+                       "--ignore-gpu-blocklist")
+
+
+def _chromium_gpu(environ):
+    """True so com NURA_CHROMIUM_GPU=on (padrao: software)."""
+    valor = (environ.get("NURA_CHROMIUM_GPU") or "").strip().lower()
+    return valor in ("on", "1", "true", "yes")
+
+
+def _chromium_args(profile, rect, sandbox, scale=1.5, gpu=False):
     cx, cy, cw, ch = rect
     if not (isinstance(scale, (int, float)) and 1.0 <= scale <= 2.0):
         scale = 1.5
     args = ["/usr/bin/chromium"]
     if not sandbox:
         args.append("--no-sandbox")
+    if gpu:
+        args += list(_CHROMIUM_GPU_FLAGS)
+    else:
+        args.append("--disable-gpu")
     args += [
-        "--disable-gpu",
         "--disable-dev-shm-usage",
         "--no-first-run",
         "--disable-background-networking",
@@ -1299,6 +1318,10 @@ def main():
             env = _chromium_env(os.environ, self._profile)
             self._env = env
             sandbox = _chromium_sandbox(os.environ)
+            gpu = _chromium_gpu(os.environ)
+            print("NURA Chromium GPU:", "flags de GPU (chave "
+                  "NURA_CHROMIUM_GPU=on; validar chrome://gpu)" if gpu
+                  else "software (--disable-gpu; padrao)", flush=True)
             print("NURA Chromium sandbox:", "ligado" if sandbox else
                   "DESLIGADO (--no-sandbox; sem helper/userns comprovados,"
                   " validar no aparelho ou NURA_CHROMIUM_SANDBOX=on)",
@@ -1308,7 +1331,8 @@ def main():
             # com cauda limitada (nada herdado sem teto).
             self.proc = subprocess.Popen(
                 _chromium_args(self._profile, rect, sandbox,
-                               scale=_chromium_scale(os.environ)),
+                               scale=_chromium_scale(os.environ),
+                               gpu=gpu),
                 env=env, start_new_session=True,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
