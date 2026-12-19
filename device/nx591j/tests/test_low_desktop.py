@@ -136,6 +136,7 @@ def backend_com_eventos(eventos):
     b.desktop_win, b.taskbar_win = 11, 12
     b._ev_buf = (ctypes.c_char * 192)()
     b._finger_down = False
+    b._input_grace_until = 0.0    # pos-boot: graca ja vencida
     b.expose_damage = []
     fila = list(eventos)
     b.x11 = Mock()
@@ -162,6 +163,24 @@ check("moves coalescidos em um so (o mais recente drenado)",
       [e.type for e in saida] == ["down", "move"]
       and saida[1].x == desktop.X11Backend.MAX_EVENTS_PER_POLL - 2,
       [(e.type, e.x) for e in saida])
+# graca de toque no backend X11 (desktop real): ancora no 1o poll,
+# descarta tap fantasma enfileirado e libera depois da janela
+b = backend_com_eventos([(4, 100, 100), (5, 100, 100)])
+b._input_grace_until = None       # como no __init__ real
+b._grace_discarded = 0
+check("graca padrao 1,5s (env invalida idem, teto 5s)",
+      desktop._boot_input_grace_s({}) == 1.5
+      and desktop._boot_input_grace_s(
+          {"NURA_BOOT_INPUT_GRACE_S": "x"}) == 1.5
+      and desktop._boot_input_grace_s(
+          {"NURA_BOOT_INPUT_GRACE_S": "99"}) == 5.0)
+check("tap enfileirado no boot descartado no 1o poll",
+      b.poll() == [] and b._grace_discarded == 2
+      and b._finger_down is False)
+b._input_grace_until = 0.0        # janela vencida
+b2 = backend_com_eventos([(4, 100, 100), (5, 100, 100)])
+check("toque apos a graca passa",
+      [e.type for e in b2.poll()] == ["down", "up"])
 b = backend_com_eventos([(4, 1, 1), (6, 2, 2), (6, 3, 3), (5, 3, 3),
                          (4, 7, 7), (6, 8, 8), (5, 8, 8)])
 saida = b.poll()

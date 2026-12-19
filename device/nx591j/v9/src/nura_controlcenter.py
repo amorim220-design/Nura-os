@@ -475,6 +475,10 @@ def probe_battery(root=SYS_ROOT):
         if (_read_str(os.path.join(d, "type")) or "").lower() != "battery":
             continue
         capacity = _read_int(os.path.join(d, "capacity"))
+        if capacity is None or not 0 <= capacity <= 100:
+            continue  # sem leitura aqui; tenta o fuel gauge abaixo
+        if (_read_str(os.path.join(d, "present")) or "") == "0":
+            continue
         temp = _read_int(os.path.join(d, "temp"))
         voltage = _read_int(os.path.join(d, "voltage_now"))
         current = _read_int(os.path.join(d, "current_now"))
@@ -512,7 +516,8 @@ def probe_battery(root=SYS_ROOT):
                 "source": "PMI8950 monotonic SOC",
             }
     return {"available": False,
-            "reason": "nenhuma bateria em %s (type=Battery)" % base,
+            "reason": "sem leitura de bateria: power_supply vazio/"
+                      "sem capacity e sem fuel gauge PMI8950",
             "name": None, "capacity": None, "status": None, "health": None,
             "present": None, "temp_c": None, "voltage_v": None,
             "current_a": None, "power_w": None}
@@ -655,6 +660,20 @@ TV_AUDIO_STATES = {
 TV_AUDIO_BLOCKED = {
     "sem-receptor": "sem receptor Bluetooth configurado em "
                     "/etc/nura/tv-audio.conf",
+    # CANDW 19/12/2026: bluetoothd ausente e unidades bluetooth/
+    # bluealsa not-found nao sao "sem receptor" nem "inicie a TV".
+    "sem-pacote": "pacotes de audio Bluetooth ausentes "
+                  "(bluez/bluez-alsa/pulseaudio; rode o instalador)",
+    "sem-daemon-bluetooth": "bluetooth.service nao encontrada ou "
+                            "fora do ar (daemon Bluetooth)",
+    "sem-daemon-bluealsa": "bluealsa.service nao encontrada ou "
+                           "fora do ar (daemon BlueALSA)",
+}
+TV_AUDIO_BLOCKED_VALUE = {
+    "sem-receptor": "sem receptor",
+    "sem-pacote": "sem pacotes",
+    "sem-daemon-bluetooth": "sem Bluetooth",
+    "sem-daemon-bluealsa": "sem BlueALSA",
 }
 
 
@@ -683,9 +702,10 @@ def probe_tv_audio(video_path=LD36_SOCKET, audio_path=TV_AUDIO_SOCKET):
     audio, detail = tv_audio_request_detail("status", audio_path)
     video = ld36_request("status", video_path)
     if audio == "blocked" and detail in TV_AUDIO_BLOCKED:
-        # Sem receptor nao e "inicie a TV": motivo real, sem acao.
+        # Falta exata (receptor/pacote/daemon) nao e "inicie a TV":
+        # motivo real, sem acao que nao resolve.
         return {"available": True, "state": "blocked",
-                "value": "sem receptor", "label": "",
+                "value": TV_AUDIO_BLOCKED_VALUE[detail], "label": "",
                 "reason": TV_AUDIO_BLOCKED[detail]}
     if audio == "offline":
         return {"available": False, "state": "offline",

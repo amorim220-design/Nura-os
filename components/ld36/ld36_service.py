@@ -40,10 +40,25 @@ import sys
 import threading
 import time
 
+try:
+    import nura_log
+except ImportError:  # repo sem instalar: helper vive em v9/src
+    for _cand in ("/usr/share/nura/src",
+                  os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               "..", "..", "device", "nx591j", "v9", "src")):
+        if os.path.isfile(os.path.join(_cand, "nura_log.py")):
+            sys.path.insert(0, _cand)
+            break
+    import nura_log
+
+
+def _log(line):
+    nura_log.write_log('ld36', line)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_SOCKET = '/run/nura/ld36-live.sock'
 DEFAULT_LOG = '/run/nura/ld36.log'
-LOG_MAX_BYTES = 256 * 1024
+LOG_MAX_BYTES = nura_log.LOG_MAX_BYTES
 _ERROR_MARKERS = ('error', 'erro', 'fail', 'exception', 'traceback',
                   'permission denied', 'no such', 'timeout')
 STATES = ('idle', 'starting', 'live', 'stopping', 'blocked', 'error')
@@ -111,39 +126,15 @@ class Session:
             self._state = state
 
     def _log(self, line):
-        """Print (journal) + arquivo proprio com teto; nunca levanta."""
-        print('ld36:', line, flush=True)
+        """Arquivo proprio com teto/carimbo (nura_log); nunca levanta."""
         with self._lock:
             self._last_line = line
             if any(m in line.lower() for m in _ERROR_MARKERS):
                 self._last_error = line
-        if not self._log_path:
-            return
-        try:
-            directory = os.path.dirname(self._log_path)
-            if directory:
-                os.makedirs(directory, exist_ok=True)
-            try:
-                if os.path.getsize(self._log_path) > LOG_MAX_BYTES:
-                    with open(self._log_path, 'rb') as fh:
-                        tail = fh.read()[-LOG_MAX_BYTES // 2:]
-                    with open(self._log_path, 'wb') as fh:
-                        fh.write(tail.split(b'\n', 1)[-1])
-            except OSError:
-                pass
-            fd = os.open(self._log_path,
-                         os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o640)
-            try:
-                os.write(fd, (line + '\n').encode('utf-8', 'replace'))
-            finally:
-                os.close(fd)
-            try:
-                os.chown(self._log_path, 0,
-                         pwd.getpwnam('dev').pw_gid)
-            except (KeyError, PermissionError, OSError):
-                pass
-        except OSError:
-            pass
+        if self._log_path:
+            nura_log.write_log('ld36', line, path=self._log_path)
+        else:
+            print('ld36:', line, flush=True)
 
     def status_detail(self):
         """Ultima linha de erro (ou ultima linha) p/ status em erro."""
@@ -250,7 +241,7 @@ def serve(path=DEFAULT_SOCKET, session=None, allowed_uids=None):
         pass
     os.chmod(path, 0o660)
     srv.listen(4)
-    print('ld36 service em', path, flush=True)
+    _log('service em %s' % path)
     while True:
         conn, _ = srv.accept()
         with conn:

@@ -308,6 +308,16 @@ class Clients:
         return True if current.value == wid else None  # Preserve dialogs and children.
 
 
+def _boot_input_grace_s(environ=None):
+    """Graca de toque do boot (s), mesma env do shell evdev."""
+    environ = os.environ if environ is None else environ
+    try:
+        valor = float(environ.get("NURA_BOOT_INPUT_GRACE_S", "1.5"))
+    except (TypeError, ValueError):
+        valor = 1.5
+    return max(0.0, min(5.0, valor))
+
+
 class X11Backend:
     # M6: o shell pode passar retangulos de dano ao present(); sem
     # dano conhecido, apresenta desktop e barra integrais.
@@ -389,6 +399,16 @@ class X11Backend:
         self._ev_buf = (ctypes.c_char * 192)()
         self._last_bar_raise = 0.0
         self._finger_down = False
+        # Graca de toque ONDE o toque e lido (CANDW): o desktop
+        # real e este processo (x11_desktop via launcher), com
+        # touchscreen /dev/null no shell e toque vindo do X11.
+        # A graca do NuraShell ancorava no __init__ dele; se a
+        # construcao passasse de 1,5 s, evento fantasma enfileirado
+        # no X vazava no primeiro poll. Aqui a janela ancora no
+        # PRIMEIRO poll (None = ainda nao armada): tudo que ja
+        # estava na fila e o que chegar em 1,5 s e descartado.
+        self._input_grace_until = None
+        self._grace_discarded = 0
         self.expose_damage = []
         self.repaint = True
         self.clients = Clients(self)
@@ -503,10 +523,33 @@ class X11Backend:
             self._last_bar_raise = now
         self.x11.XFlush(self.dpy)
 
+    def _grace_active(self):
+        """True durante a graca; arma a janela no primeiro poll.
+
+        Backend montado sem __init__ (testes antigos, sem o
+        atributo) nao tem graca: pos-boot simulado.
+        """
+        until = getattr(self, "_input_grace_until", 0.0)
+        if until is None:
+            until = time.monotonic() + _boot_input_grace_s()
+            self._input_grace_until = until
+            print("NURA-X11: graca de toque do boot ate +%.1fs; "
+                  "eventos enfileirados serao descartados"
+                  % _boot_input_grace_s(), flush=True)
+        if time.monotonic() < until:
+            return True
+        if getattr(self, "_grace_discarded", 0):
+            print("NURA-X11: %d evento(s) de toque do boot "
+                  "descartado(s) na graca"
+                  % self._grace_discarded, flush=True)
+            self._grace_discarded = 0
+        return False
+
     def poll(self):
         from nura_input import TouchEvent
         out = []
         ts = time.time()
+        graca = self._grace_active()
         # B3: teto por quadro; excedente espera o proximo poll (o
         # laco chama de novo ja no quadro seguinte, sem perder down/up
         # -- so o move e coalescido abaixo).
@@ -535,6 +578,13 @@ class X11Backend:
                         self.repaint = True
                 else:
                     self.repaint = True
+            if ev_type in (4, 5, 6) and graca:
+                # tap fantasma do boot nao vira toque (Jarvis
+                # abrindo sozinho); Expose acima continua valendo.
+                self._grace_discarded = \
+                    getattr(self, "_grace_discarded", 0) + 1
+                self._finger_down = False
+                continue
             if ev_type in (4, 5, 6):
                 win = ctypes.c_ulong.from_buffer(self._ev_buf, 32).value
                 ex = ctypes.c_int.from_buffer(self._ev_buf, 64).value
@@ -780,14 +830,76 @@ def find_wake_script(candidates=WAKE_CANDIDATES):
     return None
 
 
+XAUTHORITY_PADRAO = "/run/nura/xauthority"
+WAKE_HEARTBEAT = "/tmp/nura-wake.heartbeat"
+
+
+def wake_env(environ=None, exists=os.path.exists):
+    """Ambiente do wake (e do xset): DISPLAY + cookie da sessao.
+
+    CANDW 19/12/2026: sem XAUTHORITY o Xorg autenticado recusava o
+    xset do wake, o DPMS padrao apagava a tela e o toque evdev
+    morria ao reacender. Mesmo caminho de nura-shell/LD36.
+    """
+    env = dict(os.environ if environ is None else environ)
+    env.setdefault("DISPLAY", ":0")
+    if not env.get("XAUTHORITY") and exists(XAUTHORITY_PADRAO):
+        env["XAUTHORITY"] = XAUTHORITY_PADRAO
+    return env
+
+
+def disable_dpms(environ=None, runner=None, which=shutil.which):
+    """Impede o blank do Xorg mesmo sem wake funcional (CANDW).
+
+    O toque do desktop vem do X (input_device=/dev/null): se o DPMS
+    apagar e reacender, o Xorg perde o evdev sem hotplug e a sessao
+    fica sem toque. Blank e so do NurArm (wake.py). Nunca levanta.
+    """
+    runner = runner or subprocess.run
+    exe = which("xset") or "/usr/bin/xset"
+    env = wake_env(environ)
+    ok = True
+    for args in (["s", "off"], ["-dpms"]):
+        try:
+            rc = runner([exe] + args, timeout=3, env=env).returncode
+        except (OSError, subprocess.SubprocessError) as exc:
+            print("nura-desktop: xset %s falhou: %s"
+                  % (" ".join(args), exc), flush=True)
+            return False
+        if rc != 0:
+            print("nura-desktop: xset %s retornou %s "
+                  "(DISPLAY/XAUTHORITY?)" % (" ".join(args), rc),
+                  flush=True)
+            ok = False
+    if ok:
+        print("nura-desktop: DPMS/screensaver do Xorg desligados "
+              "(blank so NurArm)", flush=True)
+    return ok
+
+
+def wake_heartbeat_fresh(path=WAKE_HEARTBEAT, now=None, max_age=15.0):
+    """True se outra instancia do wake (servico) esta viva."""
+    try:
+        mtime = os.path.getmtime(path)
+    except OSError:
+        return False
+    return (time.time() if now is None else now) - mtime <= max_age
+
+
 def start_wake_supervisor(script=None, popen=None, environ=None,
-                          registry=None):
+                          registry=None, heartbeat=None):
     """Lanca e supervisiona o wake.py junto com o desktop.
 
     Antes nada lancava o wake.py (sem servico, sem hook): o blank de
     10 min vinha do DPMS padrao e nao acordava. Agora o desktop sobe
     o processo e o reinicia se ele cair, com backoff. NURA_WAKE=off
     desliga. Retorna a thread supervisora ou None.
+
+    CANDW 19/12/2026: o filho recebe DISPLAY/XAUTHORITY explicitos
+    (sem cookie o xset era recusado), o stderr dele NAO vai mais
+    para /dev/null (a morte era invisivel) e, se o servico
+    nura-wake ja estiver vivo (heartbeat fresco), o supervisor nao
+    lanca um segundo wake para disputar capa/brilho.
     """
     import threading
     environ = os.environ if environ is None else environ
@@ -799,14 +911,22 @@ def start_wake_supervisor(script=None, popen=None, environ=None,
         print("nura-wake: wake.py nao encontrado; blank sem wake", flush=True)
         return None
     popen = popen or subprocess.Popen
+    heartbeat = heartbeat or environ.get("NURA_WAKE_HEARTBEAT") \
+        or WAKE_HEARTBEAT
+    env = wake_env(environ)
 
     def supervise():
         delay = 1.0
         while True:
+            if wake_heartbeat_fresh(heartbeat):
+                # Servico nura-wake vivo: ele e o dono do blank.
+                time.sleep(5.0)
+                continue
             try:
                 proc = popen([sys.executable, script],
                              stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL,
+                             env=env,
                              start_new_session=True)
                 if registry is not None:
                     registry[:] = [proc]
@@ -1562,6 +1682,9 @@ def main():
 
     sh = UnifiedWindowsShell(theme="neon")
     wake_procs = []
+    # Antes do wake: mesmo se ele nao subir, o DPMS do Xorg nao pode
+    # apagar a tela e matar o toque evdev (CANDW).
+    disable_dpms()
     start_wake_supervisor(registry=wake_procs)
     print(f"NURA_X11_CANDL62_READY bar_h={bar_h} fps=45", flush=True)
     try:

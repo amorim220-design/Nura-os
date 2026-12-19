@@ -23,7 +23,8 @@ toggle do dono liga. Segurancas, sem excecao:
     Roda como root so porque scaling_governor exige; o desktop
     continua dev, sem sudo geral.
 
-Protocolo (uma linha):
+Log proprio em /run/nura/game-mode.log (nura_log; o journal do
+aparelho nao sobe). Protocolo (uma linha):
     status -> idle|live|blocked <motivo>|error, seguido de
               " gpu=on|gpu=off temp=<C|->
     start/stop -> idem, estado real depois da tentativa
@@ -34,6 +35,22 @@ import socket
 import struct
 import sys
 import threading
+
+try:
+    import nura_log
+except ImportError:  # repo sem instalar: helper vive em v9/src
+    for _cand in ("/usr/share/nura/src",
+                  os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               "..", "v9", "src")):
+        if os.path.isfile(os.path.join(_cand, "nura_log.py")):
+            sys.path.insert(0, _cand)
+            break
+    import nura_log
+
+
+def _log(line):
+    nura_log.write_log("game-mode", line)
+
 
 SOCKET_PATH = os.environ.get(
     'NURA_GAME_MODE_SOCKET', '/run/nura/game-mode/toggle')
@@ -165,6 +182,8 @@ class GameMode(object):
         return '%s %s' % (self._state, detail)
 
     def _blocked(self, reason):
+        if self._state != 'blocked' or self._reason != reason:
+            _log('blocked ' + reason)
         self._state, self._reason = 'blocked', reason
         return self._reply()
 
@@ -203,22 +222,19 @@ class GameMode(object):
             # Falha parcial nunca vira "live": desfaz o que deu.
             self._previous = previous
             self._restore_locked()
-            print('game-mode: governor recusado:', '; '.join(errors),
-                  flush=True)
+            _log('governor recusado: ' + '; '.join(errors))
             self._state, self._reason = 'error', ''
             return self._reply()
         self._previous = previous
         self._state, self._reason = 'live', ''
-        print('game-mode: performance em %d CPUs (gpu=%s)'
-              % (len(previous), 'on' if self._gpu() else 'off'),
-              flush=True)
+        _log('performance em %d CPUs (gpu=%s)'
+             % (len(previous), 'on' if self._gpu() else 'off'))
         return self._reply()
 
     def _stop_locked(self, reason=''):
         errors = self._restore_locked()
         if errors:
-            print('game-mode: restaurar falhou:', '; '.join(errors),
-                  flush=True)
+            _log('restaurar falhou: ' + '; '.join(errors))
             self._state, self._reason = 'error', ''
             return self._reply()
         if reason:
@@ -232,8 +248,8 @@ class GameMode(object):
             if self._state == 'live':
                 temp = self._temp()
                 if temp is not None and temp >= TEMP_STOP_C:
-                    print('game-mode: %.0f C; desligando e '
-                          'restaurando governors' % temp, flush=True)
+                    _log('%.0f C; desligando e restaurando governors'
+                         % temp)
                     return self._stop_locked('superaquecido')
             return self._reply()
 
@@ -308,8 +324,7 @@ def serve(path=SOCKET_PATH, service=None, uids=None):
         pass
     srv.listen(4)
     srv.settimeout(WATCH_INTERVAL_S)
-    print('game-mode: toggle em', path, '(desligado ate start)',
-          flush=True)
+    _log('toggle em %s (desligado ate start)' % path)
     while True:
         try:
             conn, _ = srv.accept()

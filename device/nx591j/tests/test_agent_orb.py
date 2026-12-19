@@ -28,7 +28,8 @@ def main():
     assert not sh._agent_orb_tap(900, 500)
     estado = sh.agent_state()
     assert "online" in estado and estado["name"]
-    assert estado["label"] in ("Modo local", "Muse conectado",
+    assert estado["label"] in ("Modo local - sem chave",
+                               "Muse conectado",
                                "Pronto para ajudar"), estado
     # avatar real do Muse decodifica do asset .b64 do repo
     surf = sh._muse_avatar_surface()
@@ -41,7 +42,7 @@ def main():
                 ({"provider": "anthropic", "api_key": "x"},
                  "Muse conectado"),
                 ({"provider": "anthropic", "api_key": ""},
-                 "Modo local"),
+                 "Modo local - sem chave"),
                 ({"provider": "openai", "api_key": "x"},
                  "Pronto para ajudar")):
             nura_assistant.load_config = lambda c=cfg: dict(c)

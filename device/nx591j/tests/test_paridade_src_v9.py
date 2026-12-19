@@ -27,7 +27,7 @@ MODULOS_V9 = [
     "nura_charge.py", "nura_controlcenter.py", "nura_explorer.py",
     "nura_fb.py", "nura_filemgr.py",
     "nura_game_mode_client.py", "nura_gamehub.py",
-    "nura_input.py", "nura_keyboard.py", "nura_performance.py",
+    "nura_input.py", "nura_keyboard.py", "nura_log.py", "nura_performance.py",
     "nura_recovery.py", "nura_shell.py", "nura_splash.py",
     "nura_start.py", "nura_sysinfo.py", "nura_terminal.py",
     "nura_theme.py", "nura_ui.py", "nura_window.py",

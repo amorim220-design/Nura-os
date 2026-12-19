@@ -16,6 +16,8 @@ RuntimeDirectory=nura/game-mode
 # existe no systemd 262 do aparelho (Unknown key, ignorada); quem
 # acerta o grupo do diretorio e o proprio servico ao subir.
 RuntimeDirectoryMode=0750
+# Diretorio/arquivo do log legiveis por dev desde o boot.
+ExecStartPre=+/bin/sh -c 'install -d -o root -g dev -m 0750 /run/nura && touch /run/nura/game-mode.log && chown root:dev /run/nura/game-mode.log && chmod 0640 /run/nura/game-mode.log'
 ExecStart=/usr/bin/python3 -B /usr/share/nura/game_mode_service.py
 Restart=on-failure
 RestartSec=2
@@ -23,8 +25,12 @@ KillSignal=SIGTERM
 TimeoutStopSec=10
 ProtectSystem=full
 PrivateTmp=true
-StandardOutput=journal
-StandardError=journal
+# Journal do aparelho nao sobe (socket ausente, CANDW 19/12/2026):
+# log proprio /run/nura/game-mode.log (nura_log, 0640 grupo dev, teto,
+# carimbo monotonico). Stdout fora do caminho; stderr anexa no
+# mesmo arquivo so para traceback nao se perder.
+StandardOutput=null
+StandardError=append:/run/nura/game-mode.log
 
 [Install]
 WantedBy=multi-user.target

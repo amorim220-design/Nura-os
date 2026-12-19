@@ -30,6 +30,17 @@ def fake_runner_factory(log):
     return runner
 
 
+def fake_backlight(td, device="backlight", maximum=4095):
+    """Sysfs falso: helper exige <device> <cru 1..max>."""
+    root = os.path.join(td, "backlight-root")
+    os.makedirs(os.path.join(root, device))
+    with open(os.path.join(root, device, "max_brightness"), "w") as f:
+        f.write(str(maximum))
+    with open(os.path.join(root, device, "brightness"), "w") as f:
+        f.write("100")
+    return root
+
+
 def main():
     print("NurArm OS — assistente pessoal (simulado)")
 
@@ -52,10 +63,13 @@ def main():
             "NURA_ASSISTANT_API_KEY": "do-ambiente"})
         check("chave por ambiente", cfg2["api_key"] == "do-ambiente")
 
-    # offline honesto
+    # offline honesto (backlight falso max=4095)
+    _bl_td = tempfile.mkdtemp(prefix="nura-bl-")
+    bl_root = fake_backlight(_bl_td)
     log = []
     actions = A.Actions(runner=fake_runner_factory(log),
-                        status_fn=lambda: "4 nucleos online; 42 C")
+                        status_fn=lambda: "4 nucleos online; 42 C",
+                        backlight_root=bl_root)
     off = A.Assistant(cfg={"name": "Jarvis", "api_key": "",
                            "base_url": "https://x", "model": "m",
                            "speak": True},
@@ -65,8 +79,18 @@ def main():
     check("offline status local", "4 nucleos" in r["texto"]
           and r["fonte"] == "local")
     r = off.ask("brilho 40")
-    check("offline brilho via helper argv fixo",
-          log[-1] == ["sudo", "-n", "/usr/bin/nura-brightness", "40"])
+    check("offline brilho via helper <device> <cru> (40% de 4095)",
+          log[-1] == ["sudo", "-n", "/usr/bin/nura-brightness",
+                      "backlight", "1638"]
+          and "40%" in r["texto"], "%r %r" % (log[-1], r["texto"]))
+    r = actions.execute("brilho", {"percentual": 0})
+    check("brilho 0% vira minimo 1 (helper recusa 0)",
+          log[-1][-1] == "1" and r["ok"], repr(log[-1]))
+    sem_bl = A.Actions(runner=fake_runner_factory([]),
+                       backlight_root=os.path.join(_bl_td, "nada"))
+    r = sem_bl.execute("brilho", {"percentual": 50})
+    check("sem backlight = indisponivel, sem chamar helper errado",
+          not r["ok"] and "backlight" in r["message"])
     r = off.ask("conte uma piada sobre fisica quantica")
     check("offline admite limite", "modo local" in r["texto"])
     r = off.ask("espelhar na tv")
@@ -101,13 +125,15 @@ def main():
                      provider=A.Provider(cfg_on, transport=transport),
                      actions=A.Actions(
                          runner=fake_runner_factory(log2),
-                         status_fn=lambda: "ok"))
+                         status_fn=lambda: "ok",
+                         backlight_root=bl_root))
     r = on.ask("ola Jarvis")
     check("online conversa", "ordens" in r["texto"]
           and r["fonte"] == "online")
     r = on.ask("brilho em 70")
-    check("online acao validada executa",
-          log2[-1][-1] == "70" and "70%" in r["texto"])
+    check("online acao validada executa (70% de 4095)",
+          log2[-1][-2:] == ["backlight", "2866"]
+          and "70%" in r["texto"], repr(log2[-1]))
     r = on.ask("pode desligar o aparelho")
     check("destrutiva pede confirmacao, nao executa",
           r.get("needs_confirmation") and
@@ -283,21 +309,53 @@ def main():
     with tempfile.TemporaryDirectory() as td:
         log_path = os.path.join(td, "admin.log")
         admin_log = A.AdminLog(path=log_path)
+        reiniciados = set()
         def svc_runner(argv, timeout=10.0, stdin_text=None):
             if argv[:2] == ["systemctl", "is-active"]:
-                return (0, "active") if "nura-shell" in argv[2] \
-                    else (3, "inactive")
+                ativo = "nura-shell" in argv[2] or \
+                    argv[2] in reiniciados
+                return (0, "active") if ativo else (3, "inactive")
+            if argv[:2] == ["systemctl", "restart"]:
+                reiniciados.add(argv[2])
             log.append(list(argv))
             return 0, ""
         monitor = A.Monitor(runner=svc_runner, log=admin_log)
         snap = monitor.sample()
         check("monitor coleta e alerta servico caido",
               any("nura-wake" in a for a in monitor.alerts))
-        healer = A.SelfHeal(runner=svc_runner, log=admin_log, home=td)
+        healer = A.SelfHeal(runner=svc_runner, log=admin_log, home=td,
+                            backlight_root=bl_root)
         r = healer.run("reiniciar_servico", {"servico": "nura-wake"})
-        check("autocorrecao permitida reinicia e loga",
-              r["ok"] and os.path.isfile(log_path)
+        check("restart so diz reiniciado com is-active=active",
+              r["ok"] and "ativo" in r["message"]
+              and os.path.isfile(log_path)
               and "autocorrecao" in open(log_path).read())
+        def runner_nao_sobe(argv, timeout=10.0, stdin_text=None):
+            if argv[:2] == ["systemctl", "is-active"]:
+                return 3, "inactive"
+            return 0, ""
+        r = A.SelfHeal(runner=runner_nao_sobe, log=admin_log,
+                       home=td).run("reiniciar_servico",
+                                    {"servico": "nura-protected"})
+        check("restart sem prova nao afirma reiniciado",
+              not r["ok"] and "nao provei" in r["message"],
+              r["message"])
+        def runner_recusa(argv, timeout=10.0, stdin_text=None):
+            return 5, "Unit nura-protected.service not found."
+        r = A.SelfHeal(runner=runner_recusa, log=admin_log,
+                       home=td).run("reiniciar_servico",
+                                    {"servico": "nura-protected"})
+        check("restart rc!=0 diz NAO reiniciou com motivo",
+              not r["ok"] and "NAO reiniciou" in r["message"]
+              and "not found" in r["message"], r["message"])
+        log_bl = []
+        r = A.SelfHeal(runner=fake_runner_factory(log_bl),
+                       log=admin_log, home=td,
+                       backlight_root=bl_root).run(
+                           "reaplicar_brilho", {"percentual": 50})
+        check("reaplicar_brilho usa <device> <cru>",
+              r["ok"] and log_bl[-1][-2:] == ["backlight", "2048"],
+              repr(log_bl))
         try:
             healer.run("reiniciar_servico", {"servico": "sshd"})
             check("servico fora da lista recusado", False)

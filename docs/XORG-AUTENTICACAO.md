@@ -7,10 +7,16 @@ display `:0` — capturar a tela, ler entrada e injetar eventos. O
 
 ## Desenho
 
-- **Cookie por sessão**: `packaging/nura-xauth.py` gera 16 bytes de
-  entropia (`secrets`) e escreve o arquivo xauth em
+- **Cookie por sessão do X**: `packaging/nura-xauth.py` gera 16 bytes
+  de entropia (`secrets`) e escreve o arquivo xauth em
   `/run/nura/xauthority`, modo `0600`, dono `dev`, escrita atômica
-  e destino symlink recusado. Cada geração rotaciona o cookie.
+  e destino symlink recusado. Quem rotaciona é quem sobe um X novo
+  (o wrapper). Restart só do shell/desktop com o X vivo **não**
+  rotaciona: o `ExecStartPre` do shell usa `--keep-if-alive`
+  (lock `/tmp/.X0-lock` + pid Xorg em `/proc` + cookie válido no
+  arquivo), porque o servidor continua esperando o cookie antigo
+  e trocar o arquivo deixava wake/captura/clientes recusados
+  (CANDW). Sem X vivo, ou sem cookie válido, gera um novo.
 - **Servidor**: o wrapper `packaging/nura-xorg` gera o cookie e
   executa o Xorg com `-auth /run/nura/xauthority -nolisten tcp`,
   sem `-ac`. O lançador físico do aparelho (fora deste repo, o
@@ -64,7 +70,7 @@ leitura do arquivo; não protege contra root nem contra quem já lê
 Instalar a `dev` atualizada, apontar o lançador do boot para o
 `nura-xorg` (sem `-ac`), confirmar desktop/Chromium/Matchbox/wake
 abrindo, processo sem `XAUTHORITY` recusado ao abrir `:0`,
-espelhamento LD36 capturando, rotação do cookie ao reiniciar a
-sessão e toque presente já no primeiro boot após desligar/religar
+espelhamento LD36 capturando, cookie estável ao reiniciar só
+o shell com o X vivo (e novo ao reiniciar o X) e toque presente já no primeiro boot após desligar/religar
 (repetir algumas vezes, porque a falha era intermitente). Nada
 disso foi gravado nem validado no aparelho nesta frente.

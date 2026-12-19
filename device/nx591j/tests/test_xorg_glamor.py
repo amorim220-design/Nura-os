@@ -72,6 +72,11 @@ check("ServerLayout referencia Screen0",
 flags = por_tipo.get("ServerFlags", [])
 check("AutoAddDevices false nos ServerFlags",
       len(flags) == 1 and opcao(flags[0], "AutoAddDevices") == "false")
+check("AllowEmptyInput: sem procurar teclado kbd ausente",
+      len(flags) == 1 and opcao(flags[0], "AllowEmptyInput") == "true")
+modulos = por_tipo.get("Module", [])
+check("modulo kbd desabilitado (ausente na build, sem spam)",
+      len(modulos) == 1 and 'Disable "kbd"' in modulos[0])
 
 toque = por_tipo.get("InputDevice", [])
 check("exatamente um InputDevice", len(toque) == 1)

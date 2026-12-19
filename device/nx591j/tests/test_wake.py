@@ -287,10 +287,132 @@ time.sleep(0.4)
 check("supervisor lanca e relanca o wake",
       isinstance(thread, threading.Thread) and len(started) >= 1)
 
+# CANDW: blank sob controle NurArm com XAUTHORITY, sem DPMS do Xorg
+env = {}
+wake.ensure_x_env(env, cookie="/nao/existe")
+check("ensure_x_env poe DISPLAY sem inventar cookie",
+      env == {"DISPLAY": ":0"}, repr(env))
+with tempfile.NamedTemporaryFile() as cookie:
+    env = {}
+    wake.ensure_x_env(env, cookie=cookie.name)
+    check("ensure_x_env usa o cookie da sessao",
+          env.get("XAUTHORITY") == cookie.name, repr(env))
+    env = {"XAUTHORITY": "/tmp/outro"}
+    wake.ensure_x_env(env, cookie=cookie.name)
+    check("ensure_x_env nao sobrescreve XAUTHORITY existente",
+          env["XAUTHORITY"] == "/tmp/outro")
+
+
+class _R:
+    def __init__(self, rc=0, stdout=""):
+        self.returncode = rc
+        self.stdout = stdout
+
+
+chamadas = []
+ok = wake.disable_dpms(runner=lambda cmd, timeout=None:
+                       chamadas.append(cmd) or _R(0))
+check("disable_dpms desliga screensaver e DPMS",
+      ok and [c[1:] for c in chamadas] == [["s", "off"], ["-dpms"]],
+      repr(chamadas))
+check("disable_dpms com xset recusado retorna False (retenta depois)",
+      wake.disable_dpms(runner=lambda cmd, timeout=None: _R(1)) is False)
+
+# CANDW: reatar toque via xinput apos acordar
+listagem = ("Virtual core pointer id=2 [master pointer]\n"
+            "Synaptics S3330 id=11 [slave pointer]\n"
+            "gpio-keys id=12 [slave keyboard]\n")
+check("xinput_touch_ids acha so o toque",
+      wake.xinput_touch_ids(listagem) == ["11"])
+habilitados = []
+
+
+def runner_xinput(cmd, timeout=None, capture_output=False, text=False):
+    if cmd[1] == "list":
+        return _R(0, listagem)
+    habilitados.append(cmd[2])
+    return _R(0)
+
+
+check("reenable_touch habilita o toque",
+      wake.reenable_touch(runner=runner_xinput,
+                          which=lambda n: "/usr/bin/xinput") == 1
+      and habilitados == ["11"], repr(habilitados))
+check("reenable_touch sem xinput nao levanta",
+      wake.reenable_touch(which=lambda n: None) == 0)
+
+# CANDW: instancia unica (servico + supervisor nao duplicam)
+with tempfile.TemporaryDirectory() as td:
+    lock_path = os.path.join(td, "wake.lock")
+    primeiro = wake.acquire_single_instance([lock_path])
+    check("primeira instancia pega o lock", bool(primeiro))
+    check("segunda instancia e recusada",
+          wake.acquire_single_instance([lock_path]) is None)
+    primeiro.close()
+
+# desktop: ambiente com cookie, DPMS desligado por ele, heartbeat
+env = desktop.wake_env({}, exists=lambda p: True)
+check("wake_env do desktop poe DISPLAY+XAUTHORITY",
+      env.get("DISPLAY") == ":0"
+      and env.get("XAUTHORITY") == "/run/nura/xauthority", repr(env))
+chamadas = []
+ok = desktop.disable_dpms(
+    environ={}, which=lambda n: "/usr/bin/xset",
+    runner=lambda cmd, timeout=None, env=None:
+        chamadas.append((cmd, env)) or _R(0))
+check("desktop desliga DPMS com XAUTHORITY no ambiente",
+      ok and [c[0][1:] for c in chamadas] == [["s", "off"], ["-dpms"]]
+      and all("DISPLAY" in c[1] for c in chamadas), repr(chamadas))
+check("desktop disable_dpms recusado retorna False",
+      desktop.disable_dpms(
+          environ={}, which=lambda n: "/usr/bin/xset",
+          runner=lambda cmd, timeout=None, env=None: _R(1)) is False)
+with tempfile.TemporaryDirectory() as td:
+    hb = os.path.join(td, "heartbeat")
+    check("heartbeat ausente nao e fresco",
+          desktop.wake_heartbeat_fresh(hb) is False)
+    open(hb, "w").write("1")
+    check("heartbeat novo e fresco (servico vivo)",
+          desktop.wake_heartbeat_fresh(hb) is True)
+    check("heartbeat velho nao e fresco",
+          desktop.wake_heartbeat_fresh(
+              hb, now=os.path.getmtime(hb) + 60) is False)
+
+# supervisor: filho com env explicito e stderr visivel (nao DEVNULL)
+kwargs_vistos = []
+
+
+class FakeProc2:
+    pid = 4243
+
+    def wait(self):
+        time.sleep(0.05)
+        return 1
+
+
+def popen_registra(cmd, **kw):
+    kwargs_vistos.append(kw)
+    return FakeProc2()
+
+
+with tempfile.TemporaryDirectory() as td:
+    desktop.start_wake_supervisor(
+        script=WAKE, popen=popen_registra, environ={},
+        heartbeat=os.path.join(td, "sem-heartbeat"))
+    time.sleep(0.3)
+check("supervisor passa env com DISPLAY ao wake",
+      bool(kwargs_vistos)
+      and kwargs_vistos[0].get("env", {}).get("DISPLAY") == ":0",
+      repr(kwargs_vistos[:1]))
+check("supervisor nao joga stderr do wake em /dev/null",
+      bool(kwargs_vistos) and "stderr" not in kwargs_vistos[0])
+
 # packaging: servico de wake com restart e usuario comum
 svc = open(os.path.join(HERE, "..", "packaging", "nura-wake.service")).read()
 check("nura-wake.service como dev com Restart=always",
       "User=dev" in svc and "Restart=always" in svc and "wake.py" in svc)
+check("nura-wake segue o shell (WantedBy nura-shell.service)",
+      "WantedBy=nura-shell.service" in svc)
 inst = open(os.path.join(HERE, "..", "packaging", "install-nura.sh")).read()
 check("instalador copia wake e servico",
       "desktop/wake" in inst and "nura-wake.service" in inst)

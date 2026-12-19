@@ -1,0 +1,26 @@
+[Unit]
+Description=NurArm OS servicos do aparelho (quem sobe no boot)
+Documentation=file:/usr/share/nura/docs/API-NURA.md
+# Quem sobe, versionado (CANDW 19/12/2026): o boot do aparelho era
+# --unit=nura-wifi-test.target, multi-user.target nunca era alcancado
+# e os links em /etc/systemd/system/*.wants nao valiam nada (fora do
+# UnitPath): shell/wake disabled, bluetooth/bluealsa not-found.
+# Este target e a lista versionada dos servicos que o instalador
+# habilita; ele cria os links em nura.target.wants/ (e nos .wants do
+# target de boot detectado) em TODOS os destinos do UnitPath real e
+# verifica link + is-enabled na pos-instalacao, falhando alto.
+#
+# Fora desta lista de proposito:
+#   - nura-shell.service: habilitar o desktop no boot e passo
+#     separado, autorizado a parte (o instalador nao habilita);
+#   - nura-wake.service: segue o shell (nura-shell.service.wants);
+#   - nura-boot-splash.service: cedo, WantedBy=sysinit.target;
+#   - nura-power-broker.service: instalado, nao habilitado aqui.
+# Wants (nao Requires): unidade ausente (ex.: LD36 sem fonte) nao
+# pode segurar o boot; a ausencia aparece na verificacao do
+# instalador e no cartao, nao como boot travado.
+Wants=nura-ld36.service nura-tv-audio.service nura-ssh-rede.service nura-game-mode.service
+After=local-fs.target
+
+[Install]
+WantedBy=multi-user.target

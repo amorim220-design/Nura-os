@@ -25,7 +25,11 @@ PrivateTmp=true
 # A4: cookie de sessao do Xorg; clientes legitimos leem XAUTHORITY.
 Environment=DISPLAY=:0
 Environment=XAUTHORITY=/run/nura/xauthority
-ExecStartPre=+/usr/bin/python3 /usr/share/nura/nura-xauth.py --path /run/nura/xauthority --owner dev
+# Diretorio/arquivo do log legiveis por dev desde o boot.
+ExecStartPre=+/bin/sh -c 'install -d -o root -g dev -m 0750 /run/nura && touch /run/nura/shell.log && chown dev:dev /run/nura/shell.log && chmod 0640 /run/nura/shell.log'
+# --keep-if-alive: restart so do shell nao rotaciona o cookie com
+# o X vivo (wake/captura/clientes leem o mesmo XAUTHORITY).
+ExecStartPre=+/usr/bin/python3 /usr/share/nura/nura-xauth.py --path /run/nura/xauthority --owner dev --keep-if-alive
 # Intro NurArm + barra de etapas reais dentro do shell
 # (--boot-progress); sem ExecStartPre de splash ficticio.
 ExecStart=/usr/bin/python3 -B /usr/share/nura/src/nura_shell.py --boot-progress
@@ -36,8 +40,12 @@ RestartSec=3
 ExecStopPost=+/bin/sh -c 'n=$(cat /var/lib/nura/state.json 2>/dev/null | grep -o "\"failures\": [0-9]*" | grep -o "[0-9]*"); [ -n "$n" ] && [ "$n" -ge 3 ] && systemctl disable nura-shell.service'
 TimeoutStopSec=5
 KillSignal=SIGTERM
-StandardOutput=journal
-StandardError=journal
+# Journal do aparelho nao sobe (socket ausente, CANDW 19/12/2026):
+# log proprio /run/nura/shell.log (nura_log, 0640 grupo dev, teto,
+# carimbo monotonico). Stdout fora do caminho; stderr anexa no
+# mesmo arquivo so para traceback nao se perder.
+StandardOutput=null
+StandardError=append:/run/nura/shell.log
 # recursos: a interface nao precisa de nada de prioridade
 Nice=5
 IOSchedulingClass=idle

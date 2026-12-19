@@ -64,6 +64,11 @@ try:
 except Exception:                                    # pragma: no cover
     App = object
 
+try:
+    import nura_log
+except Exception:                                    # pragma: no cover
+    nura_log = None
+
 # --------------------------------------------------------------------
 # configuracao
 # --------------------------------------------------------------------
@@ -317,13 +322,27 @@ def system_status(root="/sys", proc="/proc"):
     battery = None
     ps_dir = os.path.join(root, "class/power_supply")
     try:
-        for name in os.listdir(ps_dir):
+        for name in sorted(os.listdir(ps_dir)):
+            try:
+                with open(os.path.join(ps_dir, name, "type")) as fh:
+                    if fh.read().strip().lower() != "battery":
+                        continue
+            except OSError:
+                continue
             cap = _read_int(os.path.join(ps_dir, name, "capacity"))
-            if cap is not None:
+            if cap is not None and 0 <= cap <= 100:
                 battery = cap
                 break
     except OSError:
         pass
+    if battery is None:
+        # No Nubia o power_supply vem vazio; a fonte real e o fuel
+        # gauge PMI8950 (mesma leitura do sysinfo/controlcenter).
+        try:
+            from nura_sysinfo import pmi8950_battery_capacity
+            battery = pmi8950_battery_capacity(root)
+        except Exception:
+            battery = None
     parts = []
     if cpus:
         parts.append("%d nucleos online" % cpus)
@@ -334,8 +353,60 @@ def system_status(root="/sys", proc="/proc"):
                      % (mem_total, mem_avail if mem_avail is not None
                         else "?"))
     parts.append("bateria %s" % ("%d%%" % battery if battery is not None
-                                 else "nao exposta pelo kernel"))
+                                 else "sem leitura"))
     return "; ".join(parts) if parts else "status indisponivel"
+
+
+BACKLIGHT_ROOT = "/sys/class/backlight"
+BRIGHTNESS_HELPER = "/usr/bin/nura-brightness"
+
+
+def find_backlight(root=BACKLIGHT_ROOT):
+    """(device, max_brightness) do primeiro backlight real, ou None.
+
+    O helper /usr/bin/nura-brightness exige <device> <valor cru
+    1..max> (mesmo contrato do Control Center e do wake); chamar
+    so com o percentual era recusado sempre (CANDW).
+    """
+    try:
+        names = sorted(os.listdir(root))
+    except OSError:
+        return None
+    for name in names:
+        maximum = _read_int(os.path.join(root, name,
+                                         "max_brightness"))
+        if maximum and maximum > 0 and os.path.isfile(
+                os.path.join(root, name, "brightness")):
+            return name, maximum
+    return None
+
+
+def set_brightness(runner, percent, root=BACKLIGHT_ROOT):
+    """Brilho percentual via helper estreito. Dict ok/message.
+
+    Percentual vira valor cru do painel (0% = minimo 1: o helper
+    recusa 0 e apagar o painel nao e o pedido). Sem backlight
+    exposto, diz isso em vez de chamar o helper errado.
+    """
+    found = find_backlight(root)
+    if not found:
+        return {"ok": False,
+                "message": "Nenhum backlight em %s; brilho "
+                           "indisponivel neste aparelho." % root}
+    device, maximum = found
+    target = max(1, min(maximum,
+                        int(round(maximum * percent / 100.0))))
+    rc, out = runner(["sudo", "-n", BRIGHTNESS_HELPER, device,
+                      str(target)])
+    if rc != 0:
+        detalhe = " ".join(str(out or "").split())[:120]
+        return {"ok": False,
+                "message": "helper de brilho recusou %s=%d (rc=%d%s)"
+                           % (device, target, rc,
+                              ": " + detalhe if detalhe else "")}
+    return {"ok": True,
+            "message": "Brilho em %d%% (%s=%d de %d)."
+                       % (percent, device, target, maximum)}
 
 
 class ActionError(Exception):
@@ -360,7 +431,9 @@ class Actions(object):
     }
 
     def __init__(self, shell=None, runner=None, ld36_socket=LD36_SOCKET,
-                 home=None, status_fn=None, monitor=None, healer=None):
+                 home=None, status_fn=None, monitor=None, healer=None,
+                 backlight_root=BACKLIGHT_ROOT):
+        self.backlight_root = backlight_root
         self.monitor = monitor
         self.healer = healer
         self.shell = shell
@@ -427,12 +500,8 @@ class Actions(object):
             raise ActionError("percentual de brilho invalido")
         if not 0 <= percent <= 100:
             raise ActionError("brilho fora de 0-100")
-        rc, _out = self.runner(
-            ["sudo", "-n", "/usr/bin/nura-brightness", str(percent)])
-        if rc != 0:
-            return {"ok": False,
-                    "message": "helper de brilho recusou (rc=%d)" % rc}
-        return {"ok": True, "message": "Brilho em %d%%." % percent}
+        return set_brightness(self.runner, percent,
+                              root=self.backlight_root)
 
     def _act_espelhar_tv(self, args):
         comando = str(args.get("comando", "status")).strip().lower()
@@ -715,14 +784,28 @@ MEM_FREE_ALERT_MB = 256
 class AdminLog(object):
     """Registro append-only das acoes administrativas (JSONL)."""
 
-    def __init__(self, path=None):
+    def __init__(self, path=None, own_log=None):
         self.path = path or os.path.expanduser(
             "~/.local/state/nura/assistant-admin.log")
+        # Log proprio do servico (padrao LD36): /run/nura/assistant.log
+        # 0640 grupo dev, teto e carimbo monotonico via nura_log.
+        # own_log="" desliga; None usa o padrao so no caminho real
+        # (path customizado de teste nao escreve em /run).
+        self.own_log = own_log if own_log is not None else (
+            None if path is None else "")
         self.entries = []
 
     def record(self, kind, detail):
-        entry = {"ts": int(time.time()), "kind": kind,
-                 "detail": str(detail)[:500]}
+        # ts de parede nasce errado no aparelho (07/11 na CANDW);
+        # mono (boot) e o carimbo que ordena os eventos.
+        entry = {"ts": int(time.time()),
+                 "mono": round(nura_log.monotonic(), 1)
+                 if nura_log is not None else None,
+                 "kind": kind, "detail": str(detail)[:500]}
+        if nura_log is not None and self.own_log != "":
+            nura_log.write_log(
+                "assistant", "%s: %s" % (kind, entry["detail"]),
+                path=self.own_log)
         self.entries.append(entry)
         try:
             os.makedirs(os.path.dirname(self.path), exist_ok=True)
@@ -830,10 +913,12 @@ class Monitor(object):
 class SelfHeal(object):
     """Autocorrecao restrita: lista permitida, reversivel, logada."""
 
-    def __init__(self, runner=None, log=None, home=None):
+    def __init__(self, runner=None, log=None, home=None,
+                 backlight_root=BACKLIGHT_ROOT):
         self.runner = runner or _default_runner
         self.log = log or AdminLog()
         self.home = home or os.path.expanduser("~")
+        self.backlight_root = backlight_root
 
     def run(self, name, args=None):
         args = args or {}
@@ -843,12 +928,39 @@ class SelfHeal(object):
             svc = str(args.get("servico", "")).strip()
             if svc not in MONITORED_SERVICES:
                 raise ActionError("servico fora da lista: %s" % svc)
-            rc, _out = self.runner(
+            rc, out = self.runner(
                 ["systemctl", "restart", svc + ".service"],
                 timeout=30.0)
-            result = {"ok": rc == 0,
-                      "message": "Servico %s reiniciado (rc=%d)"
-                                 % (svc, rc)}
+            if rc != 0:
+                # Nao dizer "reiniciado" sem prova: unidade pode
+                # nem existir como servico systemd neste aparelho
+                # (ex.: nura-protected roda fora do systemd).
+                detalhe = " ".join(str(out or "").split())[:120]
+                result = {"ok": False,
+                          "message": "Servico %s NAO reiniciou: "
+                                     "systemctl restart rc=%d%s"
+                                     % (svc, rc,
+                                        ": " + detalhe
+                                        if detalhe else "")}
+            else:
+                rc2, out2 = self.runner(
+                    ["systemctl", "is-active", svc + ".service"],
+                    timeout=5.0)
+                estado = " ".join(str(out2 or "").split())[:60]
+                if rc2 == 0 and estado == "active":
+                    result = {"ok": True,
+                              "message": "Servico %s reiniciado e "
+                                         "ativo (is-active=active)"
+                                         % svc}
+                else:
+                    result = {"ok": False,
+                              "message": "restart de %s retornou "
+                                         "rc=0, mas nao provei "
+                                         "ativo (is-active=%s, "
+                                         "rc=%d); nao afirmo que "
+                                         "reiniciou"
+                                         % (svc, estado or "?",
+                                            rc2)}
         elif name == "limpar_cache":
             cache = os.path.join(self.home, ".cache", "nura")
             removed = 0
@@ -871,12 +983,12 @@ class SelfHeal(object):
                 raise ActionError("percentual invalido")
             if not 0 <= percent <= 100:
                 raise ActionError("brilho fora de 0-100")
-            rc, _out = self.runner(
-                ["sudo", "-n", "/usr/bin/nura-brightness",
-                 str(percent)])
-            result = {"ok": rc == 0,
-                      "message": "Brilho reaplicado em %d%% (rc=%d)"
-                                 % (percent, rc)}
+            result = set_brightness(self.runner, percent,
+                                    root=self.backlight_root)
+            if result["ok"]:
+                result = {"ok": True,
+                          "message": "Brilho reaplicado: "
+                                     + result["message"]}
         self.log.record("autocorrecao",
                         "%s %s -> %s" % (name, args,
                                          result["message"]))

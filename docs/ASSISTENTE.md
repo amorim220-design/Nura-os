@@ -27,14 +27,19 @@ copiar personagem de ninguém.
   (carga, temperatura, memória, serviços `nura-*`) com alertas no
   painel e registro em `~/.local/state/nura/assistant-admin.log`;
   autocorreção somente de lista permitida e reversível (reiniciar
-  serviço `nura-*` caído, limpar cache do NurArm, reaplicar brilho),
-  tudo logado; ideias de melhoria como **propostas** para o Johnny
+  serviço `nura-*` caído — só diz "reiniciado" com
+  `is-active=active` provado depois; unidade fora do systemd,
+  ex. `nura-protected`, responde que não reiniciou, com o motivo —,
+  limpar cache do NurArm, reaplicar brilho), tudo logado; ideias de melhoria como **propostas** para o Johnny
   aprovar, nunca aplicadas sozinhas.
 - **Ações pelas fronteiras existentes** (nunca shell livre, nunca
   sudo geral):
   - `status_sistema` — CPU/temperatura/RAM/bateria, somente leitura;
   - `abrir_app` — catálogo interno/.desktop via `shell.launch`;
-  - `brilho` — helper sudo estreito `nura-brightness`;
+  - `brilho` — helper sudo estreito `nura-brightness <device>
+    <valor cru 1..max>` (percentual convertido pelo
+    `max_brightness` do backlight real; sem backlight exposto,
+    responde indisponível);
   - `espelhar_tv` — serviço LD36 em `/run/nura/ld36-live.sock`
     (status/start/stop); sem serviço, responde indisponível real;
   - `listar_arquivos` — confinado à pasta do usuário;
@@ -54,7 +59,9 @@ copiar personagem de ninguém.
   seguem indisponíveis mesmo com os pacotes.
 - **Modo local (sem chave/rede)**: status, hora, brilho, espelhar na
   TV, abrir aplicativo e ajuda, por comandos em pt-BR. O assistente
-  diz que está em modo local.
+  diz que está em modo local, e a bolinha do desktop mostra
+  "Modo local - sem chave" com anel/ponto apagados — avatar sem
+  chave não finge conexão com o Muse.
 
 ## Configuração e chave
 

@@ -68,6 +68,21 @@ def _wallpaper_path():
 NEON_WALLPAPER = _wallpaper_path()
 WALLPAPER = NEON_WALLPAPER
 
+# Log proprio /run/nura/shell.log (journal do aparelho nao sobe;
+# CANDW 19/12/2026). Tolerante: sem o helper, volta ao print.
+try:
+    import nura_log
+except Exception:
+    nura_log = None
+
+
+def _shell_log(line):
+    if nura_log is not None:
+        nura_log.write_log("shell", line)
+    else:
+        print("[nura] %s" % line)
+
+
 # --- import tolerante: os componentes podem ainda nao existir -------
 # Import tolerante logando a causa (M21): nao so ImportError -- um
 # modulo que levanta outra excecao ao importar nao pode derrubar o
@@ -75,22 +90,22 @@ WALLPAPER = NEON_WALLPAPER
 try:
     import nura_sysinfo
 except Exception as _e:
-    print("[nura] nura_sysinfo indisponivel: %s" % _e)
+    _shell_log("nura_sysinfo indisponivel: %s" % _e)
     nura_sysinfo = None
 try:
     import nura_recovery
 except Exception as _e:
-    print("[nura] nura_recovery indisponivel: %s" % _e)
+    _shell_log("nura_recovery indisponivel: %s" % _e)
     nura_recovery = None
 try:
     from nura_start import StartApp
 except Exception as _e:
-    print("[nura] nura_start indisponivel: %s" % _e)
+    _shell_log("nura_start indisponivel: %s" % _e)
     StartApp = None
 try:
     from nura_keyboard import Keyboard
 except Exception as _e:
-    print("[nura] nura_keyboard indisponivel: %s" % _e)
+    _shell_log("nura_keyboard indisponivel: %s" % _e)
     Keyboard = None
 
 
@@ -229,9 +244,9 @@ class NuraShell(object):
         if input_device and os.path.exists(input_device):
             try:
                 self.reader = InputReader(input_device).open()
-                print("[nura] touchscreen: %s" % input_device)
+                self._log("touchscreen: %s" % input_device)
             except Exception as e:
-                print("[nura] falha ao abrir %s: %s" % (input_device, e))
+                self._log("falha ao abrir %s: %s" % (input_device, e))
 
         if boot_progress is not None:
             boot_progress(self.fb, 2)
@@ -291,6 +306,14 @@ class NuraShell(object):
         if boot_progress is not None:
             boot_progress(self.fb, 3)
 
+    def _log(self, linha):
+        """Log proprio do shell; globals() p/ extracao em teste."""
+        helper = globals().get("nura_log")
+        if helper is not None:
+            helper.write_log("shell", linha)
+        else:
+            print("[nura] %s" % linha)
+
     def _log_once(self, origem, exc):
         """Loga uma vez por origem+tipo de erro (M21).
 
@@ -308,7 +331,7 @@ class NuraShell(object):
         if key in seen or len(seen) >= 64:
             return False
         seen.add(key)
-        print("[nura] %s: %s: %s" % (origem, type(exc).__name__, exc))
+        self._log("%s: %s: %s" % (origem, type(exc).__name__, exc))
         return True
 
     def _log_clear(self, origem):
@@ -779,8 +802,11 @@ class NuraShell(object):
         cache = getattr(self, "_agent_state_cache", None)
         if cache and now - cache[0] < 30:
             return cache[1]
+        # Sem assistant.json/chave: modo local dito na bolinha
+        # (anel/ponto apagados em draw_agent_orb), nunca fingindo
+        # conexao com o Muse so pelo avatar.
         estado = {"online": False, "name": "NurArm AI",
-                      "label": "Modo local"}
+                      "label": "Modo local - sem chave"}
         try:
             import nura_assistant
             cfg = nura_assistant.load_config()
@@ -894,7 +920,7 @@ class NuraShell(object):
                th.text, "bold")
         p.circle(x + w - 42, card_y + 26, 7,
                  th.ok if online else th.dim, 1.0)
-        p.text(estado.get("label") or "Modo local",
+        p.text(estado.get("label") or "Modo local - sem chave",
                x - 18, card_y + 62, th.font_small, th.dim)
         sensor = (self.monitor or {}).get("temperature")
         temp = ("%.0f °C" % sensor["temp_c"]) if sensor else "-- °C"
@@ -1114,9 +1140,12 @@ class NuraShell(object):
                 out = {"name": d}
                 try:
                     with open(os.path.join(p, "capacity")) as f:
-                        out["capacity"] = int(f.read().strip())
+                        cap = int(f.read().strip())
+                    if not 0 <= cap <= 100:
+                        continue
+                    out["capacity"] = cap
                 except Exception:
-                    out["capacity"] = None
+                    continue  # sem leitura: nao inventa bateria
                 try:
                     with open(os.path.join(p, "status")) as f:
                         out["status"] = f.read().strip()
@@ -1459,7 +1488,7 @@ class NuraShell(object):
         eventos = self.reader.poll() or []
         if time.monotonic() < getattr(self, "_input_grace_until", 0.0):
             if eventos:
-                print("[nura] descartando %d evento(s) de toque do boot"
+                self._log("descartando %d evento(s) de toque do boot"
                       % len(eventos))
             gesture = getattr(self, "gesture", None)
             if gesture is not None:

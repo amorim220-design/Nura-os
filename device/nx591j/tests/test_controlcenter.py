@@ -703,6 +703,57 @@ def test_estrutura_dos_controles():
           "software" in orient.detail.lower(), repr(orient.detail))
 
 
+def test_tv_audio_motivo_exato():
+    """CANDW: cartao distingue sem receptor/pacote/daemon."""
+    print("\n=== TV + som: motivo exato no cartao ===")
+    import socket as _socket
+    import threading as _threading
+
+    def servidor(path, resposta):
+        srv = _socket.socket(_socket.AF_UNIX)
+        srv.bind(path)
+        srv.listen(4)
+
+        def loop():
+            while True:
+                try:
+                    conn, _ = srv.accept()
+                except OSError:
+                    return
+                with conn:
+                    conn.recv(32)
+                    conn.sendall(resposta.encode("ascii"))
+
+        t = _threading.Thread(target=loop, daemon=True)
+        t.start()
+        return srv
+
+    esperado = {
+        "sem-receptor": "sem receptor",
+        "sem-pacote": "sem pacotes",
+        "sem-daemon-bluetooth": "sem Bluetooth",
+        "sem-daemon-bluealsa": "sem BlueALSA",
+    }
+    with tempfile.TemporaryDirectory() as td:
+        video = os.path.join(td, "video.sock")
+        srv_video = servidor(video, "idle")
+        try:
+            for motivo, valor in esperado.items():
+                audio = os.path.join(td, "audio-%s.sock" % motivo)
+                srv = servidor(audio, "blocked " + motivo)
+                try:
+                    probe = cc.probe_tv_audio(video, audio)
+                finally:
+                    srv.close()
+                check("blocked %s vira valor %r com motivo" % (motivo, valor),
+                      probe["state"] == "blocked"
+                      and probe["value"] == valor
+                      and probe["reason"] == cc.TV_AUDIO_BLOCKED[motivo],
+                      repr(probe))
+        finally:
+            srv_video.close()
+
+
 # ----------------------------------------------------------------------
 
 def main():
@@ -716,6 +767,7 @@ def main():
     test_tick_periodico()
     test_erro_real_de_escrita()
     test_estrutura_dos_controles()
+    test_tv_audio_motivo_exato()
 
     print("\n%s" % ("TODOS OS TESTES PASSARAM" if not falhas
                     else "FALHAS (%d): %s" % (len(falhas), falhas)))

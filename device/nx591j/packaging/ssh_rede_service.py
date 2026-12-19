@@ -47,6 +47,22 @@ import subprocess
 import sys
 import threading
 
+try:
+    import nura_log
+except ImportError:  # repo sem instalar: helper vive em v9/src
+    for _cand in ("/usr/share/nura/src",
+                  os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               "..", "v9", "src")):
+        if os.path.isfile(os.path.join(_cand, "nura_log.py")):
+            sys.path.insert(0, _cand)
+            break
+    import nura_log
+
+
+def _log(line):
+    nura_log.write_log('ssh-rede', line)
+
+
 SOCKET_PATH = os.environ.get(
     'NURA_SSH_REDE_SOCKET', '/run/nura/ssh-rede/toggle')
 STATE_DIR = os.environ.get(
@@ -207,6 +223,8 @@ class SshRede(object):
         return self._state
 
     def _blocked(self, reason):
+        if self._state != 'blocked' or self._reason != reason:
+            _log('blocked ' + reason)
         self._state = 'blocked'
         self._reason = reason
         self._ip = None
@@ -239,10 +257,10 @@ class SshRede(object):
             rc, err = self._run([keygen, '-t', 'ed25519', '-N', '',
                                  '-f', key])
         except (OSError, subprocess.TimeoutExpired) as exc:
-            print('ssh-rede: ssh-keygen falhou:', exc, flush=True)
+            _log('ssh-keygen falhou: %s' % exc)
             return False
         if rc != 0:
-            print('ssh-rede: ssh-keygen falhou:', err.strip(), flush=True)
+            _log('ssh-keygen falhou: %s' % err.strip())
             return False
         try:
             os.chmod(key, 0o600)
@@ -254,6 +272,12 @@ class SshRede(object):
         if self._child_alive():
             return self._reply()
         self._stop_child()
+        # Chave primeiro: sem chave o status ja diz blocked
+        # sem-chave-autorizada (refresh); start nao pode dizer outro
+        # motivo para o mesmo estado (CANDW: coleta idle x cartao
+        # blocked, dois estados para uma realidade).
+        if not authorized_keys_ok(self.keys_path, self.allowed_owners):
+            return self._blocked('sem-chave-autorizada')
         ip = self._discover()
         if not ip:
             return self._blocked('sem-ip-wlan0')
@@ -262,13 +286,11 @@ class SshRede(object):
         sshd = find_sshd(self._sshd_override)
         if not sshd:
             return self._blocked('sem-sshd')
-        if not authorized_keys_ok(self.keys_path, self.allowed_owners):
-            return self._blocked('sem-chave-autorizada')
         try:
             os.makedirs(self.state_dir, exist_ok=True)
             os.chmod(self.state_dir, 0o700)
         except OSError as exc:
-            print('ssh-rede: state dir:', exc, flush=True)
+            _log('state dir: %s' % exc)
             self._state, self._reason = 'error', ''
             return self._reply()
         if not self._ensure_host_key():
@@ -281,7 +303,7 @@ class SshRede(object):
                                     self.user, self.keys_path))
             os.chmod(config, 0o600)
         except OSError as exc:
-            print('ssh-rede: config:', exc, flush=True)
+            _log('config: %s' % exc)
             self._state, self._reason = 'error', ''
             return self._reply()
         # Valida antes de subir: config invalida vira error visivel,
@@ -289,39 +311,49 @@ class SshRede(object):
         try:
             rc, err = self._run([sshd, '-t', '-f', config])
         except (OSError, subprocess.TimeoutExpired) as exc:
-            print('ssh-rede: sshd -t falhou:', exc, flush=True)
+            _log('sshd -t falhou: %s' % exc)
             rc, err = 1, str(exc)
         if rc != 0:
-            print('ssh-rede: config recusada:', err.strip(), flush=True)
+            _log('config recusada: %s' % err.strip())
             self._state, self._reason = 'error', ''
             return self._reply()
         try:
             self._proc = self._spawn([sshd, '-D', '-e', '-f', config])
         except OSError as exc:
-            print('ssh-rede: sshd nao subiu:', exc, flush=True)
+            _log('sshd nao subiu: %s' % exc)
             self._state, self._reason = 'error', ''
             return self._reply()
         self._ip = ip
         self._state, self._reason = 'live', ''
-        print('ssh-rede: sshd dev em %s:%d (so rede local)'
-              % (ip, self.port), flush=True)
+        _log('sshd dev em %s:%d (so rede local)' % (ip, self.port))
         return self._reply()
 
     def refresh(self):
-        """Reconcilia com a realidade: filho morto, IP trocado/sumido."""
+        """Reconcilia com a realidade: filho morto, IP trocado/sumido.
+
+        Fora de live, sem chave autorizada o estado e blocked
+        sem-chave-autorizada desde o nascimento (nunca idle com o
+        cartao dizendo blocked); quando a chave aparece, volta a
+        idle sozinho, sem precisar de start para descobrir.
+        """
         with self._lock:
             if self._state != 'live':
+                if not authorized_keys_ok(self.keys_path,
+                                          self.allowed_owners):
+                    return self._blocked('sem-chave-autorizada')
+                if (self._state == 'blocked'
+                        and self._reason == 'sem-chave-autorizada'):
+                    self._state, self._reason = 'idle', ''
                 return self._reply()
             if not self._child_alive():
-                print('ssh-rede: sshd filho morreu; estado error',
-                      flush=True)
+                _log('sshd filho morreu; estado error')
                 self._proc, self._ip = None, None
                 self._state, self._reason = 'error', ''
                 return self._reply()
             ip = self._discover()
             if ip != self._ip:
-                print('ssh-rede: IP da wlan0 mudou (%s -> %s); '
-                      'reancorando' % (self._ip, ip), flush=True)
+                _log('IP da wlan0 mudou (%s -> %s); reancorando'
+                     % (self._ip, ip))
                 self._stop_child()
                 self._state, self._reason = 'idle', ''
                 return self._start_locked()
@@ -338,6 +370,9 @@ class SshRede(object):
             if cmd == 'stop':
                 self._stop_child()
                 self._state, self._reason = 'idle', ''
+                if not authorized_keys_ok(self.keys_path,
+                                          self.allowed_owners):
+                    return self._blocked('sem-chave-autorizada')
                 return self._reply()
         return self._reply()
 
@@ -378,8 +413,7 @@ def serve(path=SOCKET_PATH, service=None, uids=None):
     os.chmod(path, 0o660)
     srv.listen(4)
     srv.settimeout(5.0)
-    print('ssh-rede: toggle em', path, '(sshd desligado ate start)',
-          flush=True)
+    _log('toggle em %s (sshd desligado ate start)' % path)
     while True:
         try:
             conn, _ = srv.accept()
@@ -402,8 +436,7 @@ def serve(path=SOCKET_PATH, service=None, uids=None):
 def main():
     if os.geteuid() == 0:
         # sshd como root nao e este servico: sem root, so dev.
-        print('ssh-rede: recusando rodar como root; a unidade deve '
-              'usar User=dev', file=sys.stderr, flush=True)
+        _log('recusando rodar como root; a unidade deve usar User=dev')
         return 1
     signal.signal(signal.SIGTERM, signal.SIG_DFL)
     serve()

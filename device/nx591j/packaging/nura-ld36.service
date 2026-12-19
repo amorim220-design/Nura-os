@@ -17,6 +17,8 @@ Environment=LD36_DESKTOP_UID=10000
 # porque quebraria o espelhamento com o adaptador atual.
 Environment=LD36_AUTH=compat
 Environment=LD36_PAIRING_FILE=/var/lib/nura/ld36-pairing.json
+# Diretorio/arquivo do log legiveis por dev desde o boot.
+ExecStartPre=+/bin/sh -c 'install -d -o root -g dev -m 0750 /run/nura && touch /run/nura/ld36.log && chown root:dev /run/nura/ld36.log && chmod 0640 /run/nura/ld36.log'
 ExecStart=/usr/bin/python3 -B /usr/share/nura/ld36/ld36_service.py
 # Se cair no meio de uma sessao, o filho restaura o gadget base no
 # finally; o servico volta para o botao nao ficar morto ate o reboot.
@@ -24,8 +26,12 @@ Restart=on-failure
 RestartSec=2
 KillSignal=SIGTERM
 TimeoutStopSec=10
-StandardOutput=journal
-StandardError=journal
+# Journal do aparelho nao sobe (socket ausente, CANDW 19/12/2026):
+# log proprio /run/nura/ld36.log (nura_log, 0640 grupo dev, teto,
+# carimbo monotonico). Stdout fora do caminho; stderr anexa no
+# mesmo arquivo so para traceback nao se perder.
+StandardOutput=null
+StandardError=append:/run/nura/ld36.log
 
 [Install]
 WantedBy=multi-user.target

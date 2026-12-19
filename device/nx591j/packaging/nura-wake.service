@@ -21,4 +21,11 @@ StandardOutput=journal
 StandardError=journal
 
 [Install]
-WantedBy=multi-user.target
+# CANDW 19/12/2026: wake desabilitado com o shell no ar = DPMS
+# padrao apagou a tela e o toque morreu ao reacender. O wake segue
+# o shell: habilitar/iniciar nura-shell puxa nura-wake junto
+# (link em nura-shell.service.wants, criado pelo instalador e por
+# `systemctl enable nura-wake`). multi-user continua como caminho
+# padrao. O desktop tambem supervisiona um wake.py, mas instancia
+# unica (flock/heartbeat) impede dois processos disputando a capa.
+WantedBy=nura-shell.service multi-user.target
