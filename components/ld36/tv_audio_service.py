@@ -28,6 +28,7 @@ import pwd
 import re
 import shutil
 import signal
+import struct
 import socket
 import subprocess
 import sys
@@ -144,7 +145,8 @@ def video_state(path=VIDEO_SOCKET):
             s.settimeout(0.3)
             s.connect(path)
             s.sendall(b'status')
-            return s.recv(32).decode('ascii', 'replace').strip()
+            parts = s.recv(256).decode('ascii', 'replace').split()
+            return parts[0] if parts else 'offline'
     except OSError:
         return 'offline'
 
@@ -178,6 +180,62 @@ def start_pulse(runtime, dev_uid, dev_gid):
         start_new_session=True)
 
 
+def serve_blocked(runtime=RUNTIME, reason='sem-receptor',
+                  allowed_uids=None):
+    """Socket honesto sem receptor: responde "blocked <motivo>".
+
+    CANDV 19/12/2026: sem config, o servico ficava em signal.pause()
+    sem socket e o cartao dizia "nao responde", escondendo o motivo
+    real. Mesmo padrao de peercred do ld36_service: so dev e root,
+    tres palavras fixas, nenhuma vira shell/caminho/argumento.
+    """
+    runtime = Path(runtime)
+    app = runtime / 'app'
+    app.mkdir(parents=True, exist_ok=True)
+    path = app / 'toggle'
+    if allowed_uids is None:
+        allowed_uids = {0}
+        try:
+            allowed_uids.add(pwd.getpwnam(
+                os.environ.get('LD36_DESKTOP_USER', 'dev')).pw_uid)
+        except KeyError:
+            pass
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+    srv = socket.socket(socket.AF_UNIX)
+    old = os.umask(0o117)
+    try:
+        srv.bind(str(path))
+    finally:
+        os.umask(old)
+    try:
+        os.chown(path, 0, pwd.getpwnam('dev').pw_gid)
+    except (KeyError, PermissionError, OSError):
+        pass
+    os.chmod(path, 0o660)
+    srv.listen(4)
+    reply = ('blocked ' + reason).encode('ascii')
+    while True:
+        conn, _ = srv.accept()
+        with conn:
+            try:
+                cred = conn.getsockopt(socket.SOL_SOCKET,
+                                       socket.SO_PEERCRED,
+                                       struct.calcsize('3i'))
+                _pid, uid, _gid = struct.unpack('3i', cred)
+                if uid not in allowed_uids:
+                    continue
+                conn.settimeout(2)
+                cmd = conn.recv(32).decode('ascii').strip()
+                if cmd not in ('status', 'start', 'stop'):
+                    continue
+                conn.sendall(reply)
+            except (OSError, UnicodeError):
+                continue
+
+
 def main():
     cfg = load_config()
     if cfg is None:
@@ -185,9 +243,9 @@ def main():
               'receiver_address/receiver_name); som indisponivel, '
               'espelhamento de video segue normal' % CONFIG_PATH,
               flush=True)
-        # Fica vivo para o systemd nao reiniciar em loop; o cartao
-        # mostra offline com o motivo no log.
-        signal.pause()
+        # Fica vivo para o systemd nao reiniciar em loop, mas com
+        # socket respondendo o motivo real ao cartao.
+        serve_blocked()
         return 0
     dev = pwd.getpwnam(os.environ.get('LD36_DESKTOP_USER', 'dev'))
     problems = prepare(RUNTIME, cfg, dev.pw_uid, dev.pw_gid)

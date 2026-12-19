@@ -367,6 +367,8 @@ def test_instalador_robustez():
 
     check("TV + som pacotes bluez-alsa (nao bluealsa)",
           "bluez-alsa" in s and "pulseaudio" in s)
+    check("TV + som pulseaudio-utils p/ parec (CANDV)",
+          "pulseaudio pulseaudio-utils" in s)
     check("TV + som unidade systemd habilitada",
           "systemctl enable nura-tv-audio.service" in s)
     check("TV + som OpenRC no default",

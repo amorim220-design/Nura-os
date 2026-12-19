@@ -112,7 +112,7 @@ with tempfile.TemporaryDirectory() as td:
             c.settimeout(2)
             c.connect(path)
             c.sendall(cmd.encode())
-            return c.recv(32).decode()
+            return c.recv(256).decode()
 
     check("socket status idle", ask("status") == "idle")
     check("socket start starting", ask("start") == "starting")
@@ -127,6 +127,22 @@ with tempfile.TemporaryDirectory() as td:
     check("servico vivo apos invalido", ask("status") in svc.STATES)
     mode = oct(os.stat(path).st_mode & 0o777)
     check("socket 0660", mode == "0o660")
+
+# CANDV: log proprio + ultima linha de erro no status
+with tempfile.TemporaryDirectory() as td:
+    log = os.path.join(td, "ld36.log")
+    proc3 = FakeProc(["ready", "error: handshake AOA timeout"], die=True)
+    s5 = svc.Session(spawn=lambda: proc3, gadget_ready=lambda: True,
+                     log_path=log)
+    s5.request("start")
+    for _ in range(50):
+        if s5.state() == "error":
+            break
+        time.sleep(0.02)
+    check("log proprio guarda saida do filho",
+          "handshake AOA timeout" in open(log).read())
+    check("status_detail expoe ultima linha de erro",
+          s5.status_detail() == "error: handshake AOA timeout")
 
 print("FALHAS:", falhas if falhas else "nenhuma")
 sys.exit(1 if falhas else 0)

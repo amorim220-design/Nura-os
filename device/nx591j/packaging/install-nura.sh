@@ -213,7 +213,7 @@ if [ "$DRY" = "1" ]; then
     say "=== dry-run: plano de instalacao ==="
     run apk add --no-cache python3 py3-cairo
     run apk add --no-cache xf86-input-evdev xf86-video-modesetting
-    say "(dry-run) TV + som: apk add --no-cache pulseaudio bluez bluez-systemd bluez-alsa bluez-alsa-systemd bluez-alsa-utils alsa-utils alsa-utils-systemd alsa-plugins-pulse (falha = aviso, video segue)"
+    say "(dry-run) TV + som: apk add --no-cache pulseaudio pulseaudio-utils bluez bluez-systemd bluez-alsa bluez-alsa-systemd bluez-alsa-utils alsa-utils alsa-utils-systemd alsa-plugins-pulse (falha = aviso, video segue)"
     say "(dry-run) voz Jarvis: apk add --no-cache alsa-utils espeak-ng (falha = aviso; whisper/piper e modelos sao opcionais do dono; sem PCM fisico a voz segue indisponivel)"
     say "(dry-run) SSH rede local: apk add --no-cache openssh se nao houver sshd/sshd.pam (falha = aviso, toggle mostra bloqueado)"
     run mkdir -p "$DEST" "$CONF" "$STATE/backup"
@@ -324,14 +324,16 @@ else
 fi
 
 # TV + som: pacotes do caminho provado (PulseAudio isolado +
-# BlueALSA A2DP). Nome certo no Alpine e bluez-alsa, nao bluealsa.
+# BlueALSA A2DP). Nome certo no Alpine e bluez-alsa, nao bluealsa;
+# parec vive em pulseaudio-utils (CANDV 19/12/2026: sem ele o rele
+# quebra mesmo com pulseaudio presente).
 # Falha (offline) nao derruba o desktop nem o video: aviso alto e o
 # cartao mostra som indisponivel.
 TV_AUDIO_PKG_OK=1
 if command -v pulseaudio >/dev/null 2>&1 && command -v bluealsad >/dev/null 2>&1 && command -v parec >/dev/null 2>&1; then
     say "pacotes TV + som ja presentes; apk pulado"
-elif apk add --no-cache pulseaudio bluez bluez-systemd bluez-alsa bluez-alsa-systemd bluez-alsa-utils alsa-utils alsa-utils-systemd alsa-plugins-pulse; then
-    say "pacotes TV + som instalados: pulseaudio bluez bluez-alsa alsa-utils"
+elif apk add --no-cache pulseaudio pulseaudio-utils bluez bluez-systemd bluez-alsa bluez-alsa-systemd bluez-alsa-utils alsa-utils alsa-utils-systemd alsa-plugins-pulse; then
+    say "pacotes TV + som instalados: pulseaudio pulseaudio-utils bluez bluez-alsa alsa-utils"
 else
     TV_AUDIO_PKG_OK=0
     say "AVISO: nao consegui instalar pacotes TV + som (offline ou repo); espelhamento de video segue, som indisponivel ate os pacotes existirem"
@@ -767,7 +769,7 @@ if [ "$VOZ_PKG_OK" != "1" ]; then
     say "AVISO: pacotes de voz ausentes; instale alsa-utils espeak-ng e confira com nura-assistant --voz-diagnostico"
 fi
 if [ "$TV_AUDIO_PKG_OK" != "1" ]; then
-    say "AVISO: pacotes TV + som ausentes; instale pulseaudio bluez bluez-alsa alsa-utils antes de testar o som"
+    say "AVISO: pacotes TV + som ausentes; instale pulseaudio pulseaudio-utils bluez bluez-alsa alsa-utils antes de testar o som"
 fi
 say "sessao de teste explicita (com rollback a mao): nura-xorg :0 -config $DEST/xorg/nura-xorg-glamor.conf"
 if [ "$GLAMOR_DRIVER_OK" != "1" ]; then

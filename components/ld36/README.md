@@ -136,8 +136,9 @@ como relé (parec `tv.monitor` → PCM `mira` → BlueALSA A2DP). O cartão
 **TV + som** no Control Center orquestra vídeo+áudio e só mostra
 ativo com os dois serviços live; sem receptor em
 `/etc/nura/tv-audio.conf` (exemplo em `packaging/tv-audio.conf.exemplo`)
-ou sem os pacotes (`pulseaudio bluez bluez-alsa alsa-utils` — no
-Alpine o pacote é `bluez-alsa`, não `bluealsa`), o som fica
+ou sem os pacotes (`pulseaudio pulseaudio-utils bluez bluez-alsa alsa-utils` — no
+Alpine o pacote é `bluez-alsa`, não `bluealsa`, e o `parec` vive
+em `pulseaudio-utils`), o som fica
 indisponível com motivo e o vídeo segue normal. Primeiro pareamento
 só com `allow_first_pair=1`. Sincronismo, reconexão e CPU sob
 vídeo+áudio só o aparelho valida.

@@ -171,4 +171,12 @@ with tempfile.TemporaryDirectory() as td:
     t.join(timeout=2)
     srv.close()
 
+# CANDV 19/12/2026: diretorio do socket alcancavel pelo desktop
+unit = open(os.path.join(ROOT, "device/nx591j/packaging",
+                         "nura-game-mode.service")).read()
+check("unidade RuntimeDirectoryGroup=dev",
+      "RuntimeDirectoryGroup=dev" in unit)
+check("unidade mantem RuntimeDirectoryMode=0750",
+      "RuntimeDirectoryMode=0750" in unit)
+
 print("OK %d checks" % len(CHECKS))

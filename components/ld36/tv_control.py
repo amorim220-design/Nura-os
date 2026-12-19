@@ -23,7 +23,8 @@ def request(cmd='status', path=DEFAULT_SOCKET):
             s.settimeout(0.15)
             s.connect(path)
             s.sendall(cmd.encode('ascii'))
-            value = s.recv(32).decode('ascii')
+            parts = s.recv(256).decode('ascii', 'replace').split()
+            value = parts[0] if parts else ''
             return value if value in LABELS else 'offline'
     except (OSError, UnicodeError):
         return 'offline'
