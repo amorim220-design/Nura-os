@@ -18,6 +18,8 @@ coverage/
 *.pcap*
 *.bin
 *.tar*
+# Unidade systemd, nao tarball: quem sobe no boot (CANDW)
+!device/nx591j/packaging/nura.target
 client_secret*.json
 credentials*.json
 *token*.json

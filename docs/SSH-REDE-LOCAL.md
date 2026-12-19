@@ -35,7 +35,12 @@ o cartão **"SSH rede local"** do Control Center.
   `AllowUsers dev`, sem forwarding. Sem chave autorizada válida
   (existe, não vazia, não gravável por grupo/outros, dono dev/root/uid
   da sessão) o estado é `blocked sem-chave-autorizada` — o instalador
-  nunca cria nem sobrescreve `authorized_keys`.
+  nunca cria nem sobrescreve `authorized_keys`. Vale desde o
+  nascimento do serviço e no `status`/`stop`, não só no `start`:
+  um estado único (na CANDW a coleta dizia `idle` e o cartão
+  `blocked` para a mesma realidade). Quando a chave aparece, o
+  `status` volta a `idle` sozinho. Log próprio em
+  `/run/nura/ssh-rede.log` (o journal do aparelho não sobe).
 - Chave de host ed25519 própria e persistente em
   `/var/lib/nura/ssh-rede/` (0700 dev, gerada como dev na primeira
   ligacao), então o fingerprint não muda a cada boot. É uma chave

@@ -65,6 +65,17 @@ with tempfile.TemporaryDirectory() as tmp:
         check("cookie curto recusado", False)
     except ValueError:
         check("cookie curto recusado", True)
+    # CANDW: restart so da sessao com X vivo nao rotaciona
+    vivo = open(path, "rb").read()
+    xauth.ensure(path, alive=True)
+    check("X vivo: cookie estavel (ensure nao rotaciona)",
+          open(path, "rb").read() == vivo)
+    xauth.ensure(path, alive=False)
+    check("X novo: cookie rotaciona",
+          open(path, "rb").read() != vivo)
+    check("read_cookie le o cookie valido",
+          xauth.read_cookie(path) is not None
+          and len(xauth.read_cookie(path)) == 16)
 
 wrapper = open(os.path.join(
     ROOT, "device/nx591j/packaging/nura-xorg")).read()
@@ -161,6 +172,10 @@ with tempfile.TemporaryDirectory() as tmp:
     check("espera desligada (device vazio): sobe direto",
           dt < 2 and "XORG-ARGS:" in r.stdout)
 
+shell_unit = open(os.path.join(
+    ROOT, "device/nx591j/packaging/nura-shell.service")).read()
+check("shell nao rotaciona cookie com X vivo (--keep-if-alive)",
+      "--keep-if-alive" in shell_unit)
 check("timeout padrao 10s com teto de 30s no wrapper",
       "NURA_TOUCH_WAIT_SECS:-10" in wrapper
       and '"$TOUCH_WAIT_SECS" -gt 30' in wrapper

@@ -912,6 +912,67 @@ def test_ports_web(tmp):
           "AVISO" in detail and "software" in detail, detail)
 
 
+def test_vazio_log_e_erro(tmp):
+    print("\n=== Biblioteca vazia, log proprio e erro com motivo ===")
+    # estado vazio honesto por filtro (CANDW: zero .desktop Game)
+    linhas = GH.empty_library_lines("todos", web_count=9)
+    check("vazio todos explica motivo e como instalar",
+          linhas[0] == "Nenhum jogo instalado"
+          and any("Categories=Game" in l for l in linhas)
+          and any("/usr/share/applications" in l for l in linhas)
+          and any("Ports web" in l for l in linhas), repr(linhas))
+    check("vazio nativo/port/emulador tem motivo proprio",
+          "nativo" in GH.empty_library_lines("nativo")[0]
+          and "engine" in " ".join(GH.empty_library_lines("port"))
+          and "ROM" in " ".join(GH.empty_library_lines("emulador")))
+    # log proprio padrao LD36: cria, anexa, teto, nunca levanta
+    log_path = os.path.join(tmp, "run-nura", "gamehub.log")
+    check("log padrao e /run/nura/gamehub.log",
+          GH.DEFAULT_LOG == "/run/nura/gamehub.log")
+    check("gamehub_log grava e cria diretorio",
+          GH.gamehub_log("refresh: 0 jogo(s)", log_path)
+          and "0 jogo(s)" in open(log_path).read())
+    with open(log_path, "wb") as f:
+        f.write(b"x" * (GH.LOG_MAX_BYTES + 10) + b"\nultima\n")
+    GH.gamehub_log("depois do teto", log_path)
+    conteudo = open(log_path, "rb").read()
+    check("log com teto (fica metade final + linha nova)",
+          len(conteudo) <= GH.LOG_MAX_BYTES // 2 + 200
+          and b"depois do teto" in conteudo, len(conteudo))
+    check("log desligado/caminho impossivel nao levanta",
+          GH.gamehub_log("x", "") is False
+          and GH.gamehub_log("x", "/proc/nada/gamehub.log") is False)
+    # hub sem jogo instalado: status visivel + refresh no log
+    shell = FakeShell()
+    hub = GameHub(shell=shell)
+    hub.log_path = log_path
+    hub.game_dirs = [os.path.join(tmp, "sem-jogos")]
+    hub.rom_dirs = [os.path.join(tmp, "sem-roms")]
+    hub.refresh()
+    check("refresh sem jogo instalado explica na tela",
+          "Categories=Game" in hub.status_msg, hub.status_msg)
+    check("refresh registrado no log proprio",
+          "refresh:" in open(log_path).read())
+    # erro visivel com motivo (status_msg mesmo com shell.notify)
+    hub._launch_entry(GameEntry(
+        name="WebGPU", path="web:x", launch_cmd=None, kind="web",
+        playable=False, reason="WebGPU: fora no Nubia",
+        source="web"))
+    check("item nao jogavel mostra o motivo no hub",
+          "fora no Nubia" in hub.status_msg
+          and shell.notifications[-1][0] == hub.status_msg,
+          hub.status_msg)
+    shell.launch_ok = False
+    hub._launch_entry(GameEntry(name="Fake", path="x",
+                                launch_cmd="/bin/true", kind="jogo",
+                                playable=True))
+    check("falha de lancamento mostra motivo e log",
+          "recusou" in hub.status_msg
+          and GH.DEFAULT_LOG in hub.status_msg, hub.status_msg)
+    check("erro tambem foi para o log proprio",
+          "error:" in open(log_path).read())
+
+
 def main():
     print("NurArm OS — teste do NURA Game Hub")
     tmp = tempfile.mkdtemp(prefix="nura-gamehub-")
@@ -926,6 +987,7 @@ def main():
         test_categorias(tmp)
         test_modo_jogo()
         test_ports_web(tmp)
+        test_vazio_log_e_erro(tmp)
         test_hub(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

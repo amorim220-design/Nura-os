@@ -1,8 +1,20 @@
 # Game Hub — biblioteca, filtros e Modo jogo por jogo
 
 O Game Hub (`device/nx591j/v9/src/nura_gamehub.py`) é um catálogo
-honesto do que está instalado no aparelho. Nada é instalado,
-baixado ou criado pelo hub.
+honesto do que está instalado no aparelho. Nada é instalado nem
+baixado pelo hub; a única escrita é o log próprio
+`/run/nura/gamehub.log` (tmpfs, teto de 256 KiB, legível pelo
+`dev`, padrão do LD36) com o resumo de cada varredura e o motivo
+de cada erro — sem journal no boot, o erro não se perde. Erro
+também fica visível no rodapé do hub, com o motivo (ex.: serviço
+de modo jogo fora, cpufreq ausente, shell recusou o comando).
+
+Biblioteca sem jogo instalado diz o motivo na tela: nenhum
+`.desktop` com `Categories=Game` foi encontrado (apps de sistema
+não são jogos), como um jogo passa a aparecer (pacote do sistema
+com `.desktop` em `/usr/share/applications` ou
+`~/.local/share/applications`, `Exec` existente) e que o filtro
+Ports web é catálogo, não instalação.
 
 ## Filtros da biblioteca
 

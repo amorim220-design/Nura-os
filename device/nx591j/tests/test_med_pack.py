@@ -381,6 +381,85 @@ def test_instalador_robustez():
         check("packaging tem " + nome,
               os.path.isfile(os.path.join(PKG, nome)))
 
+def test_candw_habilitacao_e_binarios():
+    print("\n=== CANDW: nura.target, links onde o boot enxerga, binarios ===")
+    s = ler(PKG, "install-nura.sh")
+    # Quem sobe versionado + links criados pelo instalador em cada
+    # destino do UnitPath real (nao so systemctl enable/runtime).
+    check("packaging tem nura.target versionado",
+          os.path.isfile(os.path.join(PKG, "nura.target")))
+    alvo = ler(PKG, "nura.target")
+    for unidade in ("nura-ld36.service", "nura-tv-audio.service",
+                    "nura-ssh-rede.service", "nura-game-mode.service"):
+        check("nura.target quer %s" % unidade, unidade in alvo)
+    check("nura.target nao habilita o desktop (passo separado)",
+          "Wants=nura-shell" not in alvo)
+    check("instalador instala nura.target nos destinos",
+          "nura.target" in s and "nura.target.wants" in s)
+    check("links .wants em cada destino do UnitPath",
+          'criar_link_wants "$dir" nura.target.wants' in s
+          and 'criar_link_wants "$dir" multi-user.target.wants' in s)
+    check("wake segue o shell (link em nura-shell.service.wants)",
+          'criar_link_wants "$dir" nura-shell.service.wants '
+          'nura-wake.service' in s)
+    check("target de boot detectado (PID1 --unit / get-default)",
+          "detectar_boot_target" in s and "--unit=" in s
+          and "systemctl get-default" in s)
+    check("nura.target ligado nos .wants do target de boot",
+          '"$BOOT_TARGET.wants" nura.target' in s)
+    check("verificacao confere link e is-enabled, falhando alto",
+          "is-enabled=" in s and "FALTA: link" in s)
+    check("sem /etc no UnitPath a persistencia falha alto",
+          "BOOT_PERSISTE" in s and "habilitacao persistente" in s)
+    # Bluetooth: unidade de pacote fora do UnitPath e copiada.
+    check("bluetooth/bluealsa copiados para onde o boot enxerga",
+          "bluetooth.service bluealsa.service dbus.service" in s
+          and "/usr/lib/systemd/system" in s)
+    check("conferencia de pacotes TV+som inclui bluetoothd",
+          "tem_binario bluetoothd" in s)
+    check("dev nos grupos bluetooth/netdev se existirem (rfkill)",
+          "for g in bluetooth netdev" in s)
+    # Binarios/libs assumidos conferidos na instalacao, com pacote.
+    for trecho in ("conferir_binario bluetoothd bluez",
+                   "conferir_binario parec pulseaudio-utils",
+                   "conferir_binario xset xset",
+                   "conferir_binario ssh-keygen openssh",
+                   "conferir_binario rfkill util-linux",
+                   "conferir_binario iw iw",
+                   "conferir_binario chromium chromium",
+                   "conferir_lib libX11.so.6 libx11",
+                   "conferir_lib libgstreamer-1.0.so.0 gstreamer",
+                   "libgstopenh264.so"):
+        check("verificacao assume: %s" % trecho, trecho in s)
+    check("apk das ferramentas pequenas xset/rfkill/iw",
+          "apk_instala_lista xset util-linux iw" in s)
+    check("ssh confere ssh-keygen, nao so sshd",
+          "tem_binario ssh-keygen" in s)
+    # Funcional (dry-run): cenario CANDW completo.
+    env = dict(os.environ, NURA_INSTALL_FREE_KB="999999999",
+               NURA_INSTALL_UNITPATH="/run/nura/units",
+               NURA_INSTALL_BOOT_TARGET="nura-wifi-test.target")
+    r = subprocess.run(
+        ["/bin/sh", os.path.join(PKG, "install-nura.sh"), "--dry-run"],
+        capture_output=True, text=True, env=env, timeout=30)
+    check("dry-run CANDW sai 0 e mostra o plano real",
+          r.returncode == 0
+          and "target de boot detectado: nura-wifi-test.target" in r.stdout
+          and "nura-wifi-test.target.wants" in r.stdout
+          and "nura.target.wants" in r.stdout
+          and "NAO persistem entre boots" in r.stdout
+          and "bluetooth.service/bluealsa.service" in r.stdout,
+          "rc=%d saida=%r" % (r.returncode, r.stdout[:300]))
+    # Boot target invalido nao vira caminho.
+    env = dict(os.environ, NURA_INSTALL_FREE_KB="999999999",
+               NURA_INSTALL_BOOT_TARGET="../etc/passwd")
+    r = subprocess.run(
+        ["/bin/sh", os.path.join(PKG, "install-nura.sh"), "--dry-run"],
+        capture_output=True, text=True, env=env, timeout=30)
+    check("boot target invalido e descartado",
+          r.returncode == 0 and "../etc/passwd" not in r.stdout)
+
+
 def test_sintaxe_shell():
     print("\n=== sintaxe dos scripts shell alterados ===")
     for nome, caminho in [
@@ -404,6 +483,7 @@ if __name__ == "__main__":
     test_m12_recovery()
     test_m13_vm()
     test_instalador_robustez()
+    test_candw_habilitacao_e_binarios()
     test_sintaxe_shell()
     print("\n%s" % ("TODOS OS TESTES PASSARAM" if not falhas
                     else "FALHAS (%d): %s" % (len(falhas), falhas)))

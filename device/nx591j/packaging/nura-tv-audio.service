@@ -1,21 +1,30 @@
 [Unit]
 Description=NurArm OS TV + som (audio Bluetooth do espelhamento LD36)
 Documentation=file:/usr/share/nura/ld36/README.md
-After=local-fs.target bluetooth.service dbus.service nura-ld36.service
-Wants=bluetooth.service
+After=local-fs.target bluetooth.service bluealsa.service dbus.service nura-ld36.service
+# CANDW 19/12/2026: bluetooth/bluealsa not-found e ninguem puxava o
+# bluealsa. Quem garante as unidades encontraveis (copia para o
+# UnitPath real) e o instalador; aqui so declara a dependencia.
+Wants=bluetooth.service bluealsa.service
 
 [Service]
 Type=simple
 # Root so para preparar runtime/BlueALSA; PulseAudio e parec rodam
 # como dev, o desktop so fala com o socket do rele (peercred).
 Environment=LD36_DESKTOP_USER=dev
+# Diretorio/arquivo do log legiveis por dev desde o boot.
+ExecStartPre=+/bin/sh -c 'install -d -o root -g dev -m 0750 /run/nura && touch /run/nura/tv-audio.log && chown root:dev /run/nura/tv-audio.log && chmod 0640 /run/nura/tv-audio.log'
 ExecStart=/usr/bin/python3 -B /usr/share/nura/ld36/tv_audio_service.py
 Restart=on-failure
 RestartSec=2
 KillSignal=SIGTERM
 TimeoutStopSec=10
-StandardOutput=journal
-StandardError=journal
+# Journal do aparelho nao sobe (socket ausente, CANDW 19/12/2026):
+# log proprio /run/nura/tv-audio.log (nura_log, 0640 grupo dev, teto,
+# carimbo monotonico). Stdout fora do caminho; stderr anexa no
+# mesmo arquivo so para traceback nao se perder.
+StandardOutput=null
+StandardError=append:/run/nura/tv-audio.log
 
 [Install]
 WantedBy=multi-user.target

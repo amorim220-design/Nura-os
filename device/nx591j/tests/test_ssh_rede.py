@@ -154,6 +154,12 @@ with tempfile.TemporaryDirectory() as td:
     s5, _, _ = make_service(os.path.join(td, "sem-chave"), keys=False)
     check("sem chave = blocked sem-chave-autorizada",
           s5.request("start") == "blocked sem-chave-autorizada")
+    # CANDW: status unico -- sem chave e blocked desde o nascimento,
+    # nao idle na coleta e blocked no cartao
+    check("sem chave: status ja e blocked (sem start)",
+          s5.request("status") == "blocked sem-chave-autorizada")
+    check("sem chave: stop diz o mesmo que o status",
+          s5.request("stop") == "blocked sem-chave-autorizada")
 
     # authorized_keys gravavel por outros nao serve
     solto = os.path.join(td, "keys-soltas")

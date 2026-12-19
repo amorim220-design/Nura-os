@@ -16,6 +16,8 @@ RuntimeDirectory=nura/ssh-rede
 RuntimeDirectoryMode=0750
 # '+' = root so para garantir o diretorio de privilege separation
 # do sshd (/run e tmpfs); o servico em si roda como dev.
+# Diretorio/arquivo do log legiveis por dev desde o boot.
+ExecStartPre=+/bin/sh -c 'install -d -o root -g dev -m 0750 /run/nura && touch /run/nura/ssh-rede.log && chown dev:dev /run/nura/ssh-rede.log && chmod 0640 /run/nura/ssh-rede.log'
 ExecStartPre=+/bin/mkdir -p /run/sshd /var/empty
 ExecStart=/usr/bin/python3 -B /usr/share/nura/ssh_rede_service.py
 Restart=on-failure
@@ -24,8 +26,12 @@ KillSignal=SIGTERM
 TimeoutStopSec=10
 ProtectSystem=full
 PrivateTmp=true
-StandardOutput=journal
-StandardError=journal
+# Journal do aparelho nao sobe (socket ausente, CANDW 19/12/2026):
+# log proprio /run/nura/ssh-rede.log (nura_log, 0640 grupo dev, teto,
+# carimbo monotonico). Stdout fora do caminho; stderr anexa no
+# mesmo arquivo so para traceback nao se perder.
+StandardOutput=null
+StandardError=append:/run/nura/ssh-rede.log
 
 [Install]
 WantedBy=multi-user.target

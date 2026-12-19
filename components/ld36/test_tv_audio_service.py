@@ -13,8 +13,8 @@ import tv_audio_service as svc
 falhas = []
 
 
-def check(nome, cond):
-    print(("[ OK ] " if cond else "[FALHA] ") + nome)
+def check(nome, cond, detalhe=""):
+    print(("[ OK ] " if cond else "[FALHA] ") + nome, detalhe)
     if not cond:
         falhas.append(nome)
 
@@ -94,6 +94,75 @@ with tempfile.TemporaryDirectory() as td:
           ask("status") == "blocked sem-receptor")
     check("start sem receptor nao finge live",
           ask("start") == "blocked sem-receptor")
+
+# CANDW: motivo exato -- pacote, daemon ou receptor, nessa ordem
+tudo = lambda name, path=None: "/usr/bin/" + name  # noqa: E731
+nada = lambda name, path=None: None  # noqa: E731
+ativo = lambda unit: "active"  # noqa: E731
+motivo, faltas = svc.blocked_reason(None, which=nada, state_fn=ativo)
+check("sem pacotes e sem receptor = sem-pacote (cadeia)",
+      motivo == "sem-pacote"
+      and any("bluetoothd ausente" in f for f in faltas), repr(faltas))
+motivo, faltas = svc.blocked_reason(cfg, which=nada, state_fn=ativo)
+check("com receptor sem pacotes = sem-pacote", motivo == "sem-pacote")
+sem_bluetoothd = lambda name, path=None: (  # noqa: E731
+    None if name == "bluetoothd" else "/usr/bin/" + name)
+motivo, faltas = svc.blocked_reason(cfg, which=sem_bluetoothd,
+                                    state_fn=ativo)
+check("so bluetoothd ausente = sem-pacote nomeando ele",
+      motivo == "sem-pacote" and faltas == ["bluetoothd ausente (pacote bluez)"],
+      repr(faltas))
+motivo, _ = svc.blocked_reason(
+    cfg, which=tudo,
+    state_fn=lambda u: "not-found" if u == "bluetooth.service" else "active")
+check("bluetooth.service not-found = sem-daemon-bluetooth",
+      motivo == "sem-daemon-bluetooth")
+motivo, _ = svc.blocked_reason(
+    cfg, which=tudo,
+    state_fn=lambda u: "inactive" if u == "bluealsa.service" else "active")
+check("bluealsa fora do ar = sem-daemon-bluealsa",
+      motivo == "sem-daemon-bluealsa")
+motivo, _ = svc.blocked_reason(None, which=tudo, state_fn=ativo)
+check("pacotes+daemons ok sem receptor = sem-receptor",
+      motivo == "sem-receptor")
+motivo, faltas = svc.blocked_reason(cfg, which=tudo, state_fn=ativo)
+check("tudo presente nao bloqueia", motivo is None and faltas == [])
+motivo, _ = svc.blocked_reason(cfg, which=tudo,
+                               state_fn=lambda u: "unknown")
+check("sem systemd (unknown) nao bloqueia o rele", motivo is None)
+
+
+class _R:
+    def __init__(self, rc, stdout=""):
+        self.returncode = rc
+        self.stdout = stdout
+
+
+check("unit_state not-found quando cat falha",
+      svc.unit_state("bluetooth.service",
+                     runner=lambda *a, **k: _R(1),
+                     which=lambda n, path=None: "/usr/bin/systemctl")
+      == "not-found")
+check("unit_state active",
+      svc.unit_state("bluetooth.service",
+                     runner=lambda cmd, **k: _R(0, "active\n"),
+                     which=lambda n, path=None: "/usr/bin/systemctl")
+      == "active")
+check("unit_state sem systemctl = unknown",
+      svc.unit_state("bluetooth.service", which=nada) == "unknown")
+with tempfile.TemporaryDirectory() as td:
+    problems = svc.prepare(Path(td) / "rt", cfg, os.getuid(), os.getgid(),
+                           which=nada)
+    check("prepare nomeia bluetoothd ausente",
+          any("bluetoothd ausente" in p for p in problems), repr(problems))
+
+with tempfile.TemporaryDirectory() as td:
+    import time as _time
+    inicio = _time.monotonic()
+    svc.serve_blocked(Path(td) / "rt", "sem-daemon-bluetooth",
+                      {os.getuid()}, deadline=0.2)
+    check("serve_blocked com deadline retorna p/ reavaliar",
+          _time.monotonic() - inicio < 5)
 
 print("FALHAS:", falhas if falhas else "nenhuma")
 sys.exit(1 if falhas else 0)

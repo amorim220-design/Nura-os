@@ -36,8 +36,10 @@ O Game Hub e um *catalogo honesto* do que existe de fato no aparelho:
 
 Regras de ouro deste modulo (nao negociaveis):
 
-  1. **Nada e instalado, nada e baixado, nada e criado no disco.**
-     As varreduras sao somente-leitura e nunca criam pastas.
+  1. **Nada e instalado, nada e baixado.** As varreduras sao
+     somente-leitura e nunca criam pastas. A unica escrita e o log
+     proprio em /run/nura/gamehub.log (tmpfs, teto simples, padrao
+     do LD36), para o erro nao se perder sem journal.
   2. **Nada e prometido.** Se o aparelho nao tem GPU/OpenGL o hub
      escreve "sem aceleracao 3D (sem GPU/OpenGL)" em vez de fingir que
      jogos 3D funcionam.
@@ -51,6 +53,10 @@ Somente biblioteca padrao do Python + cairo (via nura_theme/nura_ui).
 import ctypes.util
 import glob
 import os
+try:
+    import pwd
+except Exception:                                     # pragma: no cover
+    pwd = None
 import re
 import shlex
 import shutil
@@ -126,7 +132,8 @@ __all__ = ["GameEntry", "GameHub", "scan_games", "scan_emulators",
            "emulator_catalog", "EMULATORS", "ROM_EXTENSIONS",
            "classify_source", "system_status", "SOURCE_LABELS",
            "LIBRARY_FILTERS", "WEB_PORTS", "web_catalog",
-           "web_launch_warning"]
+           "web_launch_warning", "empty_library_lines",
+           "gamehub_log", "DEFAULT_LOG", "LOG_MAX_BYTES"]
 
 
 # --------------------------------------------------------------------
@@ -336,6 +343,98 @@ JS_EVENT_INIT = 0x80
 #: cache do catalogo de emuladores (por PATH) e da busca de OpenGL
 _CATALOG_CACHE = {}
 _GL_CACHE = []
+
+#: log proprio (padrao LD36: /run/nura/ld36.log). CANDW: o Game Hub
+#: nao tinha log nenhum e o erro do Modo jogo se perdia; journal do
+#: boot ja veio vazio no aparelho. Teto simples: passou de
+#: LOG_MAX_BYTES, fica so a metade final. Legivel pelo dev (0640,
+#: grupo dev quando quem escreve e root).
+DEFAULT_LOG = "/run/nura/gamehub.log"
+LOG_MAX_BYTES = 256 * 1024
+
+
+def gamehub_log(line, log_path=None):
+    """Anexa uma linha ao log proprio. Nunca levanta; True se gravou.
+
+    log_path None = env NURA_GAMEHUB_LOG ou DEFAULT_LOG; "" desliga.
+    """
+    if log_path is None:
+        log_path = os.environ.get("NURA_GAMEHUB_LOG", DEFAULT_LOG)
+    if not log_path:
+        return False
+    text = "%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"),
+                         " ".join(str(line).split())[:500])
+    try:
+        directory = os.path.dirname(log_path)
+        if directory:
+            os.makedirs(directory, exist_ok=True)
+        try:
+            if os.path.getsize(log_path) > LOG_MAX_BYTES:
+                with open(log_path, "rb") as fh:
+                    tail = fh.read()[-LOG_MAX_BYTES // 2:]
+                with open(log_path, "wb") as fh:
+                    fh.write(tail.split(b"\n", 1)[-1])
+        except OSError:
+            pass
+        fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND,
+                     0o640)
+        try:
+            os.write(fd, text.encode("utf-8", "replace"))
+        finally:
+            os.close(fd)
+        if pwd is not None:
+            try:
+                os.chown(log_path, -1, pwd.getpwnam("dev").pw_gid)
+            except (KeyError, PermissionError, OSError):
+                pass
+        return True
+    except OSError:
+        return False
+
+
+def empty_library_lines(filter_key="todos", web_count=0):
+    """Estado vazio honesto: titulo + motivo + como instalar.
+
+    CANDW: ZERO jogos .desktop no aparelho (so 7 apps de sistema) e
+    a biblioteca vazia nao explicava nada. O hub nao instala jogo:
+    jogo instalado e .desktop com Categories=Game e Exec que
+    existe; port web e catalogo no filtro proprio, nao instalacao.
+    """
+    como = ("Para aparecer aqui: instale o jogo pelo sistema "
+            "(pacote com .desktop Categories=Game em "
+            "/usr/share/applications ou "
+            "~/.local/share/applications, Exec existente). "
+            "O hub so detecta; nao instala nem baixa nada.")
+    web = ("Sem jogo instalado, o que da para abrir e o catalogo "
+           "do filtro Ports web (%d itens; WebGL 2 com Chromium, "
+           "sem GPU cai para software)." % web_count) if web_count \
+        else ""
+    linhas = {
+        "todos": ("Nenhum jogo instalado",
+                  "Nenhum .desktop com Categories=Game foi "
+                  "encontrado (apps de sistema nao sao jogos).",
+                  como, web),
+        "nativo": ("Nenhum jogo nativo instalado",
+                   "Nenhum jogo Linux instalado se declarou "
+                   "Categories=Game com Exec existente.",
+                   como, web),
+        "port": ("Nenhum port de PC instalado",
+                 "Port so aparece instalado de verdade (engine "
+                 "aberta ou camada de traducao declarada no "
+                 ".desktop); titulo fechado nao vira nativo.",
+                 como, web),
+        "web": ("Nenhum port web no catalogo",
+                "O catalogo de ports web esta vazio nesta build.",
+                como),
+        "emulador": ("Nenhuma ROM/emulador encontrado",
+                     "Nenhuma ROM nas pastas lidas (~/Games, "
+                     "~/ROMs, /mnt) com emulador instalado no "
+                     "PATH. ROM e do dono; o hub nao baixa ROM "
+                     "nem emulador.",
+                     web),
+    }
+    return tuple(l for l in linhas.get(filter_key, linhas["todos"])
+                 if l)
 
 
 # --------------------------------------------------------------------
@@ -1204,6 +1303,8 @@ class GameHub(App):
         self.controllers = []
         self.gfx = graphics_status()
         self.status_msg = ""
+        # log proprio injetavel p/ teste (None = env/padrao LD36)
+        self.log_path = None
         self.fullscreen = False
         self.ui_scale = 1.0
         self.theme_key = "neon"
@@ -1296,6 +1397,23 @@ class GameHub(App):
         self.controllers = scan_controllers()
         self._sync_js_path()
         self._refresh_game_status()
+        instalados = len(self.entries) + len(self.roms)
+        self._log("refresh: %d jogo(s) .desktop, %d ROM(s), "
+                  "%d port(s) web no catalogo, %d emulador(es) "
+                  "instalado(s), %d controle(s); grafico: %s; "
+                  "modo jogo: %s" % (
+                      len(self.entries), len(self.roms),
+                      len(self.web),
+                      len([e for e in self.emu_catalog
+                           if e.get("installed")]),
+                      len(self.controllers),
+                      self.gfx.get("note") or "?",
+                      self.game_status.get("value") or "?"))
+        if not instalados:
+            # CANDW: biblioteca sem jogo instalado precisa dizer o
+            # motivo na tela, nao so mostrar o catalogo web.
+            self.status_msg = empty_library_lines(
+                "todos", web_count=len(self.web))[1]
         return self
 
     def _request_game_mode(self, cmd):
@@ -1328,9 +1446,14 @@ class GameHub(App):
             self.game_mode_per_game.add(key)
             self._refresh_game_status()
             if not self.game_status.get("available"):
+                motivo = (self.game_status.get("reason")
+                          or self.game_status.get("value")
+                          or "sem resposta do servico")
                 self._notify(
                     "Modo jogo marcado para %s, mas o servico "
-                    "nura-game-mode nao responde" % entry.name, "warn")
+                    "nura-game-mode nao responde: %s "
+                    "(log: %s)" % (entry.name, motivo,
+                                   DEFAULT_LOG), "warn")
             elif not self.game_status.get("gpu"):
                 self._notify(
                     "Modo jogo ligado para %s (CPU + prioridade; "
@@ -1408,7 +1531,15 @@ class GameHub(App):
                 pass
         return self._area_cache
 
+    def _log(self, line):
+        return gamehub_log(line, getattr(self, "log_path", None))
+
     def _notify(self, msg, kind="info"):
+        # Erro visivel com motivo: status_msg sempre (rodape do hub),
+        # alem do aviso do shell, e linha no log proprio. Antes, com
+        # shell.notify presente, o motivo sumia do hub e sem log.
+        self.status_msg = msg
+        self._log("%s: %s" % (kind, msg))
         shell = self.shell
         if shell is not None and hasattr(shell, "notify"):
             try:
@@ -1422,7 +1553,6 @@ class GameHub(App):
                     pass
             except Exception:
                 pass
-        self.status_msg = msg
 
     def _fit(self, p, s, max_w, size=None, weight="normal"):
         """Corta o texto para caber em max_w."""
@@ -1448,8 +1578,11 @@ class GameHub(App):
         state, reason, _gpu, _temp = self._request_game_mode("stop")
         self._refresh_game_status()
         if state == "error":
-            self._notify("Modo jogo: restaurar governor falhou; "
-                         "veja o log do servico", "error")
+            self._notify("Modo jogo: restaurar governor falhou: %s "
+                         "(log: %s)" % (
+                             game_mode_reason_text(reason)
+                             if reason else "servico retornou erro",
+                             DEFAULT_LOG), "error")
 
     def _game_exited(self):
         """Callback do shell: um jogo com modo jogo terminou."""
@@ -1472,7 +1605,11 @@ class GameHub(App):
 
     def _launch_entry(self, entry):
         if entry is None or not entry.playable or not entry.launch_cmd:
-            self._notify("Este item nao pode ser iniciado aqui.", "warn")
+            motivo = getattr(entry, "reason", "") or \
+                "sem comando de abertura"
+            nome = getattr(entry, "name", "item")
+            self._notify("%s nao pode ser iniciado aqui: %s"
+                         % (nome, motivo), "warn")
             return
         shell = self.shell
         if shell is None:
@@ -1487,10 +1624,15 @@ class GameHub(App):
             try:
                 ok = shell.launch(cmd)
             except Exception as e:
-                self._notify("Falha ao iniciar: %s" % e, "error")
+                self._notify("Falha ao iniciar %s: %s: %s "
+                             "(log: %s)" % (entry.name,
+                                            type(e).__name__, e,
+                                            DEFAULT_LOG), "error")
                 return False
             if ok is False:
-                self._notify("Falha ao iniciar %s" % entry.name,
+                self._notify("Falha ao iniciar %s: o shell recusou "
+                             "o comando %r (log: %s)"
+                             % (entry.name, cmd, DEFAULT_LOG),
                              "error")
                 return False
             self._notify("Iniciando %s" % entry.name)
@@ -1509,7 +1651,9 @@ class GameHub(App):
                 if state == "blocked":
                     why = game_mode_reason_text(reason)
                 elif state == "error":
-                    why = "erro no governor; veja o log do servico"
+                    why = ("erro no servico de modo jogo: %s"
+                           % (game_mode_reason_text(reason)
+                              if reason else "sem detalhe do servico"))
                 else:
                     why = "servico nura-game-mode indisponivel"
                 self._notify("Modo jogo recusado: %s" % why, "warn")
@@ -1543,14 +1687,24 @@ class GameHub(App):
                         return
             except Exception as e:
                 ok = False
-                self._notify("Falha ao iniciar: %s" % e, "error")
+                self._notify("Falha ao iniciar %s: %s: %s "
+                             "(log: %s)" % (entry.name,
+                                            type(e).__name__, e,
+                                            DEFAULT_LOG), "error")
             if ok is False:
                 # Falha de lancamento restaura na hora.
                 self._game_mode_refs -= 1
                 if self._game_mode_refs <= 0:
                     self._stop_game_mode()
-                self._notify("Falha ao iniciar %s; modo jogo "
-                             "restaurado" % entry.name, "error")
+                if self.status_msg.startswith("Falha ao iniciar"):
+                    self.status_msg += "; modo jogo restaurado"
+                    self._log("error: %s" % self.status_msg)
+                else:
+                    self._notify("Falha ao iniciar %s: o shell "
+                                 "recusou o comando %r; modo jogo "
+                                 "restaurado (log: %s)"
+                                 % (entry.name, cmd, DEFAULT_LOG),
+                                 "error")
                 return
             self._notify(
                 "Iniciando %s com modo jogo (CPU performance + "
@@ -1637,9 +1791,14 @@ class GameHub(App):
 
     def _rescan(self):
         self.refresh()
-        self._notify("Varredura concluida: %d jogo(s), %d port(s) "
-                     "web, %d ROM(s)" %
-                     (len(self.entries), len(self.web), len(self.roms)))
+        msg = ("Varredura concluida: %d jogo(s) instalado(s), "
+               "%d port(s) web no catalogo, %d ROM(s)"
+               % (len(self.entries), len(self.web), len(self.roms)))
+        if not self.entries and not self.roms:
+            msg += (" -- nenhum jogo instalado (sem .desktop "
+                    "Categories=Game); ports web sao catalogo, "
+                    "nao instalacao")
+        self._notify(msg)
 
     def _toggle_ctrl_test(self):
         if not self.controllers:
@@ -2013,30 +2172,24 @@ class GameHub(App):
                        th.dim, "normal", "center")
 
         if not items:
-            # estado vazio honesto, por filtro
-            vazio = {
-                "todos": "Nenhum jogo instalado",
-                "nativo": "Nenhum jogo nativo instalado",
-                "port": "Nenhum port de PC instalado",
-                "web": "Nenhum port web no catalogo",
-                "emulador": "Nenhuma ROM/emulador encontrado",
-            }.get(self.filter, "Nenhum jogo instalado")
+            # estado vazio honesto, por filtro: motivo + como
+            # instalar + catalogo web (empty_library_lines)
+            linhas = empty_library_lines(
+                self.filter, web_count=len(self.web))
             cx = x + w / 2
-            cy = y + min(280, h / 2 + 80)
+            cy = y + min(240, h / 2 + 40)
             p.app_icon("gamepad", cx, cy, 84)
-            p.text(vazio, cx, cy + 74, th.font_title,
+            p.text(linhas[0], cx, cy + 74, th.font_title,
                    th.text, "bold", "center")
-            p.text("o hub apenas detecta o que ja existe no aparelho",
-                   cx, cy + 102, th.font_small, th.dim, "normal",
-                   "center")
-            p.text("(nada e instalado automaticamente; port de PC "
-                   "fechado nao vira nativo)",
-                   cx, cy + 126, th.font_small, th.dim2, "normal",
-                   "center")
+            ly = cy + 104
+            for linha in linhas[1:]:
+                p.text(self._fit(p, linha, w - 80), cx, ly,
+                       th.font_small, th.dim, "normal", "center")
+                ly += 26
             bw2 = 160
-            p.round(cx - bw2 / 2, cy + 146, bw2, 44, th.radius,
+            p.round(cx - bw2 / 2, ly + 8, bw2, 44, th.radius,
                     th.panel_hi, 0.35)
-            p.text("Jogar", cx, cy + 146 + 22 + th.font_small / 3,
+            p.text("Jogar", cx, ly + 8 + 22 + th.font_small / 3,
                    th.font_small, th.dim2, "normal", "center")
             return
 

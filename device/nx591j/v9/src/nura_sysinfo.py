@@ -791,9 +791,18 @@ class SysInfo(object):
         for d in self._power_supply_dirs():
             if (_read_str(os.path.join(d, "type")) or "").lower() != "battery":
                 continue
+            capacity = _read_int(os.path.join(d, "capacity"))
+            # CANDW: /sys/class/power_supply vazio/sem capacity e o
+            # estado velho aparecia como atual. Sem leitura valida
+            # (0-100, bateria presente) cai para o fuel gauge; sem
+            # ele, None = sem leitura, nunca um dict "presente".
+            if capacity is None or not 0 <= capacity <= 100:
+                continue
+            if _read_bool(os.path.join(d, "present")) is False:
+                continue
             return {
                 "name": os.path.basename(d),
-                "capacity": _read_int(os.path.join(d, "capacity")),
+                "capacity": capacity,
                 "status": _read_str(os.path.join(d, "status")),
                 "voltage_now": _read_int(os.path.join(d, "voltage_now")),
                 "current_now": _read_int(os.path.join(d, "current_now")),

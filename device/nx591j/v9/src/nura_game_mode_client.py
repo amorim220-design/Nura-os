@@ -79,7 +79,11 @@ def probe_game_mode(path=GAME_MODE_SOCKET, request=None):
         value = "bloqueado" + temp_txt
         why = game_mode_reason_text(reason)
     elif state == "error":
-        value, why = "erro no governor", "escrita recusada; veja o log"
+        # motivo do servico na tela (ex.: cpufreq ausente), nao so
+        # "veja o log": sem journal no boot, o motivo se perdia.
+        value = "erro no governor"
+        why = (game_mode_reason_text(reason) if reason
+               else "escrita recusada sem detalhe do servico")
     else:
         value = "desligado%s%s" % (
             " - GPU presente" if gpu else " - sem GPU", temp_txt)

@@ -178,7 +178,8 @@ def test_charge():
         else:
             with open(estado, "w") as f:
                 f.write(texto)
-        return mod.session(helper=helper, path=estado, now=agora)
+        return mod.session(helper=helper, path=estado, now=agora,
+                           socket_path=None)
 
     casos = [
         ("desligado fresco", "state=desligado\nupdated=999\n", "tomada"),
@@ -204,9 +205,17 @@ def test_charge():
           s is not None and s["request"] == "desligar", repr(s))
     s = sessao("state=xyz\nupdated=999\n")
     check("desconhecido nao marca active", s["active"] is False, repr(s))
+    # CANDW: estado velho nao aparece como atual
+    s = sessao("state=desligado\nupdated=100\n")
+    check("desligado velho: sem leitura, nao 'Desligado' atual",
+          s["fresh"] is False and "Sem leitura" in s["value"], repr(s))
+    s = sessao("state=desligado\n")
+    check("sem updated: sem leitura",
+          s["fresh"] is False and "Sem leitura" in s["value"], repr(s))
     check("sem helper nao oferece nada",
           mod.session(helper=os.path.join(tmp, "nada"),
-                      path=estado, now=agora) is None)
+                      path=estado, now=agora,
+                      socket_path=None) is None)
 
 
 # ----------------------------------------------------------------------

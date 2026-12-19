@@ -16,11 +16,21 @@ Defesa em profundidade (bug 16/12/2026: tela apagou e nao acordou):
   qualquer outro. Continua nao sendo bloqueio de sessao (sem senha);
 - falha ao escurecer nao consome o idle inteiro (M20): retenta com
   backoff curto; restaurar o brilho tambem retenta com backoff e
-  loga uma vez por sequencia de falhas, sem martelar o helper sudo.
+  loga uma vez por sequencia de falhas, sem martelar o helper sudo;
+- o blank e SO do NurArm (CANDW 19/12/2026): com o wake morto, o
+  DPMS padrao do Xorg apagou a tela e, ao reacender, o Xorg perdeu
+  o toque evdev (sem hotplug) -- desktop sem toque ate reiniciar a
+  sessao. Por isso o DPMS/screensaver do Xorg fica desligado sob
+  controle daqui (xset com XAUTHORITY, reafirmado periodicamente e
+  com retry se a primeira tentativa falhar) e acordar tenta reatar
+  o toque via xinput. Instancia unica (flock): servico systemd e
+  supervisor do desktop nao disputam capa/brilho ao mesmo tempo.
 """
 import ctypes as C
+import fcntl
 import os
 import pwd
+import re
 import select
 import shutil
 import signal
@@ -41,6 +51,19 @@ REOPEN_EVERY = 5.0
 SLEEP_RETRY = 30.0      # falha ao escurecer: retenta em 30 s, nao em 600
 RESTORE_RETRY = 1.0     # falha ao restaurar brilho: no maximo 1 tentativa/s
 HEARTBEAT = Path(os.environ.get('NURA_WAKE_HEARTBEAT', '/tmp/nura-wake.heartbeat'))
+XAUTHORITY_PADRAO = '/run/nura/xauthority'
+DPMS_REAFIRMA = 60.0    # reafirma "sem DPMS do Xorg" a cada minuto
+
+
+def ensure_x_env(environ=None, cookie=XAUTHORITY_PADRAO):
+    """DISPLAY/XAUTHORITY para xset e capa: sem cookie o Xorg
+    autenticado (-auth, sem -ac) recusa e o DPMS padrao volta a
+    mandar no blank (CANDW). Mesmo caminho de nura-shell/LD36."""
+    environ = os.environ if environ is None else environ
+    environ.setdefault('DISPLAY', ':0')
+    if not environ.get('XAUTHORITY') and os.path.exists(cookie):
+        environ['XAUTHORITY'] = cookie
+    return environ
 
 
 def log(msg):
@@ -159,9 +182,16 @@ def drop_privileges():
         os.setgroups([user.pw_gid])
     os.setgid(user.pw_gid)
     os.setuid(user.pw_uid)
+    # Preserva o cookie da sessao: limpar o ambiente sem XAUTHORITY
+    # deixava xset/capa recusados pelo Xorg autenticado (CANDW).
+    xauthority = os.environ.get('XAUTHORITY')
+    display = os.environ.get('DISPLAY', ':0')
     os.environ.clear()
-    os.environ.update(DISPLAY=':0', HOME=user.pw_dir,
+    os.environ.update(DISPLAY=display, HOME=user.pw_dir,
                       PATH='/usr/bin:/usr/sbin:/bin:/sbin')
+    if xauthority:
+        os.environ['XAUTHORITY'] = xauthority
+    ensure_x_env()
 
 
 def xset(*args, runner=None):
@@ -169,10 +199,99 @@ def xset(*args, runner=None):
     runner = runner or subprocess.run
     exe = shutil.which('xset') or '/usr/bin/xset'
     try:
-        return runner([exe, *args], timeout=3).returncode == 0
+        rc = runner([exe, *args], timeout=3).returncode
     except (OSError, subprocess.SubprocessError) as exc:
         log('xset %s falhou: %s' % (' '.join(args), exc))
         return False
+    if rc != 0:
+        # Antes o rc era ignorado: xset recusado (sem XAUTHORITY)
+        # deixava o DPMS padrao ligado sem nenhum sinal (CANDW).
+        log('xset %s retornou %s (DISPLAY/XAUTHORITY?)'
+            % (' '.join(args), rc))
+        return False
+    return True
+
+
+def disable_dpms(runner=None):
+    """Blank so do NurArm: desliga screensaver e DPMS do Xorg.
+
+    Se o Xorg apagar por DPMS, ao reacender ele perde o toque evdev
+    sem hotplug (CANDW) e nao ha wake que reate. Retorna True so se
+    os dois comandos foram aceitos; quem chama retenta periodicamente.
+    """
+    ensure_x_env()
+    ok_s = xset('s', 'off', runner=runner)
+    ok_dpms = xset('-dpms', runner=runner)
+    return ok_s and ok_dpms
+
+
+def xinput_touch_ids(listing):
+    """Ids dos dispositivos de toque na saida de `xinput list`."""
+    ids = []
+    for line in listing.splitlines():
+        low = line.lower()
+        if 'touch' in low or 'synaptics' in low:
+            m = re.search(r'id=(\d+)', line)
+            if m:
+                ids.append(m.group(1))
+    return ids
+
+
+def reenable_touch(runner=None, which=shutil.which):
+    """Reata o toque no X apos acordar (best-effort, nunca levanta).
+
+    Se o Xorg descartou o evdev no blank, o dispositivo nem aparece
+    no xinput e isto nao resolve -- a defesa real e nao deixar o
+    DPMS apagar (disable_dpms). Se ele so ficou desabilitado, o
+    `xinput enable` devolve o toque sem reiniciar a sessao.
+    """
+    runner = runner or subprocess.run
+    exe = which('xinput')
+    if not exe:
+        return 0
+    ensure_x_env()
+    try:
+        listing = runner([exe, 'list'], timeout=3,
+                         capture_output=True, text=True).stdout or ''
+    except (OSError, subprocess.SubprocessError) as exc:
+        log('xinput list falhou: %s' % exc)
+        return 0
+    reatados = 0
+    for dev_id in xinput_touch_ids(listing):
+        try:
+            if runner([exe, 'enable', dev_id],
+                      timeout=3).returncode == 0:
+                reatados += 1
+        except (OSError, subprocess.SubprocessError) as exc:
+            log('xinput enable %s falhou: %s' % (dev_id, exc))
+    if reatados:
+        log('toque reatado via xinput (%d dispositivo(s))' % reatados)
+    return reatados
+
+
+def acquire_single_instance(paths=None):
+    """Flock exclusivo: servico + supervisor nao rodam dois wakes.
+
+    Retorna o arquivo do lock (manter aberto) ou None se outra
+    instancia ja esta viva. Sem diretorio gravavel, segue sem lock
+    (melhor dois wakes que nenhum) e registra.
+    """
+    paths = paths or [os.environ.get('NURA_WAKE_LOCK',
+                                     '/run/nura/nura-wake.lock'),
+                      '/tmp/nura-wake.lock']
+    for path in paths:
+        try:
+            fh = open(path, 'a+')
+        except OSError:
+            continue
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fh
+        except OSError:
+            fh.close()
+            return None
+    log('sem lock de instancia unica gravavel; seguindo mesmo assim')
+    return True
 
 
 class _XSetWindowAttributes(C.Structure):
@@ -423,6 +542,7 @@ class WakeController:
 
 
 def _dpms_on():
+    ensure_x_env()
     try:
         blanked = BLANK.read_text().strip() != '0'
     except OSError:
@@ -431,6 +551,8 @@ def _dpms_on():
         xset('+dpms')
         xset('dpms', 'force', 'on')
         xset('-dpms')
+        # O blank do Xorg pode ter derrubado o toque evdev (CANDW).
+        reenable_touch()
 
 
 def open_cover(factory=None, tries=30, sleep=time.sleep):
@@ -452,16 +574,27 @@ def open_cover(factory=None, tries=30, sleep=time.sleep):
 
 
 def run():
+    ensure_x_env()
+    lock = acquire_single_instance()
+    if lock is None:
+        log('outra instancia do wake ja esta viva; saindo')
+        return
     inputs = open_inputs()
     drop_privileges()
+    ensure_x_env()
     # Sonda pos-drop (M20): sem escrita direta no backlight, o caminho
     # e o helper sudo -- registrar ja na subida, nao so no 1o blank.
     if not os.access(LIGHT, os.W_OK):
         log('sem escrita direta em %s como uid %d; brilho via helper %s '
             '(sudoers) ou grupo video/udev' % (LIGHT, os.getuid(), HELPER))
     cover = open_cover()
-    xset('s', 'off')
-    xset('-dpms')
+    # Blank sob controle NurArm desde a subida; se o xset falhar
+    # (X ainda subindo, cookie), o laco reafirma a cada minuto --
+    # antes era uma tentativa unica com rc ignorado (CANDW).
+    dpms_ok = disable_dpms()
+    if not dpms_ok:
+        log('nao consegui desligar o DPMS do Xorg na subida; '
+            'reafirmando periodicamente')
     ctl = WakeController(
         cover,
         brightness_set=lambda v: set_brightness(v),
@@ -475,6 +608,7 @@ def run():
         signal.signal(sig, lambda s, f, a=action: requests.append(a))
     buffers = {}
     last_reopen = time.monotonic()
+    last_dpms = last_reopen
     print('ready', flush=True)
     try:
         while True:
@@ -520,6 +654,18 @@ def run():
             if now - last_reopen >= REOPEN_EVERY:
                 last_reopen = now
                 inputs = open_inputs(known=inputs)
+            if not ctl.dark and now - last_dpms >= DPMS_REAFIRMA:
+                # Reafirma: algo pode ter religado o DPMS, ou a
+                # tentativa da subida falhou. Com a tela escura pelo
+                # blank NurArm nao mexe (quem acorda e o evento).
+                last_dpms = now
+                if disable_dpms():
+                    if not dpms_ok:
+                        dpms_ok = True
+                        log('DPMS do Xorg desligado (blank so NurArm)')
+                elif dpms_ok:
+                    dpms_ok = False
+                    log('DPMS do Xorg voltou/falhou; retentando')
             try:
                 ctl.tick(now, action)
             except Exception as exc:  # laco nunca morre com a tela escura

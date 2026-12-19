@@ -19,6 +19,15 @@
 #      como dev, so no IP da wlan0 -- habilitar nao abre porta) e
 #      nura-game-mode (toggle Modo jogo; nasce DESLIGADO, trava
 #      termica 55/60 C e bateria no servico)
+#   5b. habilitacao real (CANDW 19/12/2026): quem sobe e o
+#      nura.target versionado; os links .wants sao criados pelo
+#      instalador em TODOS os destinos do UnitPath real (inclusive
+#      nos .wants do target de boot detectado, ex.:
+#      nura-wifi-test.target) e conferidos no fim (link +
+#      is-enabled). Unidade de pacote fora do UnitPath
+#      (bluetooth/bluealsa/dbus) e copiada para onde o boot enxerga.
+#      Se o UnitPath nao inclui /etc, link nao persiste entre boots
+#      e a verificacao falha alto com o remedio (imagem).
 #   6. instala a config Xorg glamor+toque INERTE em
 #      /usr/share/nura/xorg/ + drivers evdev/modesetting listados,
 #      SEM habilitar (glamor nao entra persistente sem validacao
@@ -88,6 +97,17 @@ run() {
         "$@"
     fi
 }
+# Binario assumido existe? bluetoothd mora em /usr/lib/bluetooth
+# no bluez do Alpine e nao aparece num command -v comum (CANDW: era
+# o ausente e a conferencia antiga nem olhava para ele).
+tem_binario() {
+    command -v "$1" >/dev/null 2>&1 && return 0
+    for dir in /usr/sbin /sbin /usr/lib/bluetooth /usr/libexec/bluetooth /usr/lib/chromium; do
+        [ -x "$dir/$1" ] && return 0
+    done
+    return 1
+}
+
 
 # Origem conferida antes de qualquer alteracao (e tambem no dry-run,
 # que so le): instalar de uma arvore incompleta deixaria o aparelho
@@ -104,6 +124,7 @@ for f in v9/src/nura_shell.py v9/src/nura_terminal.py v9/src/nura_recovery.py \
          packaging/nura-charge-control packaging/nura-power-sudoers \
          packaging/nura-power-broker.service packaging/nura-power-broker.initd \
          packaging/nura-shell.service packaging/nura-wake.service \
+         packaging/nura.target \
          packaging/nura-boot-splash.py packaging/nura-boot-splash.service \
          packaging/nura-boot-splash.initd \
          packaging/nura-ld36.service packaging/nura-ld36.initd \
@@ -114,6 +135,7 @@ for f in v9/src/nura_shell.py v9/src/nura_terminal.py v9/src/nura_recovery.py \
          packaging/game_mode_service.py \
          packaging/nura-game-mode.service packaging/nura-game-mode.initd \
          packaging/nura-shell.initd packaging/nura-xauth.py packaging/nura-xorg \
+         v9/src/nura_log.py \
          packaging/nura-xorg-glamor.conf; do
     if [ ! -f "$SRC/$f" ]; then
         say "ERRO: origem incompleta: falta $SRC/$f"
@@ -164,6 +186,28 @@ conferir_espaco() {
 }
 conferir_espaco
 
+# apk de lista: um nome errado/ausente no repo nao pode derrubar a
+# transacao inteira (CANDW/CI: lista TV+som com subpacote -systemd
+# inexistente num repo = bluetoothd nunca instalava). Tenta a lista;
+# se falhar, instala um a um e diz qual ficou de fora. Retorna 0 so
+# se todos entraram; quem chama decide aviso vs falha alta final.
+apk_instala_lista() {
+    if apk add --no-cache "$@"; then
+        return 0
+    fi
+    say "AVISO: apk da lista falhou ($*); tentando um a um"
+    _apk_falhas=""
+    for _pkg in "$@"; do
+        apk add --no-cache "$_pkg" || _apk_falhas="$_apk_falhas $_pkg"
+    done
+    if [ -n "$_apk_falhas" ]; then
+        say "AVISO: pacotes que nao instalaram:$_apk_falhas"
+        return 1
+    fi
+    return 0
+}
+
+
 # UnitPath real do systemd (achado no Nubia em 17/12/2026): a build
 # do aparelho tem UnitPath apenas /run/nura/units, entao unidade
 # copiada para /etc/systemd/system nunca e encontrada ("Unit
@@ -174,6 +218,10 @@ conferir_espaco
 # a leitura (teste, como NURA_INSTALL_FREE_KB).
 UNIT_DESTINOS="/etc/systemd/system"
 UNIT_PRIMARIO="/etc/systemd/system"
+# /etc no UnitPath = link .wants em /etc persiste e e enxergado.
+# Sem isso (CANDW: UnitPath so /run/nura/units) link em /etc e
+# invisivel e link em /run morre no reboot: falha alto no fim.
+UNITPATH_TEM_ETC=1
 SYSTEMD_PRESENTE=0
 [ -d /run/systemd/system ] && SYSTEMD_PRESENTE=1
 detectar_unitpath() {
@@ -184,6 +232,10 @@ detectar_unitpath() {
     fi
     [ -n "$bruto" ] || return 0
     SYSTEMD_PRESENTE=1
+    UNITPATH_TEM_ETC=0
+    for dir in $bruto; do
+        [ "$dir" = "/etc/systemd/system" ] && UNITPATH_TEM_ETC=1
+    done
     for dir in $bruto; do
         case "$dir" in
             /*) ;;
@@ -194,6 +246,15 @@ detectar_unitpath() {
             /etc/systemd/system|/run/systemd/system|\
             /usr/local/lib/systemd/system|/usr/lib/systemd/system|\
             /lib/systemd/system)
+                continue ;;
+            # Diretorios internos do systemd padrao (control/transient/
+            # generator/attached): nao sao destino de instalacao.
+            # Sem isto, num systemd comum o "customizado" detectado
+            # era /etc/systemd/system.control.
+            /etc/systemd/system.control|/run/systemd/system.control|\
+            /run/systemd/transient|/run/systemd/generator|\
+            /run/systemd/generator.early|/run/systemd/generator.late|\
+            /etc/systemd/system.attached|/run/systemd/system.attached)
                 continue ;;
         esac
         # Primeiro caminho nao padrao: e onde esta build enxerga
@@ -208,6 +269,53 @@ detectar_unitpath() {
 }
 detectar_unitpath
 
+# Target de boot real (CANDW: PID1 --unit=nura-wifi-test.target;
+# multi-user.target nunca alcancado, .wants dele nao valem nada).
+# NURA_INSTALL_BOOT_TARGET sobrescreve a leitura (teste).
+BOOT_TARGET=""
+detectar_boot_target() {
+    BOOT_TARGET="${NURA_INSTALL_BOOT_TARGET:-}"
+    # PATH minimo (dry-run de teste) nao pode matar o instalador:
+    # so le o cmdline se as ferramentas existirem.
+    if [ -z "$BOOT_TARGET" ] && [ -r /proc/1/cmdline ] && \
+       command -v tr >/dev/null 2>&1 && command -v sed >/dev/null 2>&1 && \
+       command -v head >/dev/null 2>&1; then
+        BOOT_TARGET=$(tr '\0' '\n' < /proc/1/cmdline 2>/dev/null | \
+            sed -n 's/^--unit=//p' | head -n 1)
+    fi
+    if [ -z "$BOOT_TARGET" ] && [ "$SYSTEMD_PRESENTE" = "1" ] && \
+       command -v systemctl >/dev/null 2>&1; then
+        BOOT_TARGET=$(systemctl get-default 2>/dev/null || true)
+    fi
+    # So nome de unidade simples vira caminho .wants (sem / nem ..).
+    case "$BOOT_TARGET" in
+        *.target)
+            case "$BOOT_TARGET" in
+                *[!a-zA-Z0-9@_.-]*|*..*) BOOT_TARGET="" ;;
+            esac
+            ;;
+        *) BOOT_TARGET="" ;;
+    esac
+    if [ -n "$BOOT_TARGET" ]; then
+        say "target de boot detectado: $BOOT_TARGET"
+    fi
+}
+detectar_boot_target
+# Persistencia da habilitacao: primario em /run (tmpfs) sem /etc no
+# UnitPath = nenhum link criado aqui sobrevive ao reboot. O
+# instalador faz o que da (links em todos os destinos) e a
+# verificacao final falha alto: corrigir e da imagem (UnitPath com
+# /etc/systemd/system ou nura.target no que popula /run/nura/units).
+BOOT_PERSISTE=1
+case "$UNIT_PRIMARIO" in
+    /run/*)
+        if [ "$UNITPATH_TEM_ETC" != "1" ]; then
+            BOOT_PERSISTE=0
+            say "AVISO: UnitPath sem /etc/systemd/system e primario em $UNIT_PRIMARIO (tmpfs): links .wants NAO persistem entre boots; a verificacao final vai falhar alto ate a imagem corrigir o UnitPath ou popular $UNIT_PRIMARIO com nura.target + links"
+        fi
+        ;;
+esac
+
 # M10: dry-run nao exige root e nao escreve nada (nem o log).
 if [ "$DRY" = "1" ]; then
     say "=== dry-run: plano de instalacao ==="
@@ -215,7 +323,10 @@ if [ "$DRY" = "1" ]; then
     run apk add --no-cache xf86-input-evdev xf86-video-modesetting
     say "(dry-run) TV + som: apk add --no-cache pulseaudio pulseaudio-utils bluez bluez-systemd bluez-alsa bluez-alsa-systemd bluez-alsa-utils alsa-utils alsa-utils-systemd alsa-plugins-pulse (falha = aviso, video segue)"
     say "(dry-run) voz Jarvis: apk add --no-cache alsa-utils espeak-ng (falha = aviso; whisper/piper e modelos sao opcionais do dono; sem PCM fisico a voz segue indisponivel)"
-    say "(dry-run) SSH rede local: apk add --no-cache openssh se nao houver sshd/sshd.pam (falha = aviso, toggle mostra bloqueado)"
+    say "(dry-run) SSH rede local: apk add --no-cache openssh se nao houver sshd/sshd.pam/ssh-keygen (falha = aviso, toggle mostra bloqueado)"
+    say "(dry-run) ferramentas assumidas: apk add --no-cache xset util-linux iw se ausentes (rfkill mora no util-linux) (xset = blank sob controle NurArm; rfkill/iw = cartoes Wi-Fi/Bluetooth)"
+    say "(dry-run) captura/navegador assumidos: apk add --no-cache chromium libx11 libxext alsa-lib gstreamer gst-plugins-base gst-plugins-bad so do que faltar (ja presentes na imagem = apk pulado)"
+    say "(dry-run) verificacao final confere binarios/libs assumidos (bluetoothd bluetoothctl bluealsad pulseaudio parec xset ssh-keygen rfkill iw chromium libX11 libXext GStreamer/openh264) e falha alto listando o que falta, com o pacote"
     run mkdir -p "$DEST" "$CONF" "$STATE/backup"
     say "(dry-run) backup da instalacao anterior em $STATE/backup (se houver)"
     run cp -r "$SRC/v9/src" "$DEST/"
@@ -237,6 +348,17 @@ if [ "$DRY" = "1" ]; then
         fi
         say "(dry-run) systemd: nura-ssh-rede.service em $UNIT_DESTINOS e HABILITADO (toggle SSH rede local; sshd DESLIGADO ate o toggle, como dev, so wlan0:2222)"
         say "(dry-run) systemd: nura-game-mode.service em $UNIT_DESTINOS e HABILITADO (toggle Modo jogo; DESLIGADO ate o toggle, trava termica 55/60 C)"
+        say "(dry-run) systemd: nura.target (quem sobe, versionado) em $UNIT_DESTINOS; links .wants criados em cada destino: habilitados em nura.target.wants + multi-user.target.wants, nura-wake em nura-shell.service.wants (wake segue o shell)"
+        case "$BOOT_TARGET" in
+            ''|multi-user.target|nura.target)
+                say "(dry-run) systemd: target de boot ${BOOT_TARGET:-padrao}; nura.target ligado em multi-user.target.wants" ;;
+            *)
+                say "(dry-run) systemd: target de boot $BOOT_TARGET (nao e multi-user): nura.target ligado em $BOOT_TARGET.wants em cada destino, senao nada sobe" ;;
+        esac
+        if [ "$BOOT_PERSISTE" != "1" ]; then
+            say "(dry-run) AVISO: habilitacao NAO persiste entre boots neste UnitPath (ver aviso acima); instalacao real falha alto na verificacao"
+        fi
+        say "(dry-run) systemd: bluetooth.service/bluealsa.service/dbus copiados dos diretorios padrao para $UNIT_DESTINOS se o systemd nao os encontrar (not-found fora do UnitPath), depois habilitados"
     else
         say "(dry-run) OpenRC: nura-shell em /etc/init.d (NAO habilitado); nura-ld36 e nura-tv-audio no runlevel default se a fonte estiver presente"
         say "(dry-run) OpenRC: nura-ssh-rede no runlevel default (sshd DESLIGADO ate o toggle)"
@@ -256,6 +378,10 @@ if [ "$DRY" = "1" ]; then
     run install -o root -g root -m 0644 "$SRC/packaging/power_broker.py" "$DEST/power_broker.py"
     run install -o root -g root -m 0644 "$SRC/packaging/ssh_rede_service.py" "$DEST/ssh_rede_service.py"
     run install -o root -g root -m 0644 "$SRC/packaging/game_mode_service.py" "$DEST/game_mode_service.py"
+    run install -o root -g root -m 0644 "$SRC/v9/src/nura_log.py" "$DEST/nura_log.py"
+    say "(dry-run) log proprio por servico: nura_log.py tambem em $DEST/ld36/ (journal do aparelho nao sobe; /run/nura/<servico>.log 0640 grupo dev)"
+    say "(dry-run) docs apontadas pelas unidades (MODO-JOGO/SSH-REDE-LOCAL/BROKER-ENERGIA/API-NURA) copiadas da raiz do repo para $DEST/docs/"
+    say "(dry-run) avatar/wallpaper decodificados do .b64 na instalacao (runtime nao decodifica a cada boot)"
     say "(dry-run) voz Jarvis: apk add --no-cache alsa-utils espeak-ng (falha = aviso; whisper/piper e modelos sao opcionais do dono; sem PCM fisico a voz segue indisponivel)"
     say "(dry-run) SSH rede local: estado em $STATE/ssh-rede (0700 dev, chave de host propria); ~/.ssh/authorized_keys NUNCA criado nem sobrescrito"
     run install -o root -g root -m 0755 "$SRC/packaging/nura-power" /usr/bin/nura-power
@@ -330,9 +456,12 @@ fi
 # Falha (offline) nao derruba o desktop nem o video: aviso alto e o
 # cartao mostra som indisponivel.
 TV_AUDIO_PKG_OK=1
-if command -v pulseaudio >/dev/null 2>&1 && command -v bluealsad >/dev/null 2>&1 && command -v parec >/dev/null 2>&1; then
-    say "pacotes TV + som ja presentes; apk pulado"
-elif apk add --no-cache pulseaudio pulseaudio-utils bluez bluez-systemd bluez-alsa bluez-alsa-systemd bluez-alsa-utils alsa-utils alsa-utils-systemd alsa-plugins-pulse; then
+# CANDW: bluetoothd ausente com pulseaudio/bluealsad/parec presentes
+# pulava o apk e o Bluetooth nunca existia. Conferencia completa.
+if tem_binario pulseaudio && tem_binario bluealsad && tem_binario parec && \
+   tem_binario bluetoothd && tem_binario bluetoothctl; then
+    say "pacotes TV + som ja presentes (incl. bluetoothd); apk pulado"
+elif apk_instala_lista pulseaudio pulseaudio-utils bluez bluez-systemd bluez-alsa bluez-alsa-systemd bluez-alsa-utils alsa-utils alsa-utils-systemd alsa-plugins-pulse; then
     say "pacotes TV + som instalados: pulseaudio pulseaudio-utils bluez bluez-alsa alsa-utils"
 else
     TV_AUDIO_PKG_OK=0
@@ -357,13 +486,55 @@ fi
 # Nubia, sshd.pam). Falha (offline) nao derruba nada: o toggle
 # mostra bloqueado/sem-sshd ate o pacote existir.
 SSH_REDE_PKG_OK=1
-if [ -x /usr/sbin/sshd ] || [ -x /usr/sbin/sshd.pam ]; then
-    say "sshd ja presente; apk pulado (SSH rede local)"
+# ssh-keygen tambem: sem ele o servico nao gera a chave de host e o
+# toggle morre no uso, nao na instalacao (item instalador).
+if { [ -x /usr/sbin/sshd ] || [ -x /usr/sbin/sshd.pam ]; } && \
+   tem_binario ssh-keygen; then
+    say "sshd + ssh-keygen ja presentes; apk pulado (SSH rede local)"
 elif apk add --no-cache openssh; then
     say "pacote instalado: openssh (SSH rede local)"
 else
     SSH_REDE_PKG_OK=0
     say "AVISO: nao consegui instalar openssh (offline ou repo); toggle SSH rede local fica bloqueado ate o sshd existir"
+fi
+
+# Ferramentas pequenas assumidas pelo codigo: xset (blank sob
+# controle NurArm, sem ele o DPMS padrao mata o toque -- CANDW),
+# rfkill/iw (cartoes Wi-Fi/Bluetooth do Control Center).
+FERRAMENTAS_PKG_OK=1
+if tem_binario xset && tem_binario rfkill && tem_binario iw; then
+    say "xset + rfkill + iw ja presentes; apk pulado"
+elif apk_instala_lista xset util-linux iw; then
+    say "pacotes instalados: xset util-linux (rfkill) iw"
+else
+    FERRAMENTAS_PKG_OK=0
+    say "AVISO: nao consegui instalar xset/rfkill/iw (offline ou repo); a verificacao final vai falhar alto listando o que falta"
+fi
+
+# Captura LD36 + navegador assumidos: chromium (Game Hub/ports
+# web), libX11/libXext (captura X11), alsa-lib e GStreamer com
+# openh264enc (encode do espelhamento). Na imagem do aparelho ja
+# existem e o apk e pulado; em ambiente limpo (Alpine descartavel
+# do CI) instala o que falta. Offline/sem pacote: aviso alto e a
+# verificacao final falha listando cada falta (item 10 CANDW) --
+# ausencia vira erro de instalacao, nao surpresa no uso.
+CAPTURA_PKGS=""
+tem_binario chromium || CAPTURA_PKGS="$CAPTURA_PKGS chromium"
+[ -e /usr/lib/libX11.so.6 ] || CAPTURA_PKGS="$CAPTURA_PKGS libx11"
+[ -e /usr/lib/libXext.so.6 ] || CAPTURA_PKGS="$CAPTURA_PKGS libxext"
+[ -e /usr/lib/libasound.so.2 ] || CAPTURA_PKGS="$CAPTURA_PKGS alsa-lib"
+[ -e /usr/lib/libgstreamer-1.0.so.0 ] || CAPTURA_PKGS="$CAPTURA_PKGS gstreamer"
+[ -e /usr/lib/libgstapp-1.0.so.0 ] || CAPTURA_PKGS="$CAPTURA_PKGS gst-plugins-base"
+if [ ! -e /usr/lib/gstreamer-1.0/libgstopenh264.so ] && \
+   [ ! -e /usr/libexec/gstreamer-1.0/libgstopenh264.so ]; then
+    CAPTURA_PKGS="$CAPTURA_PKGS gst-plugins-bad"
+fi
+if [ -z "$CAPTURA_PKGS" ]; then
+    say "captura/navegador ja presentes (chromium, libX11, GStreamer/openh264); apk pulado"
+elif apk_instala_lista $CAPTURA_PKGS; then
+    say "pacotes de captura/navegador instalados:$CAPTURA_PKGS"
+else
+    say "AVISO: nao consegui instalar captura/navegador ($CAPTURA_PKGS); a verificacao final vai falhar alto listando o que falta"
 fi
 
 say "=== 3/5  copiando o codigo ==="
@@ -390,6 +561,14 @@ for g in video input audio; do
     getent group "$g" >/dev/null 2>&1 || addgroup -S "$g" 2>/dev/null || true
     addgroup dev "$g" 2>/dev/null || true
 done
+# CANDW: rfkill sem permissao para dev. Grupos do sistema (bluetooth
+# do bluez, netdev do /dev/rfkill) so se ja existirem -- criar grupo
+# vazio nao concede dispositivo nenhum.
+for g in bluetooth netdev; do
+    if getent group "$g" >/dev/null 2>&1; then
+        addgroup dev "$g" 2>/dev/null || true
+    fi
+done
 # M10: backup do que sera sobrescrito, antes de sobrescrever.
 if [ -d "$DEST/src" ]; then
     BACKUP="$STATE/backup/pre-install-$(date +%Y%m%d%H%M%S)"
@@ -405,6 +584,7 @@ if [ -d "$DEST/src" ]; then
              /usr/bin/nura-brightness \
              /etc/systemd/system/nura-shell.service \
              /etc/systemd/system/nura-wake.service \
+             /etc/systemd/system/nura.target \
              /etc/systemd/system/nura-ld36.service /etc/init.d/nura-ld36 \
              /etc/systemd/system/nura-tv-audio.service /etc/init.d/nura-tv-audio \
              /etc/systemd/system/nura-ssh-rede.service /etc/init.d/nura-ssh-rede \
@@ -426,7 +606,7 @@ if [ -d "$DEST/src" ]; then
     # entram no backup, em subpasta para nao colidir com as de /etc.
     if [ "$UNIT_PRIMARIO" != "/etc/systemd/system" ]; then
         mkdir -p "$BACKUP/unitpath-custom"
-        for unidade in nura-shell.service nura-wake.service nura-boot-splash.service \
+        for unidade in nura-shell.service nura-wake.service nura-boot-splash.service nura.target \
                        nura-ld36.service nura-tv-audio.service nura-ssh-rede.service nura-game-mode.service nura-power-broker.service; do
             if [ -f "$UNIT_PRIMARIO/$unidade" ]; then
                 cp -a "$UNIT_PRIMARIO/$unidade" \
@@ -465,6 +645,38 @@ rm -f "$DEST/assets/wallpaper/neon-reference.png" \
       "$DEST/assets/wallpaper/neon-reference.png.b64"
 [ -d "$SRC/assets" ] && cp -r "$SRC/assets" "$DEST/"
 [ -d "$SRC/docs" ] && cp -r "$SRC/docs" "$DEST/"
+# Documentation=file:/usr/share/nura/docs/... das unidades aponta
+# para docs da RAIZ do repo (MODO-JOGO, SSH-REDE-LOCAL,
+# BROKER-ENERGIA); device/docs so tem API-NURA/TESTE-MANUAL.
+# Sem a raiz (instalacao so da subarvore device), avisa e segue.
+DOCS_RAIZ=0
+if [ -d "$SRC/../../docs" ]; then
+    mkdir -p "$DEST/docs"
+    cp "$SRC/../../docs/"*.md "$DEST/docs/" 2>/dev/null || true
+    DOCS_RAIZ=1
+    say "docs da raiz copiadas para $DEST/docs/ (Documentation= das unidades)"
+else
+    say "AVISO: docs da raiz nao encontradas em $SRC/../../docs; Documentation= de algumas unidades apontara para arquivo ausente"
+fi
+# Avatar/wallpaper: decodifica o .b64 ja na instalacao; o shell
+# prefere o .png e so cai no .b64 se a decodificacao falhar aqui.
+python3 -c '
+import base64, os, sys
+for rel in ("assets/avatar/muse-avatar.png",
+            "assets/wallpaper/nurarm-wallpaper.png"):
+    png = os.path.join(sys.argv[1], rel)
+    if not os.path.isfile(png) and os.path.isfile(png + ".b64"):
+        try:
+            with open(png + ".b64", "rb") as fh:
+                raw = base64.b64decode(fh.read())
+            with open(png, "wb") as fh:
+                fh.write(raw)
+            os.chmod(png, 0o644)
+            print("[install-nura] decodificado: " + png)
+        except Exception as exc:
+            print("[install-nura] AVISO: nao decodifiquei %s (%s); "
+                  "shell usa o .b64 em runtime" % (png, exc))
+' "$DEST"
 mkdir -p "$DEST/assets/splash"
 cp "$SRC/assets/splash/"*.png "$DEST/assets/splash/" 2>/dev/null || true
 chown -R root:root "$DEST"
@@ -485,7 +697,7 @@ if [ "$SYSTEMD_PRESENTE" = "1" ]; then
             continue
         fi
         for unidade in nura-shell.service nura-wake.service nura-boot-splash.service \
-                       nura-power-broker.service; do
+                       nura-power-broker.service nura.target; do
             if ! install -o root -g root -m 0644 \
                     "$SRC/packaging/$unidade" "$dir/$unidade"; then
                 ENABLE_FALHOU=1
@@ -521,6 +733,56 @@ if [ "$SYSTEMD_PRESENTE" = "1" ]; then
     # script e pulou nura-update, su/PAM e sudoers): registra, segue
     # todas as etapas e reporta no fim com exit != 0.
     systemctl daemon-reload || say "AVISO: systemctl daemon-reload falhou; tentando enable mesmo assim"
+    # Unidades de pacote fora do UnitPath (CANDW: bluetooth/bluealsa
+    # not-found com pacote instalado, porque o UnitPath so tinha
+    # /run/nura/units e as unidades do apk vivem em /usr/lib/...).
+    # Copia para todos os destinos onde o boot enxerga; dbus junto
+    # porque bluetooth.service o exige. Nao achou em lugar nenhum =
+    # pacote sem unidade systemd: falha alto na verificacao.
+    COPIOU_UNIDADE_PACOTE=0
+    for unidade in bluetooth.service bluealsa.service dbus.service dbus.socket; do
+        if systemctl cat "$unidade" >/dev/null 2>&1; then
+            continue
+        fi
+        origem_unidade=""
+        for dir_padrao in /usr/lib/systemd/system /lib/systemd/system \
+                          /usr/local/lib/systemd/system; do
+            if [ -f "$dir_padrao/$unidade" ]; then
+                origem_unidade="$dir_padrao/$unidade"
+                break
+            fi
+        done
+        if [ -z "$origem_unidade" ]; then
+            case "$unidade" in
+                bluetooth.service|bluealsa.service)
+                    ENABLE_FALHOU=1
+                    say "AVISO: $unidade nao encontrada (nem no UnitPath nem nos diretorios padrao); pacote sem unidade systemd? TV + som fica sem daemon" ;;
+            esac
+            continue
+        fi
+        for dir in $UNIT_DESTINOS; do
+            if install -o root -g root -m 0644 "$origem_unidade" "$dir/$unidade"; then
+                COPIOU_UNIDADE_PACOTE=1
+            else
+                ENABLE_FALHOU=1
+                say "AVISO: nao consegui copiar $unidade para $dir; o resto continua"
+            fi
+        done
+        say "systemd: $unidade copiada de $origem_unidade para $UNIT_DESTINOS (fora do UnitPath era not-found)"
+    done
+    if [ "$COPIOU_UNIDADE_PACOTE" = "1" ]; then
+        systemctl daemon-reload || say "AVISO: daemon-reload apos copiar unidades de pacote falhou"
+    fi
+    for unidade in bluetooth.service bluealsa.service; do
+        if systemctl cat "$unidade" >/dev/null 2>&1; then
+            if systemctl enable "$unidade" >/dev/null 2>&1; then
+                say "systemd: $unidade habilitada"
+            else
+                ENABLE_FALHOU=1
+                say "AVISO: nao consegui habilitar $unidade; TV + som pode ficar sem daemon"
+            fi
+        fi
+    done
     # O desktop NAO e habilitado aqui (passo a parte), mas o servico
     # do espelhamento sim: sem ele o botao nasce morto a cada boot,
     # que era exatamente o problema. Habilitar nao inicia a sessao;
@@ -542,13 +804,6 @@ if [ "$SYSTEMD_PRESENTE" = "1" ]; then
             ENABLE_FALHOU=1
             say "AVISO: nao consegui habilitar nura-tv-audio.service; o resto continua"
         fi
-        # Bluetooth/BlueALSA do sistema, se as unidades existirem.
-        for unidade in bluetooth.service bluealsa.service; do
-            if systemctl cat "$unidade" >/dev/null 2>&1; then
-                systemctl enable "$unidade" >/dev/null 2>&1 || \
-                    say "AVISO: nao consegui habilitar $unidade (TV + som pode ficar indisponivel)"
-            fi
-        done
     else
         say "systemd: desktop NAO habilitado; nura-ld36/nura-tv-audio NAO instalados (fonte ausente)"
     fi
@@ -570,6 +825,40 @@ if [ "$SYSTEMD_PRESENTE" = "1" ]; then
         ENABLE_FALHOU=1
         say "AVISO: nao consegui habilitar nura-game-mode.service; o resto continua"
     fi
+    # Links .wants criados pelo instalador, em cada destino do
+    # UnitPath real (CANDW: `systemctl enable` com UnitPath so em
+    # /run criava enabled-runtime que morria no reboot, e link em
+    # /etc fora do UnitPath era invisivel; boot em target proprio
+    # nem alcancava multi-user). Quem sobe e o nura.target
+    # versionado; o wake segue o shell. Desktop continua NAO
+    # habilitado aqui (passo separado).
+    HABILITADAS="nura-ssh-rede.service nura-game-mode.service"
+    if [ "$LD36_OK" = "1" ]; then
+        HABILITADAS="nura-ld36.service nura-tv-audio.service $HABILITADAS"
+    fi
+    criar_link_wants() {
+        # $1 destino, $2 diretorio .wants, $3 unidade
+        if mkdir -p "$1/$2" && ln -sf "../$3" "$1/$2/$3"; then
+            return 0
+        fi
+        ENABLE_FALHOU=1
+        say "AVISO: nao consegui criar link $1/$2/$3; o resto continua"
+        return 1
+    }
+    for dir in $UNIT_DESTINOS; do
+        for unidade in $HABILITADAS; do
+            criar_link_wants "$dir" nura.target.wants "$unidade" || true
+            criar_link_wants "$dir" multi-user.target.wants "$unidade" || true
+        done
+        criar_link_wants "$dir" multi-user.target.wants nura.target || true
+        criar_link_wants "$dir" nura-shell.service.wants nura-wake.service || true
+        case "$BOOT_TARGET" in
+            ''|multi-user.target|nura.target) ;;
+            *) criar_link_wants "$dir" "$BOOT_TARGET.wants" nura.target || true ;;
+        esac
+    done
+    say "systemd: links .wants criados em $UNIT_DESTINOS (nura.target.wants + multi-user.target.wants; nura-wake em nura-shell.service.wants${BOOT_TARGET:+; nura.target em $BOOT_TARGET.wants})"
+    systemctl daemon-reload || say "AVISO: daemon-reload apos links .wants falhou"
 else
     install -o root -g root -m 0755 "$SRC/packaging/nura-shell.initd" /etc/init.d/nura-shell
     install -o root -g root -m 0755 "$SRC/packaging/nura-boot-splash.initd" /etc/init.d/nura-boot-splash
@@ -629,6 +918,13 @@ fi
 install -o root -g root -m 0644 "$SRC/packaging/power_broker.py" "$DEST/power_broker.py"
 install -o root -g root -m 0644 "$SRC/packaging/ssh_rede_service.py" "$DEST/ssh_rede_service.py"
 install -o root -g root -m 0644 "$SRC/packaging/game_mode_service.py" "$DEST/game_mode_service.py"
+# Log proprio (nura_log): ao lado de cada servico que o importa --
+# $DEST (game-mode/ssh-rede), $DEST/ld36 (ld36/tv-audio) e
+# $DEST/src (shell/assistente, via cp -r de v9/src).
+install -o root -g root -m 0644 "$SRC/v9/src/nura_log.py" "$DEST/nura_log.py"
+if [ "$LD36_OK" = "1" ]; then
+    install -o root -g root -m 0644 "$SRC/v9/src/nura_log.py" "$DEST/ld36/nura_log.py"
+fi
 if [ -s /home/dev/.ssh/authorized_keys ]; then
     say "SSH rede local: ~/.ssh/authorized_keys do dev presente (preservado)"
 else
@@ -677,6 +973,7 @@ for f in "$DEST/src/nura_shell.py" "$DEST/src/nura_terminal.py" \
          /usr/bin/nura-brightness /usr/bin/nura-update /usr/bin/nura-verify-update \
          /usr/bin/nura-power /usr/bin/nura-charge-control \
          "$DEST/power_broker.py" "$DEST/ssh_rede_service.py" "$DEST/game_mode_service.py" \
+         "$DEST/nura_log.py" "$DEST/src/nura_log.py" \
          "$DEST/nura-xauth.py" /usr/bin/nura-xorg \
          "$DEST/xorg/nura-xorg-glamor.conf"; do
     if [ ! -e "$f" ]; then
@@ -685,9 +982,18 @@ for f in "$DEST/src/nura_shell.py" "$DEST/src/nura_terminal.py" \
     fi
 done
 if [ "$LD36_OK" = "1" ]; then
-    for f in "$DEST/ld36/ld36_service.py" "$DEST/ld36/tv_audio_service.py" "$DEST/ld36/audio_reconnect.py" "$DEST/ld36/trial_ep0.py" "$DEST/ld36/auth.py" "$DEST/ld36/receiver_auth.py" "$CONF/tv-audio.conf.exemplo"; do
+    for f in "$DEST/ld36/ld36_service.py" "$DEST/ld36/tv_audio_service.py" "$DEST/ld36/audio_reconnect.py" "$DEST/ld36/trial_ep0.py" "$DEST/ld36/auth.py" "$DEST/ld36/receiver_auth.py" "$DEST/ld36/nura_log.py" "$CONF/tv-audio.conf.exemplo"; do
         if [ ! -e "$f" ]; then
             say "FALTA: $f"
+            FALHAS=1
+        fi
+    done
+fi
+if [ "$DOCS_RAIZ" = "1" ]; then
+    for f in "$DEST/docs/API-NURA.md" "$DEST/docs/MODO-JOGO.md" \
+             "$DEST/docs/SSH-REDE-LOCAL.md" "$DEST/docs/BROKER-ENERGIA.md"; do
+        if [ ! -e "$f" ]; then
+            say "FALTA: $f (Documentation= de unidade aponta para ca)"
             FALHAS=1
         fi
     done
@@ -709,7 +1015,7 @@ done
 if [ "$SYSTEMD_PRESENTE" = "1" ]; then
     for dir in $UNIT_DESTINOS; do
         for unidade in nura-shell.service nura-wake.service nura-boot-splash.service \
-                       nura-power-broker.service; do
+                       nura-power-broker.service nura.target; do
             if [ ! -e "$dir/$unidade" ]; then
                 say "FALTA: $dir/$unidade"
                 FALHAS=1
@@ -737,6 +1043,93 @@ if [ "$ENABLE_FALHOU" = "1" ]; then
     say "FALTA: habilitar nura-ld36/nura-tv-audio/nura-ssh-rede/nura-game-mode (destinos: $UNIT_DESTINOS; tente: systemctl daemon-reload && systemctl enable nura-ld36.service nura-tv-audio.service nura-ssh-rede.service nura-game-mode.service)"
     FALHAS=1
 fi
+# Habilitacao real conferida, nao presumida (CANDW: link em /etc
+# fora do UnitPath e enabled-runtime em /run pareciam habilitado e
+# nada subia). Link tem que existir em cada destino e o systemd
+# tem que responder enabled/enabled-runtime para quem sobe.
+if [ "$SYSTEMD_PRESENTE" = "1" ]; then
+    HABILITADAS="nura-ssh-rede.service nura-game-mode.service"
+    if [ "$LD36_OK" = "1" ]; then
+        HABILITADAS="nura-ld36.service nura-tv-audio.service $HABILITADAS"
+    fi
+    for dir in $UNIT_DESTINOS; do
+        for unidade in $HABILITADAS; do
+            for wants in nura.target.wants multi-user.target.wants; do
+                if [ ! -L "$dir/$wants/$unidade" ]; then
+                    say "FALTA: link $dir/$wants/$unidade"
+                    FALHAS=1
+                fi
+            done
+        done
+        if [ ! -L "$dir/nura-shell.service.wants/nura-wake.service" ]; then
+            say "FALTA: link $dir/nura-shell.service.wants/nura-wake.service (wake segue o shell)"
+            FALHAS=1
+        fi
+        case "$BOOT_TARGET" in
+            ''|multi-user.target|nura.target) ;;
+            *)
+                if [ ! -L "$dir/$BOOT_TARGET.wants/nura.target" ]; then
+                    say "FALTA: link $dir/$BOOT_TARGET.wants/nura.target (boot nao alcanca multi-user)"
+                    FALHAS=1
+                fi
+                ;;
+        esac
+    done
+    if command -v systemctl >/dev/null 2>&1; then
+        for unidade in $HABILITADAS bluetooth.service bluealsa.service; do
+            estado=$(systemctl is-enabled "$unidade" 2>/dev/null || true)
+            case "$estado" in
+                enabled|enabled-runtime) ;;
+                *)
+                    say "FALTA: $unidade is-enabled=${estado:-not-found} (esperado enabled; destinos: $UNIT_DESTINOS)"
+                    FALHAS=1
+                    ;;
+            esac
+        done
+    fi
+    if [ "$BOOT_PERSISTE" != "1" ]; then
+        say "FALTA: habilitacao persistente: UnitPath sem /etc/systemd/system e primario $UNIT_PRIMARIO em tmpfs; os links acima morrem no reboot. Remedio na imagem: UnitPath incluindo /etc/systemd/system, ou popular $UNIT_PRIMARIO com nura.target + links .wants, ou boot direto em nura.target"
+        FALHAS=1
+    fi
+fi
+# Binarios/libs que o codigo assume, conferidos na instalacao e nao
+# no uso (CANDW: bluetoothd/parec/xset ausentes so apareciam no
+# cartao/blank). Falha alto listando cada um com o pacote Alpine;
+# Chromium/GStreamer sao da imagem (apk deles nao cabe no overlay),
+# mas ausencia aqui e erro de instalacao, nao surpresa no desktop.
+conferir_binario() {
+    if ! tem_binario "$1"; then
+        say "FALTA binario: $1 (pacote Alpine: $2)"
+        FALHAS=1
+    fi
+}
+conferir_lib() {
+    for dir in /usr/lib /lib /usr/local/lib; do
+        [ -e "$dir/$1" ] && return 0
+    done
+    say "FALTA biblioteca: $1 (pacote Alpine: $2)"
+    FALHAS=1
+}
+conferir_binario bluetoothd bluez
+conferir_binario bluetoothctl bluez
+conferir_binario bluealsad bluez-alsa
+conferir_binario pulseaudio pulseaudio
+conferir_binario parec pulseaudio-utils
+conferir_binario xset xset
+conferir_binario ssh-keygen openssh
+conferir_binario rfkill util-linux
+conferir_binario iw iw
+conferir_binario chromium chromium
+conferir_lib libX11.so.6 libx11
+conferir_lib libXext.so.6 libxext
+conferir_lib libasound.so.2 alsa-lib
+conferir_lib libgstreamer-1.0.so.0 gstreamer
+conferir_lib libgstapp-1.0.so.0 gst-plugins-base
+if [ ! -e /usr/lib/gstreamer-1.0/libgstopenh264.so ] && \
+   [ ! -e /usr/libexec/gstreamer-1.0/libgstopenh264.so ]; then
+    say "FALTA plugin GStreamer: openh264enc (libgstopenh264.so; captura LD36 nao encoda sem ele)"
+    FALHAS=1
+fi
 if [ "$FALHAS" != "0" ]; then
     say "ERRO: instalacao incompleta (itens acima); o restante foi instalado e verificado"
     exit 1
@@ -762,6 +1155,7 @@ say "glamor+toque NAO habilitado: config inerte em $DEST/xorg/nura-xorg-glamor.c
 say "TV + som: servico nura-tv-audio habilitado; som so com receptor em $CONF/tv-audio.conf e pacotes instalados"
 say "SSH rede local: servico nura-ssh-rede habilitado; sshd DESLIGADO ate o toggle no Control Center (dev, so IP da wlan0, porta 2222, so chave)"
 say "Modo jogo: servico nura-game-mode habilitado; DESLIGADO ate o toggle no Control Center (trava termica 55/60 C, bateria 30%)"
+say "quem sobe no boot: nura.target (links .wants conferidos em $UNIT_DESTINOS${BOOT_TARGET:+, boot em $BOOT_TARGET}); nura-wake segue o nura-shell"
 if [ "$SSH_REDE_PKG_OK" != "1" ]; then
     say "AVISO: sshd ausente; instale openssh antes de usar o toggle SSH rede local"
 fi
@@ -770,6 +1164,9 @@ if [ "$VOZ_PKG_OK" != "1" ]; then
 fi
 if [ "$TV_AUDIO_PKG_OK" != "1" ]; then
     say "AVISO: pacotes TV + som ausentes; instale pulseaudio pulseaudio-utils bluez bluez-alsa alsa-utils antes de testar o som"
+fi
+if [ "$FERRAMENTAS_PKG_OK" != "1" ]; then
+    say "AVISO: xset/rfkill/iw ausentes; instale xset util-linux iw (sem xset o blank nao fica sob controle NurArm)"
 fi
 say "sessao de teste explicita (com rollback a mao): nura-xorg :0 -config $DEST/xorg/nura-xorg-glamor.conf"
 if [ "$GLAMOR_DRIVER_OK" != "1" ]; then
