@@ -424,7 +424,7 @@ def test_candw_habilitacao_e_binarios():
                    "conferir_binario parec pulseaudio-utils",
                    "conferir_binario xset xset",
                    "conferir_binario ssh-keygen openssh",
-                   "conferir_binario rfkill rfkill",
+                   "conferir_binario rfkill util-linux",
                    "conferir_binario iw iw",
                    "conferir_binario chromium chromium",
                    "conferir_lib libX11.so.6 libx11",
@@ -432,7 +432,7 @@ def test_candw_habilitacao_e_binarios():
                    "libgstopenh264.so"):
         check("verificacao assume: %s" % trecho, trecho in s)
     check("apk das ferramentas pequenas xset/rfkill/iw",
-          "apk add --no-cache xset rfkill iw" in s)
+          "apk_instala_lista xset util-linux iw" in s)
     check("ssh confere ssh-keygen, nao so sshd",
           "tem_binario ssh-keygen" in s)
     # Funcional (dry-run): cenario CANDW completo.

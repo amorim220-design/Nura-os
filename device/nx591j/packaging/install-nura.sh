@@ -324,7 +324,7 @@ if [ "$DRY" = "1" ]; then
     say "(dry-run) TV + som: apk add --no-cache pulseaudio pulseaudio-utils bluez bluez-systemd bluez-alsa bluez-alsa-systemd bluez-alsa-utils alsa-utils alsa-utils-systemd alsa-plugins-pulse (falha = aviso, video segue)"
     say "(dry-run) voz Jarvis: apk add --no-cache alsa-utils espeak-ng (falha = aviso; whisper/piper e modelos sao opcionais do dono; sem PCM fisico a voz segue indisponivel)"
     say "(dry-run) SSH rede local: apk add --no-cache openssh se nao houver sshd/sshd.pam/ssh-keygen (falha = aviso, toggle mostra bloqueado)"
-    say "(dry-run) ferramentas assumidas: apk add --no-cache xset rfkill iw se ausentes (xset = blank sob controle NurArm; rfkill/iw = cartoes Wi-Fi/Bluetooth)"
+    say "(dry-run) ferramentas assumidas: apk add --no-cache xset util-linux iw se ausentes (rfkill mora no util-linux) (xset = blank sob controle NurArm; rfkill/iw = cartoes Wi-Fi/Bluetooth)"
     say "(dry-run) captura/navegador assumidos: apk add --no-cache chromium libx11 libxext alsa-lib gstreamer gst-plugins-base gst-plugins-bad so do que faltar (ja presentes na imagem = apk pulado)"
     say "(dry-run) verificacao final confere binarios/libs assumidos (bluetoothd bluetoothctl bluealsad pulseaudio parec xset ssh-keygen rfkill iw chromium libX11 libXext GStreamer/openh264) e falha alto listando o que falta, com o pacote"
     run mkdir -p "$DEST" "$CONF" "$STATE/backup"
@@ -504,8 +504,8 @@ fi
 FERRAMENTAS_PKG_OK=1
 if tem_binario xset && tem_binario rfkill && tem_binario iw; then
     say "xset + rfkill + iw ja presentes; apk pulado"
-elif apk_instala_lista xset rfkill iw; then
-    say "pacotes instalados: xset rfkill iw"
+elif apk_instala_lista xset util-linux iw; then
+    say "pacotes instalados: xset util-linux (rfkill) iw"
 else
     FERRAMENTAS_PKG_OK=0
     say "AVISO: nao consegui instalar xset/rfkill/iw (offline ou repo); a verificacao final vai falhar alto listando o que falta"
@@ -1117,7 +1117,7 @@ conferir_binario pulseaudio pulseaudio
 conferir_binario parec pulseaudio-utils
 conferir_binario xset xset
 conferir_binario ssh-keygen openssh
-conferir_binario rfkill rfkill
+conferir_binario rfkill util-linux
 conferir_binario iw iw
 conferir_binario chromium chromium
 conferir_lib libX11.so.6 libx11
@@ -1166,7 +1166,7 @@ if [ "$TV_AUDIO_PKG_OK" != "1" ]; then
     say "AVISO: pacotes TV + som ausentes; instale pulseaudio pulseaudio-utils bluez bluez-alsa alsa-utils antes de testar o som"
 fi
 if [ "$FERRAMENTAS_PKG_OK" != "1" ]; then
-    say "AVISO: xset/rfkill/iw ausentes; instale xset rfkill iw (sem xset o blank nao fica sob controle NurArm)"
+    say "AVISO: xset/rfkill/iw ausentes; instale xset util-linux iw (sem xset o blank nao fica sob controle NurArm)"
 fi
 say "sessao de teste explicita (com rollback a mao): nura-xorg :0 -config $DEST/xorg/nura-xorg-glamor.conf"
 if [ "$GLAMOR_DRIVER_OK" != "1" ]; then
