@@ -73,14 +73,44 @@ ligada (candidata própria, bateria cheia e OK separado), WebGL 2
 tem caminho via Freedreno/GLES. WebGPU continua fora neste
 aparelho; é item para aparelho futuro com Vulkan aberto. O
 toggle Modo jogo vale igual para port web (CPU + prioridade,
-travas térmicas/bateria do serviço). Abrir usa o Chromium do
-sistema no perfil padrão (saves e permissão da pasta do jogo
-persistem), sem `--no-sandbox`. As flags de GPU/WebGL do
-Chromium (`--enable-gpu-rasterization`, `--ignore-gpu-blocklist`;
-no desktop, também a retirada do `--disable-gpu`) ficam atrás da
-chave `NURA_CHROMIUM_GPU=on`, desligada por padrão: sem a chave o
-comando é o de sempre. A chave não liga a GPU — só prepara o
-caminho para a sessão de validação com a GPU ligada no DT.
+travas térmicas/bateria do serviço; fechar a janela restaura).
+
+### Janela de jogo (como o port abre)
+
+Port web não tem `launch_cmd` e não abre como comando solto no
+perfil padrão. O hub pede `shell.open_web_game(url, title)` ao
+desktop, que reaproveita a janela Chromium embutida
+(`ChromiumEmbedApp` parametrizada com `url`/`app`/`maximized`):
+
+- **Janela NurArm maximizada**, com `--app=<url>` (sem abas nem
+  barra de endereço) e os controles do shell (fechar, minimizar,
+  restaurar). Não é `--start-fullscreen` do Chromium, que
+  brigaria com a adoção/posicionamento X11 do desktop.
+- **Sem dedup**: cada port abre janela, processo e perfil
+  próprios e coexiste com o navegador comum e com outro jogo. A
+  adoção da janela X é pelo `_NET_WM_PID` do processo lançado
+  (`Clients.find`), não só pela classe — é o PID que separa as
+  janelas Chromium simultâneas.
+- **Perfil descartável** por janela (tmpfs, apagado ao fechar,
+  cache de disco/mídia com teto de 32/16 MiB): sem processo
+  singleton reutilizando flags velhas e sem estado de GPU
+  gravado de sessão anterior. Em troca, **saves, login e
+  permissão da pasta do jogo não persistem** ao fechar — a
+  confirmação de abertura avisa isso antes. Como o `HOME` é o
+  próprio perfil, o cache de shaders da Mesa também nasce/morre
+  com ele (recompila ao reabrir); a poda de cache do overlay
+  (`nura-cache-limpeza`, teto de 64 MiB) segue valendo para o
+  perfil padrão legado e para o cache Mesa do `HOME` do dev.
+- **Mesmas flags do navegador embutido**: escala, ambiente
+  mínimo, sandbox quando há evidência (helper/userns; senão
+  `--no-sandbox` avisado no log) e, atrás da chave
+  `NURA_CHROMIUM_GPU=on` (desligada por padrão), o backend
+  ANGLE/GLES `--use-gl=angle --use-angle=gles-egl` +
+  `--enable-gpu-rasterization --ignore-gpu-blocklist`, sem
+  Vulkan/SwiftShader (Adreno 510 sem Vulkan aberto). Sem a
+  chave, `--disable-gpu` como no navegador. A chave não liga a
+  GPU — só prepara o caminho para a sessão de validação com a
+  GPU ligada no DT.
 
 ## Botão "Modo jogo" por jogo
 
@@ -94,7 +124,8 @@ desligado. Ao jogar com ele ligado:
    nice/ionice do shell). Sem privilégio, o nice negativo é
    recusado pelo kernel e o jogo abre mesmo assim — degrada,
    nunca pede sudo, nunca falha por prioridade.
-3. Ao sair do jogo (callback `on_exit` do shell), o hub pede
+3. Ao sair do jogo (callback `on_exit` do shell; no port web,
+   fechar a janela de jogo), o hub pede
    `stop` e o serviço restaura os governors. Falha de
    lançamento restaura na hora. Se o modo já estava ligado pelo
    Control Center, o hub não desliga na saída.

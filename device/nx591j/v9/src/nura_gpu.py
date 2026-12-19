@@ -32,12 +32,22 @@ __all__ = ["dt_gpu_enabled", "render_node_present", "gpu_present",
 
 CHROMIUM_GPU_ENV = "NURA_CHROMIUM_GPU"
 
-# Flags da sessao com GPU (Etapa B): sem --disable-gpu, rasterizacao
-# na GPU e sem a blocklist barrar o Freedreno antes da prova. O
-# desktop (v9/desktop/desktop.py) repete esta tupla literalmente
-# porque os testes dele extraem as funcoes por AST; test_low_desktop
-# trava a paridade entre as duas copias.
-CHROMIUM_GPU_FLAGS = ("--enable-gpu-rasterization",
+# Flags da sessao com GPU (Etapa B): sem --disable-gpu, ANGLE sobre
+# GLES via EGL (caminho natural do Freedreno/Adreno 510, que entrega
+# GLES 3.1; sem isto o Chromium tenta GL desktop/Vulkan e pode cair
+# para SwiftShader ou desligar o WebGL -- canvas preto com DOM vivo,
+# investigacao de 19/12/2026), rasterizacao na GPU e sem a blocklist
+# barrar o Freedreno antes da prova. Nada de Vulkan aqui: a Adreno
+# 510 nao tem Vulkan aberto e ANGLE-Vulkan cairia em CPU. O desktop
+# (v9/desktop/desktop.py) repete esta tupla literalmente porque os
+# testes dele extraem as funcoes por AST; test_low_desktop trava a
+# paridade entre as duas copias. Port web abre na janela de jogo
+# desse mesmo desktop (open_web_game/ChromiumEmbedApp), entao
+# navegador e jogo usam o mesmo backend; o Game Hub nao monta
+# comando nem flags (entrada web sem launch_cmd).
+CHROMIUM_GPU_FLAGS = ("--use-gl=angle",
+                      "--use-angle=gles-egl",
+                      "--enable-gpu-rasterization",
                       "--ignore-gpu-blocklist")
 
 

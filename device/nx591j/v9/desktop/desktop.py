@@ -232,6 +232,11 @@ class Clients:
         so e aceita com allow_unowned=True, que o chamador limita a
         janela curta pos-lancamento -- fora dela, outro cliente local
         com WM_CLASS=chromium nao e focado/ocultado por nos.
+
+        Com navegador e jogo abertos ao mesmo tempo (cada um com
+        perfil/processo proprio), e o PID -- nao a classe -- que
+        separa as janelas: a de --app=<url> pode ter instancia
+        WM_CLASS derivada do host, mas a classe segue chromium.
         """
         candidates = []
         for wid in ids:
@@ -1153,11 +1158,16 @@ def _chromium_scale(environ):
 
 # Etapa A GPU: flags de GPU/WebGL atras de NURA_CHROMIUM_GPU=on
 # (desligado por padrao; sem a chave os args sao os de sempre, com
-# --disable-gpu). A tupla repete nura_gpu.CHROMIUM_GPU_FLAGS porque
-# os testes extraem estas funcoes por AST; test_low_desktop trava a
-# paridade. Ligar a chave nao liga a GPU (isso e DT/candidata, Etapa
-# B/C com OK separado) -- so prepara o caminho p/ validar WebGL 2.
-_CHROMIUM_GPU_FLAGS = ("--enable-gpu-rasterization",
+# --disable-gpu). ANGLE sobre GLES via EGL e o caminho do Freedreno
+# (Adreno 510, GLES 3.1); sem backend explicito o Chromium pode cair
+# para GL desktop/Vulkan/SwiftShader e o WebGL fica preto. A tupla
+# repete nura_gpu.CHROMIUM_GPU_FLAGS porque os testes extraem estas
+# funcoes por AST; test_low_desktop trava a paridade. Ligar a chave
+# nao liga a GPU (isso e DT/candidata, Etapa B/C com OK separado)
+# -- so prepara o caminho p/ validar WebGL 2.
+_CHROMIUM_GPU_FLAGS = ("--use-gl=angle",
+                       "--use-angle=gles-egl",
+                       "--enable-gpu-rasterization",
                        "--ignore-gpu-blocklist")
 
 
@@ -1167,10 +1177,30 @@ def _chromium_gpu(environ):
     return valor in ("on", "1", "true", "yes")
 
 
-def _chromium_args(profile, rect, sandbox, scale=1.5, gpu=False):
+def _chromium_url(url):
+    """URL http/https limpa ou ValueError (nada de flag/file:)."""
+    url = str(url or "").strip()
+    if not url.lower().startswith(("http://", "https://")) \
+            or any(c.isspace() or ord(c) < 32 for c in url):
+        raise ValueError("URL de janela Chromium invalida: %r" % url)
+    return url
+
+
+def _chromium_args(profile, rect, sandbox, scale=1.5, gpu=False,
+                   url="https://www.google.com/", app=False):
+    """Argv do Chromium embutido (navegador ou janela de jogo).
+
+    ``app=True`` vira ``--app=<url>``: sem abas nem barra de
+    endereco, a moldura/fechar/minimizar sao da janela NurArm que
+    adota o processo. O resto e identico nos dois usos -- perfil
+    descartavel proprio (sem singleton reutilizando processo com
+    flags velhas, sem estado de GPU gravado de sessao anterior),
+    tetos de cache, escala e flags ANGLE/GLES atras da chave GPU.
+    """
     cx, cy, cw, ch = rect
     if not (isinstance(scale, (int, float)) and 1.0 <= scale <= 2.0):
         scale = 1.5
+    url = _chromium_url(url)
     args = ["/usr/bin/chromium"]
     if not sandbox:
         args.append("--no-sandbox")
@@ -1185,6 +1215,10 @@ def _chromium_args(profile, rect, sandbox, scale=1.5, gpu=False):
         # B1: perfil descartavel em tmpfs/RAM nao pode crescer sem
         # quota; uma janela so nao precisa de varios renderers.
         # Validar no aparelho (abas/popups) antes de apertar mais.
+        # Como HOME e o proprio perfil (_chromium_env), o cache de
+        # shaders da Mesa tambem nasce/morre com ele: nao entra na
+        # poda do overlay (nura-cache-limpeza) e recompila ao
+        # reabrir -- preco consciente de nao herdar estado de GPU.
         "--disk-cache-size=33554432",      # 32 MiB
         "--media-cache-size=16777216",     # 16 MiB
         "--renderer-process-limit=1",
@@ -1192,7 +1226,7 @@ def _chromium_args(profile, rect, sandbox, scale=1.5, gpu=False):
         "--user-data-dir=" + profile,
         f"--window-position={cx},{cy}",
         f"--window-size={int(cw / scale)},{int(ch / scale)}",
-        "https://www.google.com/",
+        "--app=" + url if app else url,
     ]
     return args
 
@@ -1275,11 +1309,26 @@ def main():
     backend = X11Backend(bar_h=bar_h)
 
     kb_bin = _matchbox_bin()
+    # Wrapper nice/ionice do Modo jogo (mesmo do shell.launch): o
+    # exec em cadeia preserva o PID, entao Clients.find continua
+    # adotando pelo _NET_WM_PID do processo lancado.
+    priority_argv = getattr(nura_shell, "_priority_argv", None)
 
     closing = []
     closing_profiles = []   # (proc, perfil) aguardando o processo morrer
 
     class ChromiumEmbedApp(nura_window.App):
+        """Chromium adotado numa janela NurArm.
+
+        Padrao: navegador comum (Google, janela normal). Jogo web
+        (open_web_game) reaproveita a mesma classe com
+        url=<port>, app=True (--app, sem abas/barra),
+        maximized=True e titulo/icone do jogo -- cada janela com
+        perfil descartavel e processo proprios, sem dedup com o
+        navegador nem com outro jogo. on_exit (Modo jogo) e
+        chamado uma unica vez ao fechar; priority pede o wrapper
+        nice/ionice do shell, degradando sem privilegio.
+        """
         title = "Chromium"
         icon = "globe"
         width = 1600
@@ -1288,6 +1337,22 @@ def main():
         min_height = 480
         resizable = True
         has_x11_kb = True
+
+        def __init__(self, shell=None, url="https://www.google.com/",
+                     title=None, icon=None, app=False,
+                     maximized=False, on_exit=None, priority=False):
+            super().__init__(shell=shell)
+            self.url = _chromium_url(url)
+            if title:
+                self.title = str(title)
+            if icon:
+                self.icon = str(icon)
+            self.app_mode = bool(app)
+            self.start_maximized = bool(maximized)
+            self._on_exit = on_exit
+            self.priority = bool(priority)
+            self.proc = None
+            self._closed = False
 
         def on_open(self):
             self.before = backend.clients.children()
@@ -1309,11 +1374,27 @@ def main():
             self.opened = time.monotonic()
             self._launched_at = self.opened   # janela de adocao (B2)
             self._stderr_tail = None
+            self._closed = False
             if self.window:
                 self.window.x = 160
                 self.window.y = 60
                 self.window.w = 1600
                 self.window.h = 880
+                if getattr(self, "start_maximized", False):
+                    # Maximiza pela janela NurArm (controles do
+                    # shell continuam: fechar/minimizar/restaurar),
+                    # nao por --start-fullscreen do Chromium, que
+                    # brigaria com o place() da adocao X11. O
+                    # retangulo salvo p/ restaurar e o padrao acima.
+                    toggle = getattr(self.window, "toggle_maximize",
+                                     None)
+                    if callable(toggle):
+                        toggle()
+                    else:
+                        self.window.x, self.window.y = 0, 0
+                        self.window.w = DESK_W
+                        self.window.h = DESK_H - bar_h
+                        self.window.maximized = True
             self._profile = _chromium_profile(os.environ)
             env = _chromium_env(os.environ, self._profile)
             self._env = env
@@ -1327,12 +1408,25 @@ def main():
                   " validar no aparelho ou NURA_CHROMIUM_SANDBOX=on)",
                   flush=True)
             rect = self.window.content_rect() if self.window else (160, 110, 1600, 830)
+            argv = _chromium_args(
+                self._profile, rect, sandbox,
+                scale=_chromium_scale(os.environ), gpu=gpu,
+                url=getattr(self, "url", "https://www.google.com/"),
+                app=getattr(self, "app_mode", False))
+            if getattr(self, "priority", False):
+                # Modo jogo: mesmo wrapper do shell.launch. Sem
+                # wrapper (shell antigo), abre sem prioridade em
+                # vez de falhar -- prioridade degrada, nunca barra.
+                try:
+                    wrapper = priority_argv
+                except NameError:   # classe extraida em teste
+                    wrapper = None
+                if callable(wrapper):
+                    argv = wrapper(argv)
             # B5: stdin fechado, stdout descartado e stderr drenado
             # com cauda limitada (nada herdado sem teto).
             self.proc = subprocess.Popen(
-                _chromium_args(self._profile, rect, sandbox,
-                               scale=_chromium_scale(os.environ),
-                               gpu=gpu),
+                argv,
                 env=env, start_new_session=True,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
@@ -1531,7 +1625,9 @@ def main():
                 self._last_find = now + (0.10 if waiting else 1.5)
             if not self.wid:
                 if now - self.opened > 15:
-                    self.shell.notify("Janela Chromium não identificada", "warn")
+                    self.shell.notify(
+                        "Janela %s não identificada"
+                        % getattr(self, "title", "Chromium"), "warn")
                     self.shell.close_window(self.window)
                     return True
                 return False
@@ -1591,9 +1687,14 @@ def main():
         def draw(self, p):
             x, y, w, h = self.window.content_rect()
             p.rect(x, y, w, h, p.theme.bg, 1.0)
-            p.text("Chromium 159 carregando...", x + w / 2, y + h / 2, 24, p.theme.dim, "bold", align="center")
+            p.text("%s carregando..." % getattr(self, "title", "Chromium"),
+                   x + w / 2, y + h / 2, 24, p.theme.dim, "bold",
+                   align="center")
 
         def on_close(self):
+            if getattr(self, "_closed", False):
+                return
+            self._closed = True
             tail = getattr(self, "_stderr_tail", None)
             if tail is not None and tail.tail():
                 print("NURA Chromium stderr (cauda):", tail.tail(),
@@ -1613,6 +1714,12 @@ def main():
                     closing_profiles.append((self.proc, perfil))
                 self._profile = None
             backend.repaint = True
+            # Modo jogo: avisa a saida uma unica vez (fechar a
+            # janela ou o processo morrer e o on_tick fechar).
+            on_exit = getattr(self, "_on_exit", None)
+            self._on_exit = None
+            if callable(on_exit):
+                on_exit()
 
     BaseShell = nura_shell.NuraShell
 
@@ -1670,6 +1777,30 @@ def main():
             if key == "chromium":
                 return ChromiumEmbedApp(shell=self)
             return super().make_app(key)
+
+        def open_web_game(self, url, title=None, on_exit=None,
+                          priority=False):
+            """Janela de jogo web (Game Hub): --app maximizada.
+
+            Sem dedup de proposito: passa a instancia (nao a chave
+            "chromium"), entao cada port abre janela/processo/
+            perfil descartavel proprios e coexiste com o navegador
+            comum e com outro jogo; Clients.find adota pelo PID de
+            cada processo. Devolve a janela, ou None se o Chromium
+            nem subiu (a janela morta e fechada aqui, sem disparar
+            on_exit -- quem chamou trata a falha de lancamento).
+            """
+            app = ChromiumEmbedApp(
+                shell=self, url=url, title=title or "Jogo web",
+                icon="gamepad", app=True, maximized=True,
+                on_exit=on_exit, priority=priority)
+            win = self.open_app(app)
+            if win is None or getattr(app, "proc", None) is None:
+                app._on_exit = None
+                if win is not None:
+                    self.close_window(win)
+                return None
+            return win
 
         def close_window(self, win):
             super().close_window(win)

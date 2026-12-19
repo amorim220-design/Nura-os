@@ -1211,19 +1211,24 @@ def _status_lines(status):
     return line1, line2
 
 
-def web_catalog(browser=None, path=None, environ=None):
+def web_catalog(browser=None, path=None):
     """Entradas do catalogo de ports web, com estado honesto.
 
     Jogavel aqui so o que e WebGL 2, tem URL publica limpa e tem
     navegador instalado. WebGPU aparece marcado como fora do Nubia
     (sem Vulkan aberto na Adreno 510) e nunca jogavel neste
     aparelho; sem URL limpa, a entrada explica o motivo em vez de
-    linkar pagina que serve dados do jogo comercial. Abrir usa o
-    perfil padrao do Chromium (saves e arquivos da copia do dono
-    persistem entre visitas), sem --no-sandbox e sem baixar nada
-    pelo hub -- quem baixa e a pagina do port, se o dono abrir.
-    Flags de GPU/WebGL so com NURA_CHROMIUM_GPU=on (nura_gpu,
-    desligado por padrao): sem a chave o comando e o de sempre.
+    linkar pagina que serve dados do jogo comercial.
+
+    Port web NAO tem launch_cmd: quem abre e a janela de jogo do
+    desktop (shell.open_web_game -- ChromiumEmbedApp --app
+    maximizada, perfil descartavel proprio, flags ANGLE/GLES atras
+    de NURA_CHROMIUM_GPU=on), nao um comando solto no perfil
+    padrao. Sem singleton reutilizando processo/flags velhas e
+    sem estado de GPU gravado; em troca, saves/login/permissao da
+    pasta do jogo nao persistem ao fechar (a confirmacao avisa).
+    Nada e baixado pelo hub -- quem baixa e a pagina do port, se
+    o dono abrir.
     """
     if browser is None:
         found = _which_many(WEB_BROWSERS, path=path)
@@ -1248,18 +1253,12 @@ def web_catalog(browser=None, path=None, environ=None):
             reason = "Chromium nao encontrado no PATH"
         else:
             reason = ""
-        launch_cmd = None
-        if playable:
-            flags = ""
-            if nura_gpu is not None and nura_gpu.chromium_gpu_enabled(
-                    environ if environ is not None else os.environ):
-                flags = " " + " ".join(nura_gpu.CHROMIUM_GPU_FLAGS)
-            launch_cmd = "%s --no-first-run%s %s" % (browser, flags,
-                                                      url)
         out.append(GameEntry(
             name=port["name"],
             path="web:" + port["name"],
-            launch_cmd=launch_cmd,
+            # Sem launch_cmd de proposito (ver docstring): a
+            # abertura e shell.open_web_game(url), nao shell.launch.
+            launch_cmd=None,
             kind="web",
             icon="gamepad",
             size=port.get("note", "-"),
@@ -1614,7 +1613,15 @@ class GameHub(App):
         return "priority" in names and "on_exit" in names
 
     def _launch_entry(self, entry):
-        if entry is None or not entry.playable or not entry.launch_cmd:
+        # Port web abre pela janela de jogo do desktop
+        # (shell.open_web_game, sem launch_cmd); o resto, pelo
+        # comando do catalogo (shell.launch).
+        is_web = entry is not None and (
+            getattr(entry, "source", "") == "web"
+            or getattr(entry, "kind", "") == "web")
+        if entry is None or not entry.playable \
+                or (is_web and not getattr(entry, "url", "")) \
+                or (not is_web and not entry.launch_cmd):
             motivo = getattr(entry, "reason", "") or \
                 "sem comando de abertura"
             nome = getattr(entry, "name", "item")
@@ -1626,13 +1633,31 @@ class GameHub(App):
             self._notify("Sem shell: nenhum comando pode ser executado.",
                          "warn")
             return
+        if is_web and not callable(
+                getattr(shell, "open_web_game", None)):
+            # Shell sem janela de jogo (antigo/sem desktop X11):
+            # nao cair para comando solto no perfil padrao.
+            self._notify(
+                "Falha ao iniciar %s: este shell nao tem janela "
+                "de jogo web (open_web_game) (log: %s)"
+                % (entry.name, DEFAULT_LOG), "error")
+            return
         cmd = entry.launch_cmd
         use_mode = self.game_mode_enabled(entry)
 
-        def _plain():
-            """Joga sem modo jogo (escolha do dono ou toggle off)."""
+        def _open(priority=False, on_exit=None):
+            """Abre de verdade; True/False, falha ja notificada."""
             try:
-                ok = shell.launch(cmd)
+                if is_web:
+                    win = shell.open_web_game(
+                        entry.url, title=entry.name,
+                        priority=priority, on_exit=on_exit)
+                    ok = win is not None and win is not False
+                elif priority or on_exit is not None:
+                    ok = shell.launch(cmd, priority=priority,
+                                      on_exit=on_exit)
+                else:
+                    ok = shell.launch(cmd)
             except Exception as e:
                 self._notify("Falha ao iniciar %s: %s: %s "
                              "(log: %s)" % (entry.name,
@@ -1640,10 +1665,18 @@ class GameHub(App):
                                             DEFAULT_LOG), "error")
                 return False
             if ok is False:
+                alvo = ("a janela de jogo" if is_web
+                        else "o comando %r" % (cmd,))
                 self._notify("Falha ao iniciar %s: o shell recusou "
-                             "o comando %r (log: %s)"
-                             % (entry.name, cmd, DEFAULT_LOG),
+                             "%s (log: %s)"
+                             % (entry.name, alvo, DEFAULT_LOG),
                              "error")
+                return False
+            return True
+
+        def _plain():
+            """Joga sem modo jogo (escolha do dono ou toggle off)."""
+            if not _open():
                 return False
             self._notify("Iniciando %s" % entry.name)
             return True
@@ -1680,28 +1713,22 @@ class GameHub(App):
             if before != "live":
                 self._game_mode_ours = True
             self._game_mode_refs += 1
-            try:
-                if self._launch_supports(shell):
-                    ok = shell.launch(cmd, priority=True,
-                                      on_exit=self._game_exited)
-                else:
-                    # Shell antigo sem on_exit: nao da para saber
-                    # quando o jogo sai; avisa em vez de fingir.
-                    ok = shell.launch(cmd)
-                    if ok is not False:
-                        self._notify(
-                            "Modo jogo ligado; este shell nao avisa "
-                            "a saida do jogo -- desligue no Control "
-                            "Center ao sair", "warn")
-                        self._game_mode_refs -= 1
-                        return
-            except Exception as e:
-                ok = False
-                self._notify("Falha ao iniciar %s: %s: %s "
-                             "(log: %s)" % (entry.name,
-                                            type(e).__name__, e,
-                                            DEFAULT_LOG), "error")
-            if ok is False:
+            if is_web or self._launch_supports(shell):
+                # Web: on_exit e o fechar da janela de jogo;
+                # priority e o wrapper nice/ionice do desktop.
+                ok = _open(priority=True, on_exit=self._game_exited)
+            else:
+                # Shell antigo sem on_exit: nao da para saber
+                # quando o jogo sai; avisa em vez de fingir.
+                ok = _open()
+                if ok:
+                    self._notify(
+                        "Modo jogo ligado; este shell nao avisa "
+                        "a saida do jogo -- desligue no Control "
+                        "Center ao sair", "warn")
+                    self._game_mode_refs -= 1
+                    return
+            if not ok:
                 # Falha de lancamento restaura na hora.
                 self._game_mode_refs -= 1
                 if self._game_mode_refs <= 0:
@@ -1710,10 +1737,9 @@ class GameHub(App):
                     self.status_msg += "; modo jogo restaurado"
                     self._log("error: %s" % self.status_msg)
                 else:
-                    self._notify("Falha ao iniciar %s: o shell "
-                                 "recusou o comando %r; modo jogo "
+                    self._notify("Falha ao iniciar %s; modo jogo "
                                  "restaurado (log: %s)"
-                                 % (entry.name, cmd, DEFAULT_LOG),
+                                 % (entry.name, DEFAULT_LOG),
                                  "error")
                 return
             self._notify(
@@ -1729,7 +1755,14 @@ class GameHub(App):
                 _plain()
 
         if hasattr(shell, "confirm"):
-            detail = cmd
+            if is_web:
+                detail = (
+                    "%s\n\nAbre em janela de jogo maximizada do "
+                    "NurArm, com perfil descartavel: saves, login "
+                    "e permissao da pasta do jogo NAO persistem "
+                    "ao fechar a janela." % entry.url)
+            else:
+                detail = cmd
             aviso = web_launch_warning(entry, self.gfx)
             if aviso:
                 detail += "\n\nAVISO: " + aviso

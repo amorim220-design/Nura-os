@@ -7,10 +7,14 @@ cache do Chromium no overlay.
   ~20 KiB, ffmpeg nao cabe no overlay de 256 MB), com conferencia
   final que falha alto nomeando o pacote.
 - nura-cache-limpeza.py poda o cache do perfil padrao do Chromium
-  (Game Hub/ports web) ate o teto, so dentro de diretorios de
-  cache conhecidos: saves/dados do dono (Bookmarks, History,
-  Local Storage, IndexedDB) nunca sao tocados, Chromium rodando
-  pula tudo, symlink nao e seguido.
+  (legado/sessoes manuais; port web agora usa perfil descartavel
+  na janela de jogo) e o cache de shaders da Mesa do HOME dev ate
+  o teto, so dentro de diretorios de cache conhecidos:
+  saves/dados do dono (Bookmarks, History, Local Storage,
+  IndexedDB) nunca sao tocados, Chromium rodando pula tudo,
+  symlink nao e seguido.
+- Instalador garante chromium-angle (libs ANGLE) e o cache Mesa
+  dev:dev 0700, com verificacao final que falha alto.
 
 Sem aparelho e sem pytest:  python3 test_cache_limpeza.py
 """
@@ -205,6 +209,43 @@ def test_main():
         check("argumento desconhecido sai 2", rc == 2)
 
 
+def test_cache_mesa():
+    print("\n=== cache Mesa no mesmo teto ===")
+    with tempfile.TemporaryDirectory() as tmp:
+        home = montar_home(tmp)
+        # Shader cache da Mesa velho e grande: entra na conta e e
+        # podado antes do cache recente do Chromium.
+        escrever(os.path.join(home, ".cache", "mesa_shader_cache",
+                              "velho"), 600 * 1024, idade_s=5000)
+        escrever(os.path.join(home, ".cache", "mesa_shader_cache_db",
+                              "velho"), 100 * 1024, idade_s=4500)
+        raizes = cache.raizes_cache(home)
+        check("raizes incluem mesa_shader_cache[_db]",
+              any(r.endswith("mesa_shader_cache") for r in raizes)
+              and any(r.endswith("mesa_shader_cache_db")
+                      for r in raizes), raizes)
+        antes, removidos, n = cache.podar_cache(home, 800 * 1024)
+        check("cache Mesa conta no teto (1300+700 KiB)",
+              antes == 2000 * 1024, str(antes))
+        check("Mesa velho podado, dados do dono intactos",
+              removidos >= 700 * 1024 and n >= 2
+              and not os.path.exists(os.path.join(
+                  home, ".cache", "mesa_shader_cache", "velho"))
+              and dados_intactos(home))
+        # Symlink de cache Mesa nao e seguido nem contado.
+        fora = os.path.join(tmp, "fora-mesa")
+        escrever(os.path.join(fora, "alvo"), 900 * 1024, idade_s=9000)
+        link_home = os.path.join(tmp, "home-link")
+        os.makedirs(os.path.join(link_home, ".cache"))
+        os.symlink(fora, os.path.join(link_home, ".cache",
+                                      "mesa_shader_cache"))
+        check("mesa_shader_cache symlink fora das raizes",
+              cache.raizes_cache(link_home) == [])
+        cache.podar_cache(link_home, 10 * 1024)
+        check("alvo do symlink Mesa intacto",
+              os.path.isfile(os.path.join(fora, "alvo")))
+
+
 def test_instalador():
     print("\n=== instalador: xinput/scrot + cache ===")
     s = ler(PKG, "install-nura.sh")
@@ -218,6 +259,24 @@ def test_instalador():
           "packaging/nura-cache-limpeza.py" in s)
     check("cache-limpeza instalado em $DEST e conferido no fim",
           s.count('"$DEST/nura-cache-limpeza.py"') >= 3)
+    # ANGLE: subpacote garantido pelas libs, nao so pelo binario.
+    check("instalador garante chromium-angle pelas libs ANGLE",
+          'CAPTURA_PKGS="$CAPTURA_PKGS chromium-angle"' in s
+          and "/usr/lib/chromium/libEGL.so" in s
+          and "/usr/lib/chromium/libGLESv2.so" in s)
+    check("verificacao final falha alto sem ANGLE",
+          "FALTA biblioteca ANGLE" in s
+          and "pacote Alpine: chromium-angle" in s)
+    # Cache Mesa: diretorio dev:dev 0700, symlink nao seguido e
+    # escrita do dev conferida no fim.
+    check("cache Mesa dev:dev 0700 sem seguir symlink",
+          "MESA_CACHE=/home/dev/.cache/mesa_shader_cache" in s
+          and 'chown -R dev:dev "$MESA_CACHE"' in s
+          and 'chmod 0700 "$MESA_CACHE"' in s
+          and '[ -L "$MESA_CACHE" ]' in s)
+    check("verificacao final confere escrita do dev no cache Mesa",
+          'runuser -u dev -- test -w "$MESA_CACHE"' in s
+          and "FALTA: cache Mesa gravavel pelo dev" in s)
     # Dry-run mostra o plano novo e nao escreve nada.
     env = dict(os.environ, NURA_INSTALL_FREE_KB="999999999")
     r = subprocess.run(
@@ -225,7 +284,9 @@ def test_instalador():
         capture_output=True, text=True, env=env, timeout=30)
     check("dry-run mostra xinput/scrot e teto de cache",
           r.returncode == 0 and "xinput scrot" in r.stdout
-          and "teto de 64 MiB" in r.stdout,
+          and "teto de 64 MiB" in r.stdout
+          and "chromium-angle" in r.stdout
+          and "mesa_shader_cache" in r.stdout,
           "rc=%d saida=%r" % (r.returncode, r.stdout[:300]))
     # Unidades: limpeza antes do desktop, sem bloquear o boot.
     unit = ler(PKG, "nura-shell.service")
@@ -246,6 +307,7 @@ def main():
     test_dry_run_e_symlink()
     test_chromium_rodando_e_orfaos()
     test_main()
+    test_cache_mesa()
     test_instalador()
     print("\n%s" % ("TUDO OK" if not falhas
                     else "FALHAS: %s" % ", ".join(falhas)))

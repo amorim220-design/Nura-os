@@ -427,6 +427,9 @@ def test_candw_habilitacao_e_binarios():
                    "conferir_binario rfkill util-linux",
                    "conferir_binario iw iw",
                    "conferir_binario chromium chromium",
+                   "FALTA biblioteca ANGLE",
+                   "chromium-angle",
+                   "mesa_shader_cache",
                    "conferir_lib libX11.so.6 libx11",
                    "conferir_lib libgstreamer-1.0.so.0 gstreamer",
                    "libgstopenh264.so"):

@@ -36,6 +36,11 @@
 #      (screenshot de diagnostico) e o teto do cache do Chromium
 #      no overlay (nura-cache-limpeza no ExecStartPre do shell;
 #      Etapa A da frente GPU estavel, 19/12/2026)
+#   6c. garante o subpacote chromium-angle (libEGL/libGLESv2 do
+#      ANGLE em /usr/lib/chromium; sem ele as flags ANGLE/GLES do
+#      caminho GPU nao tem backend) e o cache de shaders da Mesa
+#      gravavel pelo dev (~/.cache/mesa_shader_cache 0700 dev:dev,
+#      mesmo teto de poda do cache do Chromium)
 #   7. NAO habilita o desktop no boot (isso e um passo separado,
 #      autorizado a parte)
 #   8. registra tudo em /var/log/nura-install.log
@@ -330,8 +335,8 @@ if [ "$DRY" = "1" ]; then
     say "(dry-run) voz Jarvis: apk add --no-cache alsa-utils espeak-ng (falha = aviso; whisper/piper e modelos sao opcionais do dono; sem PCM fisico a voz segue indisponivel)"
     say "(dry-run) SSH rede local: apk add --no-cache openssh se nao houver sshd/sshd.pam/ssh-keygen (falha = aviso, toggle mostra bloqueado)"
     say "(dry-run) ferramentas assumidas: apk add --no-cache xset util-linux iw xinput scrot se ausentes (rfkill mora no util-linux) (xset = blank sob controle NurArm; rfkill/iw = cartoes Wi-Fi/Bluetooth; xinput = reataque do toque pos-wake; scrot = screenshot de diagnostico, ~20 KiB no Alpine, ffmpeg nao cabe no overlay)"
-    say "(dry-run) captura/navegador assumidos: apk add --no-cache chromium libx11 libxext alsa-lib gstreamer gst-plugins-base gst-plugins-bad so do que faltar (ja presentes na imagem = apk pulado)"
-    say "(dry-run) verificacao final confere binarios/libs assumidos (bluetoothd bluetoothctl bluealsad pulseaudio parec xset ssh-keygen rfkill iw xinput scrot chromium libX11 libXext GStreamer/openh264) e falha alto listando o que falta, com o pacote"
+    say "(dry-run) captura/navegador assumidos: apk add --no-cache chromium chromium-angle libx11 libxext alsa-lib gstreamer gst-plugins-base gst-plugins-bad so do que faltar (ja presentes na imagem = apk pulado; chromium-angle = libEGL/libGLESv2 do ANGLE em /usr/lib/chromium, backend das flags ANGLE/GLES)"
+    say "(dry-run) verificacao final confere binarios/libs assumidos (bluetoothd bluetoothctl bluealsad pulseaudio parec xset ssh-keygen rfkill iw xinput scrot chromium ANGLE libEGL/libGLESv2 libX11 libXext GStreamer/openh264) e falha alto listando o que falta, com o pacote"
     run mkdir -p "$DEST" "$CONF" "$STATE/backup"
     say "(dry-run) backup da instalacao anterior em $STATE/backup (se houver)"
     run cp -r "$SRC/v9/src" "$DEST/"
@@ -384,7 +389,8 @@ if [ "$DRY" = "1" ]; then
     run install -o root -g root -m 0644 "$SRC/packaging/ssh_rede_service.py" "$DEST/ssh_rede_service.py"
     run install -o root -g root -m 0644 "$SRC/packaging/game_mode_service.py" "$DEST/game_mode_service.py"
     run install -o root -g root -m 0644 "$SRC/packaging/nura-cache-limpeza.py" "$DEST/nura-cache-limpeza.py"
-    say "(dry-run) cache Chromium: teto de 64 MiB podado no ExecStartPre do nura-shell (so diretorios de cache; saves/dados do dono intactos; Chromium rodando = pula)"
+    say "(dry-run) cache Chromium/Mesa: teto de 64 MiB podado no ExecStartPre do nura-shell (so diretorios de cache, incl. ~/.cache/mesa_shader_cache; saves/dados do dono intactos; Chromium rodando = pula)"
+    say "(dry-run) cache Mesa: /home/dev/.cache/mesa_shader_cache garantido dev:dev 0700 (symlink nao e seguido; conteudo e cache, chown recursivo so nele)"
     run install -o root -g root -m 0644 "$SRC/v9/src/nura_log.py" "$DEST/nura_log.py"
     say "(dry-run) log proprio por servico: nura_log.py tambem em $DEST/ld36/ (journal do aparelho nao sobe; /run/nura/<servico>.log 0640 grupo dev)"
     say "(dry-run) docs apontadas pelas unidades (MODO-JOGO/SSH-REDE-LOCAL/BROKER-ENERGIA/API-NURA) copiadas da raiz do repo para $DEST/docs/"
@@ -524,14 +530,25 @@ else
 fi
 
 # Captura LD36 + navegador assumidos: chromium (Game Hub/ports
-# web), libX11/libXext (captura X11), alsa-lib e GStreamer com
-# openh264enc (encode do espelhamento). Na imagem do aparelho ja
-# existem e o apk e pulado; em ambiente limpo (Alpine descartavel
-# do CI) instala o que falta. Offline/sem pacote: aviso alto e a
-# verificacao final falha listando cada falta (item 10 CANDW) --
-# ausencia vira erro de instalacao, nao surpresa no uso.
+# web), chromium-angle (backend ANGLE das flags --use-gl=angle
+# --use-angle=gles-egl do caminho GPU; no Alpine edge e subpacote
+# separado com libEGL.so/libGLESv2.so em /usr/lib/chromium, e so
+# conferir o binario chromium nao provava que ele existia --
+# investigacao WebGL preto 19/12/2026), libX11/libXext (captura
+# X11), alsa-lib e GStreamer com openh264enc (encode do
+# espelhamento). Na imagem do aparelho ja existem e o apk e
+# pulado; em ambiente limpo (Alpine descartavel do CI) instala o
+# que falta. Offline/sem pacote: aviso alto e a verificacao final
+# falha listando cada falta (item 10 CANDW) -- ausencia vira erro
+# de instalacao, nao surpresa no uso. Imagem antiga onde as libs
+# ANGLE ainda moram no pacote chromium: libs presentes = apk do
+# subpacote pulado, sem exigir pacote que o repo nao tem.
 CAPTURA_PKGS=""
 tem_binario chromium || CAPTURA_PKGS="$CAPTURA_PKGS chromium"
+if [ ! -e /usr/lib/chromium/libEGL.so ] || \
+   [ ! -e /usr/lib/chromium/libGLESv2.so ]; then
+    CAPTURA_PKGS="$CAPTURA_PKGS chromium-angle"
+fi
 [ -e /usr/lib/libX11.so.6 ] || CAPTURA_PKGS="$CAPTURA_PKGS libx11"
 [ -e /usr/lib/libXext.so.6 ] || CAPTURA_PKGS="$CAPTURA_PKGS libxext"
 [ -e /usr/lib/libasound.so.2 ] || CAPTURA_PKGS="$CAPTURA_PKGS alsa-lib"
@@ -542,7 +559,7 @@ if [ ! -e /usr/lib/gstreamer-1.0/libgstopenh264.so ] && \
     CAPTURA_PKGS="$CAPTURA_PKGS gst-plugins-bad"
 fi
 if [ -z "$CAPTURA_PKGS" ]; then
-    say "captura/navegador ja presentes (chromium, libX11, GStreamer/openh264); apk pulado"
+    say "captura/navegador ja presentes (chromium, ANGLE libEGL/libGLESv2, libX11, GStreamer/openh264); apk pulado"
 elif apk_instala_lista $CAPTURA_PKGS; then
     say "pacotes de captura/navegador instalados:$CAPTURA_PKGS"
 else
@@ -581,6 +598,41 @@ for g in bluetooth netdev; do
         addgroup dev "$g" 2>/dev/null || true
     fi
 done
+# Cache de shaders da Mesa (caminho ANGLE/GLES do Chromium): em
+# sessao com HOME do dev (perfil padrao/manual) o processo GPU
+# escreve em ~/.cache/mesa_shader_cache; na janela embutida
+# (navegador/jogo) HOME e o perfil descartavel e esse cache
+# nasce/morre com ele. Se o diretorio nasceu de uma sessao
+# como root, o dev nao escreve e cada shader recompila (ou o
+# backend degrada) sem erro claro no desktop. Garante o diretorio
+# dev:dev 0700; o conteudo e cache puro, entao o chown recursivo
+# fica restrito a ele. Symlink em qualquer nivel nao e seguido
+# (nao virar chown de alvo fora do HOME): avisa e a verificacao
+# final falha alto. Sem /home/dev (ambiente limpo de CI) nao cria
+# HOME alheio: o aparelho tem o HOME do dev.
+MESA_CACHE=/home/dev/.cache/mesa_shader_cache
+if [ -d /home/dev ] && [ ! -L /home/dev ]; then
+    if [ -L /home/dev/.cache ] || [ -L "$MESA_CACHE" ]; then
+        say "AVISO: $MESA_CACHE (ou ~/.cache) e symlink; nao sigo nem corrijo permissao de alvo fora do HOME"
+    elif { [ -e /home/dev/.cache ] && [ ! -d /home/dev/.cache ]; } || \
+         { [ -e "$MESA_CACHE" ] && [ ! -d "$MESA_CACHE" ]; }; then
+        # Arquivo no lugar do diretorio: nao apago dado do dono para
+        # forcar; a verificacao final falha alto nomeando o caminho.
+        say "AVISO: $MESA_CACHE (ou ~/.cache) existe e nao e diretorio; nao apago nem substituo"
+    elif mkdir -p "$MESA_CACHE" && \
+         chown dev:dev /home/dev/.cache && \
+         chmod 0700 /home/dev/.cache && \
+         chown -R dev:dev "$MESA_CACHE" && \
+         chmod 0700 "$MESA_CACHE"; then
+        # ~/.cache em si: dono dev e travessia so dele, sem recursao
+        # (outros caches do dono nao sao tocados).
+        say "cache Mesa: $MESA_CACHE dev:dev 0700 (poda no mesmo teto do cache do Chromium)"
+    else
+        say "AVISO: nao consegui garantir $MESA_CACHE dev:dev 0700; a verificacao final vai falhar alto"
+    fi
+else
+    say "cache Mesa: /home/dev ausente ou symlink; diretorio nao criado (aparelho tem HOME do dev)"
+fi
 # M10: backup do que sera sobrescrito, antes de sobrescrever.
 if [ -d "$DEST/src" ]; then
     BACKUP="$STATE/backup/pre-install-$(date +%Y%m%d%H%M%S)"
@@ -930,7 +982,7 @@ fi
 install -o root -g root -m 0644 "$SRC/packaging/power_broker.py" "$DEST/power_broker.py"
 install -o root -g root -m 0644 "$SRC/packaging/ssh_rede_service.py" "$DEST/ssh_rede_service.py"
 install -o root -g root -m 0644 "$SRC/packaging/game_mode_service.py" "$DEST/game_mode_service.py"
-# Teto do cache do Chromium no overlay (Etapa A GPU): chamado no
+# Teto do cache Chromium/Mesa no overlay (Etapa A GPU): chamado no
 # ExecStartPre do nura-shell, como dev, antes do desktop subir.
 install -o root -g root -m 0644 "$SRC/packaging/nura-cache-limpeza.py" "$DEST/nura-cache-limpeza.py"
 # Log proprio (nura_log): ao lado de cada servico que o importa --
@@ -1138,6 +1190,38 @@ conferir_binario iw iw
 conferir_binario xinput xinput
 conferir_binario scrot scrot
 conferir_binario chromium chromium
+# ANGLE: as libs moram em /usr/lib/chromium (subpacote
+# chromium-angle no Alpine edge), nao no /usr/lib do sistema --
+# conferir_lib acharia a Mesa do sistema e aprovaria sem ANGLE.
+for lib_angle in libEGL.so libGLESv2.so; do
+    if [ ! -e "/usr/lib/chromium/$lib_angle" ]; then
+        say "FALTA biblioteca ANGLE: /usr/lib/chromium/$lib_angle (pacote Alpine: chromium-angle)"
+        FALHAS=1
+    fi
+done
+# Cache Mesa gravavel pelo dev de verdade (nao so existir): testa
+# como dev, que e quem roda o Chromium. HOME ausente/symlink ja
+# avisou na criacao; aqui so falha se o HOME existe e o cache nao
+# esta utilizavel.
+if [ -d /home/dev ] && [ ! -L /home/dev ]; then
+    if [ -L /home/dev/.cache ] || [ -L "$MESA_CACHE" ] || \
+       [ ! -d "$MESA_CACHE" ]; then
+        say "FALTA: cache Mesa utilizavel em $MESA_CACHE (diretorio real dev:dev 0700, sem symlink)"
+        FALHAS=1
+    elif command -v runuser >/dev/null 2>&1; then
+        if ! runuser -u dev -- test -w "$MESA_CACHE" 2>/dev/null; then
+            say "FALTA: cache Mesa gravavel pelo dev em $MESA_CACHE"
+            FALHAS=1
+        fi
+    elif command -v su >/dev/null 2>&1; then
+        if ! su dev -s /bin/sh -c "test -w '$MESA_CACHE'" 2>/dev/null; then
+            say "FALTA: cache Mesa gravavel pelo dev em $MESA_CACHE"
+            FALHAS=1
+        fi
+    else
+        say "AVISO: sem runuser/su; escrita do dev no cache Mesa nao conferida"
+    fi
+fi
 conferir_lib libX11.so.6 libx11
 conferir_lib libXext.so.6 libxext
 conferir_lib libasound.so.2 alsa-lib
@@ -1186,7 +1270,7 @@ fi
 if [ "$FERRAMENTAS_PKG_OK" != "1" ]; then
     say "AVISO: xset/rfkill/iw/xinput/scrot ausentes; instale xset util-linux iw xinput scrot (sem xset o blank nao fica sob controle NurArm; sem xinput o toque nao reata pos-wake)"
 fi
-say "cache do Chromium com teto de 64 MiB no overlay (poda no ExecStartPre do nura-shell; log /run/nura/cache.log)"
+say "cache Chromium/Mesa com teto de 64 MiB no overlay (poda no ExecStartPre do nura-shell; log /run/nura/cache.log); ANGLE conferido em /usr/lib/chromium (chromium-angle) e cache Mesa dev:dev 0700"
 say "sessao de teste explicita (com rollback a mao): nura-xorg :0 -config $DEST/xorg/nura-xorg-glamor.conf"
 if [ "$GLAMOR_DRIVER_OK" != "1" ]; then
     say "AVISO: drivers evdev/modesetting ausentes; instale xf86-input-evdev e xf86-video-modesetting antes de qualquer teste glamor"

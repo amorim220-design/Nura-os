@@ -31,7 +31,7 @@ extract(base/'nura_window.py',['Widget','App','Window'])
 nura_window = NS(App=App,Window=Window)
 extract(base/'nura_shell.py',['NuraShell'])
 BaseShell = NuraShell
-extract(here/'desktop.py',['XVisual','Clients','X11Backend','patch_window_controls','ChromiumEmbedApp','UnifiedWindowsShell','_terminate_later','_reap_closing','_shutdown_procs','_chromium_profile','_chromium_env','_chromium_sandbox','_chromium_sandbox_helper','_userns_disponivel','_chromium_args','_chromium_scale','_chromium_gpu','_matchbox_bin','_StderrTail'])
+extract(here/'desktop.py',['XVisual','Clients','X11Backend','patch_window_controls','ChromiumEmbedApp','UnifiedWindowsShell','_terminate_later','_reap_closing','_shutdown_procs','_chromium_profile','_chromium_env','_chromium_sandbox','_chromium_sandbox_helper','_userns_disponivel','_chromium_args','_chromium_url','_chromium_scale','_chromium_gpu','_matchbox_bin','_StderrTail'])
 patch_window_controls(nura_window,64)
 s=object.__new__(UnifiedWindowsShell)
 backend=object.__new__(X11Backend)

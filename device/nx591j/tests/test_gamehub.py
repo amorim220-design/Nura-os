@@ -92,6 +92,8 @@ class FakeShell(object):
         self.fullscreen = None
         self.launch_kwargs = []
         self.launch_ok = True
+        self.web_opened = []
+        self.web_ok = True
 
     def notify(self, msg, kind="info"):
         self.notifications.append((msg, kind))
@@ -106,6 +108,13 @@ class FakeShell(object):
         self.launch_kwargs.append({"priority": priority,
                                    "on_exit": on_exit})
         return getattr(self, "launch_ok", True)
+
+    def open_web_game(self, url, title=None, priority=False,
+                      on_exit=None):
+        self.web_opened.append({"url": url, "title": title,
+                                "priority": priority,
+                                "on_exit": on_exit})
+        return object() if getattr(self, "web_ok", True) else None
 
     def set_fullscreen(self, flag):
         self.fullscreen = bool(flag)
@@ -839,8 +848,7 @@ def test_ports_web(tmp):
           vc.playable and vc.tech == "webgl2"
           and vc.url == "https://revc.wasm.ltd/"
           and "arquivos da sua copia" in vc.badges
-          and vc.launch_cmd.endswith(vc.url)
-          and "--no-sandbox" not in vc.launch_cmd,
+          and vc.launch_cmd is None,
           repr(vc.as_dict()))
     mario = by_name["Super Mario 64 (web)"]
     check("Mario 64 WebGL 2 com toque/controle",
@@ -873,22 +881,13 @@ def test_ports_web(tmp):
           and not crash.url
           and "sem port de navegador" in crash.badges)
 
-    # flags de GPU do Chromium atras da chave (Etapa A): sem a
-    # chave o comando e o de sempre; com =on entram as flags.
-    vc_off = [e for e in GH.web_catalog(path=bindir, environ={})
-              if e.name == vc.name][0]
-    check("sem NURA_CHROMIUM_GPU comando inalterado",
-          "--enable-gpu-rasterization" not in vc_off.launch_cmd
-          and "--ignore-gpu-blocklist" not in vc_off.launch_cmd,
-          vc_off.launch_cmd)
-    vc_on = [e for e in GH.web_catalog(
-        path=bindir, environ={"NURA_CHROMIUM_GPU": "on"})
-        if e.name == vc.name][0]
-    check("NURA_CHROMIUM_GPU=on entra flags WebGL/GPU",
-          "--enable-gpu-rasterization" in vc_on.launch_cmd
-          and "--ignore-gpu-blocklist" in vc_on.launch_cmd
-          and vc_on.launch_cmd.endswith(vc_on.url),
-          vc_on.launch_cmd)
+    # Port web sem launch_cmd: flags ANGLE/GLES e perfil sao da
+    # janela de jogo do desktop (test_low_desktop), nao do hub.
+    check("nenhum port web tem launch_cmd/flags no hub",
+          all(e.launch_cmd is None for e in cat)
+          and not any("--use-gl" in str(e.as_dict())
+                      or "--no-sandbox" in str(e.as_dict())
+                      for e in cat))
 
     # sem navegador: WebGL 2 com URL vira nao jogavel com motivo
     sem_nav = GH.web_catalog(browser="")
@@ -931,11 +930,57 @@ def test_ports_web(tmp):
     hot = [h[0] for h in hub._hot]
     check("hotspot do filtro web", "filter:web" in hot, repr(hot))
 
-    # confirmacao de abertura carrega o aviso sem GPU
+    # confirmacao de abertura: janela/perfil descartavel + aviso
     hub._launch_entry(vc)
     detail = shell.confirmed[-1][1] if shell.confirmed else ""
     check("confirmacao avisa software sem GPU",
           "AVISO" in detail and "software" in detail, detail)
+    check("confirmacao avisa perfil descartavel sem saves",
+          vc.url in detail and "janela de jogo maximizada" in detail
+          and "perfil descartavel" in detail
+          and "NAO persistem" in detail, detail)
+    check("abriu pela janela de jogo, nao por launch_cmd",
+          shell.launched == []
+          and len(shell.web_opened) == 1
+          and shell.web_opened[0]["url"] == vc.url
+          and shell.web_opened[0]["title"] == vc.name
+          and shell.web_opened[0]["priority"] is False,
+          repr(shell.web_opened))
+
+    # Modo jogo em port web: prioridade + on_exit restaura
+    shell, fake = FakeShell(), FakeGameMode()
+    hub = _hub_com_modo(shell, fake)
+    hub._toggle_game_mode(vc)
+    hub._launch_entry(vc)
+    check("modo jogo web pede prioridade a janela",
+          shell.web_opened and shell.web_opened[0]["priority"] is True
+          and callable(shell.web_opened[0]["on_exit"])
+          and fake.state == "live", repr(shell.web_opened))
+    shell.web_opened[0]["on_exit"]()
+    check("fechar janela web restaura o modo jogo",
+          fake.state == "idle" and "stop" in fake.calls,
+          repr(fake.calls))
+
+    # falha ao abrir janela com modo ligado restaura na hora
+    shell, fake = FakeShell(), FakeGameMode()
+    shell.web_ok = False
+    hub = _hub_com_modo(shell, fake)
+    hub._toggle_game_mode(vc)
+    hub._launch_entry(vc)
+    check("janela web recusada restaura o modo jogo",
+          fake.state == "idle" and "stop" in fake.calls
+          and "recusou a janela de jogo" in hub.status_msg,
+          hub.status_msg)
+
+    # shell sem janela de jogo: erro honesto, sem comando solto
+    shell = FakeShell()
+    shell.open_web_game = None
+    hub = GameHub(shell=shell)
+    hub._launch_entry(vc)
+    check("shell sem open_web_game nao cai p/ perfil padrao",
+          shell.launched == [] and shell.confirmed == []
+          and "nao tem janela de jogo" in hub.status_msg,
+          hub.status_msg)
 
 
 def test_vazio_log_e_erro(tmp):

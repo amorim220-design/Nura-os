@@ -1,18 +1,26 @@
 #!/usr/bin/env python3
 """NurArm OS -- teto do cache do Chromium no overlay (Etapa A GPU).
 
-O perfil padrao do Chromium (o que o Game Hub usa nos ports web,
-para saves/arquivos do dono persistirem) nao tem teto de cache: em
+O perfil padrao do Chromium nao tem teto de cache: em
 19/12/2026 o overlay de 256 MB estava 66% usado, quase tudo cache
 do Chromium. Sessao de GPU morrendo por overlay cheio viraria falso
-diagnostico, entao o cache ganha teto antes dela.
+diagnostico, entao o cache ganha teto antes dela. Port web nao
+alimenta mais esse perfil (janela de jogo do desktop, perfil
+descartavel proprio fora do overlay, apagado ao fechar); a poda
+segue valendo para o cache legado ja gravado e para sessoes
+manuais no perfil padrao, sem tocar saves/dados do dono.
 
 Roda no ExecStartPre do nura-shell (como dev, antes do desktop,
 com '-' no systemd: falha aqui nunca bloqueia o boot) e pode ser
 rodado a mao para diagnostico. Regras de seguranca:
 
 - So apaga dentro de diretorios de CACHE conhecidos (allowlist de
-  nomes) em ~/.cache/chromium e ~/.config/chromium. Bookmarks,
+  nomes) em ~/.cache/chromium, ~/.config/chromium e no cache de
+  shaders da Mesa (~/.cache/mesa_shader_cache[_db], que sessoes
+  ANGLE/GLES com HOME do dev alimentam e tambem cresce no
+  overlay; na janela embutida HOME e o perfil descartavel, entao
+  esse cache nasce/morre com o perfil, fora desta poda).
+  Bookmarks,
   History, Cookies, Login Data, Local Storage, IndexedDB e
   Service Worker (fora CacheStorage/ScriptCache) NUNCA sao tocados:
   e onde moram saves e dados do dono.
@@ -22,11 +30,12 @@ rodado a mao para diagnostico. Regras de seguranca:
   pulada, arquivo symlink nao e contado nem apagado, e so arquivo
   do proprio uid entra na poda.
 - Abaixo do teto, nao apaga nada. Acima, apaga os arquivos de cache
-  mais antigos primeiro ate voltar ao teto (o cache recente, que
-  acelera os ports web, fica).
-- Perfis descartaveis orfaos (nura-chromium-* do desktop, que ja
-  nascem com teto proprio) sao removidos quando velhos e sem
-  Chromium rodando: sao lixo por desenho, nao dado do dono.
+  mais antigos primeiro ate voltar ao teto (o cache recente do
+  perfil padrao fica).
+- Perfis descartaveis orfaos (nura-chromium-* do desktop --
+  navegador e janela de jogo --, que ja nascem com teto proprio
+  de cache) sao removidos quando velhos e sem Chromium rodando:
+  sao lixo por desenho, nao dado do dono.
 
 Teto padrao: 64 MiB (NURA_CACHE_TETO_MB sobrescreve; 0 = nao poda
 o perfil padrao, so remove orfaos). --dry-run mostra sem apagar.
@@ -115,11 +124,19 @@ def _dentro(caminho, raiz):
 def raizes_cache(home):
     """Diretorios de cache podaveis dentro do HOME (allowlist)."""
     raizes = []
-    # ~/.cache/chromium inteiro e cache por definicao (XDG).
-    xdg = os.path.join(home, ".cache", "chromium")
-    if os.path.isdir(xdg) and not os.path.islink(xdg) \
-            and _dentro(xdg, home):
-        raizes.append(xdg)
+    # ~/.cache/chromium e o cache de shaders da Mesa sao cache por
+    # definicao (XDG). O da Mesa entra no mesmo teto: em sessao
+    # ANGLE/GLES com HOME do dev ele e escrito a cada shader novo
+    # e, sem poda, come o overlay igual ao cache do Chromium (na
+    # janela embutida HOME e descartavel, fora daqui). Symlink nao
+    # e seguido (mesma regra das outras raizes) e arquivo de outro
+    # uid nao e podado -- o instalador garante o diretorio dev.
+    for nome in ("chromium", "mesa_shader_cache",
+                 "mesa_shader_cache_db"):
+        xdg = os.path.join(home, ".cache", nome)
+        if os.path.isdir(xdg) and not os.path.islink(xdg) \
+                and _dentro(xdg, home):
+            raizes.append(xdg)
     perfil = os.path.join(home, ".config", "chromium")
     if os.path.isdir(perfil) and not os.path.islink(perfil) \
             and _dentro(perfil, home):
@@ -271,7 +288,7 @@ def main(argv=None, environ=None):
     base_tmp = environ.get("NURA_CACHE_TMP") \
         or environ.get("XDG_RUNTIME_DIR") or "/tmp"
     orfaos, orfaos_bytes = remover_orfaos(base_tmp, dry=dry)
-    _log(["cache: %d MiB em cache do Chromium (teto %d MiB); "
+    _log(["cache: %d MiB em cache Chromium/Mesa (teto %d MiB); "
           "%s %d arquivo(s), %d MiB; perfis descartaveis orfaos: "
           "%d (%d MiB)%s"
           % (antes // (1024 * 1024), teto_mb,
