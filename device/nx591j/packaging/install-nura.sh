@@ -302,6 +302,7 @@ if [ "$DRY" = "1" ]; then
     say "(dry-run) voz Jarvis: apk add --no-cache alsa-utils espeak-ng (falha = aviso; whisper/piper e modelos sao opcionais do dono; sem PCM fisico a voz segue indisponivel)"
     say "(dry-run) SSH rede local: apk add --no-cache openssh se nao houver sshd/sshd.pam/ssh-keygen (falha = aviso, toggle mostra bloqueado)"
     say "(dry-run) ferramentas assumidas: apk add --no-cache xset rfkill iw se ausentes (xset = blank sob controle NurArm; rfkill/iw = cartoes Wi-Fi/Bluetooth)"
+    say "(dry-run) captura/navegador assumidos: apk add --no-cache chromium libx11 libxext alsa-lib gstreamer gst-plugins-base gst-plugins-bad so do que faltar (ja presentes na imagem = apk pulado)"
     say "(dry-run) verificacao final confere binarios/libs assumidos (bluetoothd bluetoothctl bluealsad pulseaudio parec xset ssh-keygen rfkill iw chromium libX11 libXext GStreamer/openh264) e falha alto listando o que falta, com o pacote"
     run mkdir -p "$DEST" "$CONF" "$STATE/backup"
     say "(dry-run) backup da instalacao anterior em $STATE/backup (se houver)"
@@ -485,6 +486,32 @@ elif apk add --no-cache xset rfkill iw; then
 else
     FERRAMENTAS_PKG_OK=0
     say "AVISO: nao consegui instalar xset/rfkill/iw (offline ou repo); a verificacao final vai falhar alto listando o que falta"
+fi
+
+# Captura LD36 + navegador assumidos: chromium (Game Hub/ports
+# web), libX11/libXext (captura X11), alsa-lib e GStreamer com
+# openh264enc (encode do espelhamento). Na imagem do aparelho ja
+# existem e o apk e pulado; em ambiente limpo (Alpine descartavel
+# do CI) instala o que falta. Offline/sem pacote: aviso alto e a
+# verificacao final falha listando cada falta (item 10 CANDW) --
+# ausencia vira erro de instalacao, nao surpresa no uso.
+CAPTURA_PKGS=""
+tem_binario chromium || CAPTURA_PKGS="$CAPTURA_PKGS chromium"
+[ -e /usr/lib/libX11.so.6 ] || CAPTURA_PKGS="$CAPTURA_PKGS libx11"
+[ -e /usr/lib/libXext.so.6 ] || CAPTURA_PKGS="$CAPTURA_PKGS libxext"
+[ -e /usr/lib/libasound.so.2 ] || CAPTURA_PKGS="$CAPTURA_PKGS alsa-lib"
+[ -e /usr/lib/libgstreamer-1.0.so.0 ] || CAPTURA_PKGS="$CAPTURA_PKGS gstreamer"
+[ -e /usr/lib/libgstapp-1.0.so.0 ] || CAPTURA_PKGS="$CAPTURA_PKGS gst-plugins-base"
+if [ ! -e /usr/lib/gstreamer-1.0/libgstopenh264.so ] && \
+   [ ! -e /usr/libexec/gstreamer-1.0/libgstopenh264.so ]; then
+    CAPTURA_PKGS="$CAPTURA_PKGS gst-plugins-bad"
+fi
+if [ -z "$CAPTURA_PKGS" ]; then
+    say "captura/navegador ja presentes (chromium, libX11, GStreamer/openh264); apk pulado"
+elif apk add --no-cache $CAPTURA_PKGS; then
+    say "pacotes de captura/navegador instalados:$CAPTURA_PKGS"
+else
+    say "AVISO: nao consegui instalar captura/navegador ($CAPTURA_PKGS); a verificacao final vai falhar alto listando o que falta"
 fi
 
 say "=== 3/5  copiando o codigo ==="
