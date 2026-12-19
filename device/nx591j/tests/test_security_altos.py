@@ -143,7 +143,7 @@ def load_desktop_helpers():
     tree = ast.parse(open(path, "rb").read())
     nomes = {"_chromium_env", "_chromium_profile", "_chromium_sandbox",
              "_chromium_args", "_chromium_sandbox_helper",
-             "_userns_disponivel", "_chromium_gpu"}
+             "_userns_disponivel", "_chromium_gpu", "_chromium_url"}
     nodes = [n for n in tree.body
              if (isinstance(n, ast.FunctionDef) and n.name in nomes)
              or (isinstance(n, ast.Assign) and any(
