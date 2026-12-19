@@ -97,12 +97,12 @@ run() {
         "$@"
     fi
 }
-# Binario assumido existe? bluetoothd mora em /usr/libexec/bluetooth
+# Binario assumido existe? bluetoothd mora em /usr/lib/bluetooth
 # no bluez do Alpine e nao aparece num command -v comum (CANDW: era
 # o ausente e a conferencia antiga nem olhava para ele).
 tem_binario() {
     command -v "$1" >/dev/null 2>&1 && return 0
-    for dir in /usr/sbin /sbin /usr/libexec/bluetooth /usr/lib/chromium; do
+    for dir in /usr/sbin /sbin /usr/lib/bluetooth /usr/libexec/bluetooth /usr/lib/chromium; do
         [ -x "$dir/$1" ] && return 0
     done
     return 1

@@ -69,7 +69,8 @@ VIDEO_SOCKET = os.environ.get('LD36_VIDEO_SOCKET', '/run/nura/ld36-live.sock')
 AUDIO_SOCKET = RUNTIME / 'app' / 'toggle'
 MAC_RE = re.compile(r'(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}')
 # Binarios que o caminho assume, com o pacote Alpine de cada um.
-# bluetoothd mora em /usr/libexec/bluetooth no bluez do Alpine.
+# bluetoothd mora em /usr/lib/bluetooth no bluez do Alpine
+# (conferido em Alpine edge 19/12/2026; libexec fica por builds).
 TOOLS = {
     'bluetoothd': 'bluez',
     'bluetoothctl': 'bluez',
@@ -78,7 +79,8 @@ TOOLS = {
     'parec': 'pulseaudio-utils',
     'busctl': 'systemd',
 }
-TOOL_PATH = '/usr/sbin:/usr/bin:/sbin:/bin:/usr/libexec/bluetooth'
+TOOL_PATH = ('/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/bluetooth:'
+             '/usr/libexec/bluetooth')
 
 
 def find_tool(name, which=shutil.which):
