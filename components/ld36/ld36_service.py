@@ -23,6 +23,12 @@ restauracao do perfil USB no finally) em modo continuo
 (LD36_CONTINUOUS=1, captura adaptativa). Parar = SIGTERM no filho,
 que restaura o gadget base antes de sair. Se o filho morrer sozinho,
 o estado vira "error" e o botao oferece tentar de novo.
+
+Observabilidade (CANDV, 19/12/2026): o journal do boot veio vazio
+mesmo como root e a linha do erro se perdeu. A saida do filho tambem
+vai para arquivo proprio (/run/nura/ld36.log, teto simples) e o
+status em erro expoe a ultima linha: "error <detalhe>". A transacao
+LD36/gadget/handshake nao muda; so o registro dela.
 """
 import os
 import pwd
@@ -36,6 +42,10 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_SOCKET = '/run/nura/ld36-live.sock'
+DEFAULT_LOG = '/run/nura/ld36.log'
+LOG_MAX_BYTES = 256 * 1024
+_ERROR_MARKERS = ('error', 'erro', 'fail', 'exception', 'traceback',
+                  'permission denied', 'no such', 'timeout')
 STATES = ('idle', 'starting', 'live', 'stopping', 'blocked', 'error')
 COMMANDS = ('status', 'start', 'stop')
 
@@ -50,13 +60,18 @@ def desktop_uid():
 class Session:
     """Maquina de estados da sessao, com o filho injetavel p/ teste."""
 
-    def __init__(self, spawn=None, gadget_ready=None):
+    def __init__(self, spawn=None, gadget_ready=None, log_path=None):
         self._spawn = spawn or self._spawn_real
         self._gadget_ready = gadget_ready or self._gadget_ready_real
+        self._log_path = (log_path if log_path is not None
+                          else os.environ.get('LD36_LOG_FILE',
+                                              DEFAULT_LOG))
         self._lock = threading.Lock()
         self._proc = None
         self._state = 'idle'
         self._reader = None
+        self._last_line = ''
+        self._last_error = ''
 
     # -- filho real -------------------------------------------------
     def _spawn_real(self):
@@ -95,12 +110,54 @@ class Session:
         with self._lock:
             self._state = state
 
+    def _log(self, line):
+        """Print (journal) + arquivo proprio com teto; nunca levanta."""
+        print('ld36:', line, flush=True)
+        with self._lock:
+            self._last_line = line
+            if any(m in line.lower() for m in _ERROR_MARKERS):
+                self._last_error = line
+        if not self._log_path:
+            return
+        try:
+            directory = os.path.dirname(self._log_path)
+            if directory:
+                os.makedirs(directory, exist_ok=True)
+            try:
+                if os.path.getsize(self._log_path) > LOG_MAX_BYTES:
+                    with open(self._log_path, 'rb') as fh:
+                        tail = fh.read()[-LOG_MAX_BYTES // 2:]
+                    with open(self._log_path, 'wb') as fh:
+                        fh.write(tail.split(b'\n', 1)[-1])
+            except OSError:
+                pass
+            fd = os.open(self._log_path,
+                         os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o640)
+            try:
+                os.write(fd, (line + '\n').encode('utf-8', 'replace'))
+            finally:
+                os.close(fd)
+            try:
+                os.chown(self._log_path, 0,
+                         pwd.getpwnam('dev').pw_gid)
+            except (KeyError, PermissionError, OSError):
+                pass
+        except OSError:
+            pass
+
+    def status_detail(self):
+        """Ultima linha de erro (ou ultima linha) p/ status em erro."""
+        with self._lock:
+            detail = self._last_error or self._last_line
+        return ' '.join(detail.split())[:160]
+
     def _watch(self, proc):
         """Le a saida do filho: 'mode'/'screen frames' => live."""
         try:
             for raw in proc.stdout:
                 line = raw.decode('utf-8', 'replace').strip()
-                print('ld36:', line, flush=True)
+                if line:
+                    self._log(line)
                 if line.startswith(('mode ', 'screen frames')):
                     if self.state() == 'starting':
                         self._set('live')
@@ -128,7 +185,7 @@ class Session:
         try:
             proc = self._spawn()
         except OSError as exc:
-            print('ld36: spawn falhou:', exc, flush=True)
+            self._log('spawn falhou: %s' % exc)
             self._set('error')
             return 'error'
         with self._lock:
@@ -204,7 +261,12 @@ def serve(path=DEFAULT_SOCKET, session=None, allowed_uids=None):
                 cmd = conn.recv(32).decode('ascii').strip()
                 if cmd not in COMMANDS:
                     continue
-                conn.sendall(session.request(cmd).encode('ascii'))
+                state = session.request(cmd)
+                if state == 'error':
+                    detail = session.status_detail()
+                    if detail:
+                        state = 'error ' + detail
+                conn.sendall(state.encode('ascii', 'replace'))
             except (OSError, UnicodeError):
                 continue
 

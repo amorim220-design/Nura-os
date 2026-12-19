@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """TV + som persistente: config, runtime e honestidade sem receptor."""
 import os
+import socket
 import sys
 import tempfile
 import threading
@@ -70,6 +71,29 @@ with tempfile.TemporaryDirectory() as td:
     stop.set()
     live = Path(td) / "live"
     check("sem video live nao inventa arquivo", not live.exists())
+
+# CANDV: sem receptor, socket responde blocked sem-receptor
+with tempfile.TemporaryDirectory() as td:
+    runtime = Path(td) / "tv-audio"
+    t = threading.Thread(
+        target=svc.serve_blocked,
+        args=(runtime, "sem-receptor", {os.getuid()}), daemon=True)
+    t.start()
+    sock_path = str(runtime / "app" / "toggle")
+    for _ in range(50):
+        if os.path.exists(sock_path):
+            break
+        import time; time.sleep(0.02)
+    def ask(cmd):
+        with socket.socket(socket.AF_UNIX) as c:
+            c.settimeout(2)
+            c.connect(sock_path)
+            c.sendall(cmd.encode())
+            return c.recv(256).decode()
+    check("sem receptor responde blocked sem-receptor",
+          ask("status") == "blocked sem-receptor")
+    check("start sem receptor nao finge live",
+          ask("start") == "blocked sem-receptor")
 
 print("FALHAS:", falhas if falhas else "nenhuma")
 sys.exit(1 if falhas else 0)

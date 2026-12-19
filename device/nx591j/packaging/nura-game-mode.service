@@ -11,7 +11,11 @@ Type=simple
 # servico: recusa >=55 C, desliga e restaura sozinho >=60 C.
 Environment=NURA_GAME_MODE_DESKTOP_UID=10000
 RuntimeDirectory=nura/game-mode
+# CANDV 19/12/2026: servico root + 0750 root:root = desktop (dev)
+# nao atravessava o diretorio e o cartao dizia indisponivel.
+# Grupo dev mantem 0750 e deixa o socket alcancavel.
 RuntimeDirectoryMode=0750
+RuntimeDirectoryGroup=dev
 ExecStart=/usr/bin/python3 -B /usr/share/nura/game_mode_service.py
 Restart=on-failure
 RestartSec=2

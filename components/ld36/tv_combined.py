@@ -34,14 +34,19 @@ def _read_label(sock, deadline_s=0.3):
             return 'offline'
         if text in LABELS:
             return text
+        # "error <detalhe>" / "blocked sem-receptor": primeira
+        # palavra completa ja decide o estado.
+        head, sep, _detail = text.partition(' ')
+        if sep and head in LABELS:
+            return head
         if buf and not any(label.startswith(text) for label in LABELS):
             return 'offline'
         remaining = end - time.monotonic()
-        if remaining <= 0 or len(buf) >= 32:
+        if remaining <= 0 or len(buf) >= 256:
             return 'offline'
         try:
             sock.settimeout(remaining)
-            chunk = sock.recv(32 - len(buf))
+            chunk = sock.recv(256 - len(buf))
         except OSError:
             return 'offline'
         if not chunk:

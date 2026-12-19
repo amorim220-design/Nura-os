@@ -586,27 +586,44 @@ LD36_STATES = {
 }
 
 
-def ld36_request(cmd="status", path=LD36_SOCKET):
-    """Uma palavra fixa ao servico; devolve o estado ou 'offline'."""
+def ld36_request_detail(cmd="status", path=LD36_SOCKET):
+    """Uma palavra fixa; devolve (estado, detalhe).
+
+    Em erro o servico expoe a ultima linha do filho apos o estado
+    ("error <detalhe>", CANDV 19/12/2026); servico antigo responde
+    so a palavra e o detalhe vem vazio.
+    """
     import socket as _socket
     try:
         with _socket.socket(_socket.AF_UNIX) as s:
             s.settimeout(0.3)
             s.connect(path)
             s.sendall(cmd.encode("ascii"))
-            value = s.recv(32).decode("ascii").strip()
-            return value if value in LD36_STATES else "offline"
+            parts = s.recv(256).decode("ascii", "replace") \
+                .strip().split(None, 1)
     except (OSError, UnicodeError):
-        return "offline"
+        return "offline", ""
+    if not parts or parts[0] not in LD36_STATES:
+        return "offline", ""
+    return parts[0], (parts[1] if len(parts) > 1 else "")
+
+
+def ld36_request(cmd="status", path=LD36_SOCKET):
+    return ld36_request_detail(cmd, path)[0]
 
 
 def probe_ld36(path=LD36_SOCKET):
-    state = ld36_request("status", path)
+    state, detail = ld36_request_detail("status", path)
     value, label = LD36_STATES[state]
+    if state == "offline":
+        reason = "servico nura-ld36 nao responde em " + path
+    elif state == "error" and detail:
+        reason = detail
+    else:
+        reason = ""
     return {"available": state != "offline", "state": state,
-            "value": value, "label": label,
-            "reason": "" if state != "offline" else
-            "servico nura-ld36 nao responde em " + path}
+            "value": value, "label": label, "reason": reason,
+            "detail": detail}
 
 
 def _ld36_action(state, path=LD36_SOCKET):
@@ -635,22 +652,41 @@ TV_AUDIO_STATES = {
 }
 
 
-def tv_audio_request(cmd="status", path=TV_AUDIO_SOCKET):
+TV_AUDIO_BLOCKED = {
+    "sem-receptor": "sem receptor Bluetooth configurado em "
+                    "/etc/nura/tv-audio.conf",
+}
+
+
+def tv_audio_request_detail(cmd="status", path=TV_AUDIO_SOCKET):
+    """(estado, detalhe); blocked traz o motivo ("blocked sem-...")."""
     import socket as _socket
     try:
         with _socket.socket(_socket.AF_UNIX) as s:
             s.settimeout(0.3)
             s.connect(path)
             s.sendall(cmd.encode("ascii"))
-            value = s.recv(32).decode("ascii").strip()
-            return value if value in TV_AUDIO_STATES else "offline"
+            parts = s.recv(256).decode("ascii", "replace") \
+                .strip().split(None, 1)
     except (OSError, UnicodeError):
-        return "offline"
+        return "offline", ""
+    if not parts or parts[0] not in TV_AUDIO_STATES:
+        return "offline", ""
+    return parts[0], (parts[1] if len(parts) > 1 else "")
+
+
+def tv_audio_request(cmd="status", path=TV_AUDIO_SOCKET):
+    return tv_audio_request_detail(cmd, path)[0]
 
 
 def probe_tv_audio(video_path=LD36_SOCKET, audio_path=TV_AUDIO_SOCKET):
-    audio = tv_audio_request("status", audio_path)
+    audio, detail = tv_audio_request_detail("status", audio_path)
     video = ld36_request("status", video_path)
+    if audio == "blocked" and detail in TV_AUDIO_BLOCKED:
+        # Sem receptor nao e "inicie a TV": motivo real, sem acao.
+        return {"available": True, "state": "blocked",
+                "value": "sem receptor", "label": "",
+                "reason": TV_AUDIO_BLOCKED[detail]}
     if audio == "offline":
         return {"available": False, "state": "offline",
                 "value": TV_AUDIO_STATES["offline"][0], "label": "",

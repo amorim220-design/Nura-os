@@ -118,6 +118,23 @@ for tree in (os.path.join("v9", "src"),):
               and audio.commands[-1] == "stop" and svc.commands[-1] == "stop")
         audio.srv.close()
 
+        # CANDV: error expoe detalhe; tv sem receptor diz o motivo
+        svc.state = "error handshake AOA timeout"
+        probe = cc.probe_ld36(path)
+        check(label + " ld36 error com detalhe no motivo",
+              probe["state"] == "error"
+              and "handshake AOA" in probe["reason"])
+        svc.state = "idle"
+        audio2 = FakeService(os.path.join(td, "audio2.sock"))
+        audio2.state = "blocked sem-receptor"
+        probe = cc.probe_tv_audio(path, audio2.path)
+        check(label + " tv+som sem receptor com motivo real",
+              probe["state"] == "blocked"
+              and probe["value"] == "sem receptor"
+              and "tv-audio.conf" in probe["reason"]
+              and probe["label"] == "")
+        audio2.srv.close()
+
         svc.srv.close()
 
     # cartao registrado em build_controls (servico real ausente aqui:
