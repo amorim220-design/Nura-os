@@ -268,12 +268,28 @@ def allowed_uids():
     return uids
 
 
+def fix_runtime_dir(directory):
+    """Diretorio do socket atravessavel pelo desktop (grupo dev).
+
+    CANDW 19/12/2026: RuntimeDirectoryGroup nao existe no systemd
+    262 do aparelho; sem isto o diretorio nasce root:root 0750 e o
+    desktop leva PermissionError antes de chegar ao socket.
+    """
+    os.makedirs(directory, exist_ok=True)
+    os.chmod(directory, 0o750)
+    try:
+        import grp
+        os.chown(directory, -1, grp.getgrnam('dev').gr_gid)
+    except (KeyError, OSError):
+        pass
+
+
 def serve(path=SOCKET_PATH, service=None, uids=None):
     service = service or GameMode()
     uids = allowed_uids() if uids is None else set(uids)
     directory = os.path.dirname(path)
     if directory:
-        os.makedirs(directory, exist_ok=True)
+        fix_runtime_dir(directory)
     try:
         os.unlink(path)
     except FileNotFoundError:

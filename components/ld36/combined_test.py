@@ -173,6 +173,19 @@ class RobustnessTest(unittest.TestCase):
             signal.alarm(0)
             signal.signal(signal.SIGALRM, old)
 
+    def test_capture_env_carrega_cookie_do_xorg(self):
+        # CANDW 19/12/2026: captura sem XAUTHORITY recusada pelo
+        # Xorg autenticado apos handshake completo.
+        account = Mock(pw_dir='/home/dev')
+        mode = Mock(fps=55, bitrate=30000000)
+        with patch.dict(os.environ, {}, clear=True):
+            env = screen_link.capture_env(account, ':0', mode)
+        self.assertEqual(env['XAUTHORITY'], '/run/nura/xauthority')
+        self.assertEqual(env['DISPLAY'], ':0')
+        with patch.dict(os.environ, {'XAUTHORITY': '/tmp/cookie'}):
+            env = screen_link.capture_env(account, ':0', mode)
+        self.assertEqual(env['XAUTHORITY'], '/tmp/cookie')
+
     def test_heartbeats_fragmented_coalesced_and_many(self):
         r, w = os.pipe()
         pending = Queue(512)

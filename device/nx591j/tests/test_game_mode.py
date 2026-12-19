@@ -171,12 +171,21 @@ with tempfile.TemporaryDirectory() as td:
     t.join(timeout=2)
     srv.close()
 
-# CANDV 19/12/2026: diretorio do socket alcancavel pelo desktop
+# CANDV/CANDW 19/12/2026: diretorio do socket alcancavel pelo
+# desktop. RuntimeDirectoryGroup nao existe no systemd 262 do
+# aparelho; quem acerta grupo/modo e o servico ao subir.
 unit = open(os.path.join(ROOT, "device/nx591j/packaging",
                          "nura-game-mode.service")).read()
-check("unidade RuntimeDirectoryGroup=dev",
-      "RuntimeDirectoryGroup=dev" in unit)
+check("unidade sem RuntimeDirectoryGroup inexistente",
+      "RuntimeDirectoryGroup=" not in unit)
 check("unidade mantem RuntimeDirectoryMode=0750",
       "RuntimeDirectoryMode=0750" in unit)
+import stat as _stat
+import tempfile as _tempfile
+with _tempfile.TemporaryDirectory() as _td:
+    _rt = os.path.join(_td, "game-mode")
+    gm.fix_runtime_dir(_rt)
+    check("fix_runtime_dir modo 0750",
+          _stat.S_IMODE(os.stat(_rt).st_mode) == 0o750)
 
 print("OK %d checks" % len(CHECKS))

@@ -67,6 +67,19 @@ def read_frame_header(stream):
     return n
 
 
+def capture_env(account, display, mode):
+    # CANDW 19/12/2026: Xorg autenticado (-auth, sem -ac desde a
+    # CANDV) recusou a captura sem cookie: "Authorization required"
+    # apos handshake completo. Mesmo caminho de nura-shell/nura-wake.
+    return dict(HOME=account.pw_dir, PATH='/usr/sbin:/usr/bin:/bin',
+                DISPLAY=display, LD36_DISPLAY=display,
+                XAUTHORITY=os.environ.get('XAUTHORITY',
+                                          '/run/nura/xauthority'),
+                GST_REGISTRY_UPDATE='no', GST_REGISTRY_FORK='no',
+                LD36_SHM='1', LD36_STAR_FPS=str(mode.fps),
+                LD36_STAR_BITRATE=str(mode.bitrate))
+
+
 def send(session, tx, rx):
     angle = int(os.environ.get('LD36_ANGLE', '90'))
     if angle not in (0, 90, 180, 270):
@@ -90,10 +103,7 @@ def send(session, tx, rx):
     if not (display.startswith(':')
             and display[1:].replace('.', '', 1).isdigit()):
         raise ValueError('LD36_DISPLAY must be a local display like :0')
-    env = dict(HOME=account.pw_dir, PATH='/usr/sbin:/usr/bin:/bin', DISPLAY=display,
-               LD36_DISPLAY=display,
-               GST_REGISTRY_UPDATE='no', GST_REGISTRY_FORK='no', LD36_SHM='1',
-               LD36_STAR_FPS=str(mode.fps), LD36_STAR_BITRATE=str(mode.bitrate))
+    env = capture_env(account, display, mode)
     if continuous:
         # Captura adaptativa em modo continuo (count=0 + LD36_CONTROL):
         # quadro estatico nao gasta encode, cadencia cai sob CPU/calor.
