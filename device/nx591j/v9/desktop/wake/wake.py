@@ -24,7 +24,13 @@ Defesa em profundidade (bug 16/12/2026: tela apagou e nao acordou):
   controle daqui (xset com XAUTHORITY, reafirmado periodicamente e
   com retry se a primeira tentativa falhar) e acordar tenta reatar
   o toque via xinput. Instancia unica (flock): servico systemd e
-  supervisor do desktop nao disputam capa/brilho ao mesmo tempo.
+  supervisor do desktop nao disputam capa/brilho ao mesmo tempo;
+- log proprio /run/nura/wake.log (padrao nura_log, Etapa A GPU
+  19/12/2026): antes tudo ia para stderr -> journal, que nao sobe
+  no aparelho, e blank/wake/reataque ficavam invisiveis justamente
+  na sessao que precisa provar toque apos acordar. Arquivo 0640
+  grupo dev (legivel sem root), teto e carimbo monotonico do
+  nura_log; sem o helper, cai para stderr e nunca derruba o blank.
 """
 import ctypes as C
 import fcntl
@@ -52,6 +58,29 @@ SLEEP_RETRY = 30.0      # falha ao escurecer: retenta em 30 s, nao em 600
 RESTORE_RETRY = 1.0     # falha ao restaurar brilho: no maximo 1 tentativa/s
 HEARTBEAT = Path(os.environ.get('NURA_WAKE_HEARTBEAT', '/tmp/nura-wake.heartbeat'))
 XAUTHORITY_PADRAO = '/run/nura/xauthority'
+DEFAULT_LOG = '/run/nura/wake.log'
+# Lido na importacao: drop_privileges limpa o ambiente depois.
+WAKE_LOG = os.environ.get('NURA_WAKE_LOG', DEFAULT_LOG)
+
+try:
+    import nura_log
+except ImportError:
+    # Instalado: wake em /usr/share/nura/desktop/wake/, helper em
+    # /usr/share/nura/src/ (e /usr/share/nura/); no repo, helper em
+    # v9/src/. O relativo ../../src cobre os dois layouts sem o
+    # instalador precisar copiar nura_log.py para ca. Nunca
+    # /run/nura no sys.path (gravavel em runtime).
+    _aqui = os.path.dirname(os.path.abspath(__file__))
+    for _cand in (os.path.join(_aqui, '..', '..', 'src'),
+                  os.path.join(_aqui, '..', '..'),
+                  '/usr/share/nura/src', '/usr/share/nura'):
+        if os.path.isfile(os.path.join(_cand, 'nura_log.py')):
+            sys.path.insert(0, os.path.normpath(_cand))
+            break
+    try:
+        import nura_log
+    except ImportError:
+        nura_log = None  # log cai para stderr; blank nao pode cair
 DPMS_REAFIRMA = 60.0    # reafirma "sem DPMS do Xorg" a cada minuto
 
 
@@ -67,7 +96,49 @@ def ensure_x_env(environ=None, cookie=XAUTHORITY_PADRAO):
 
 
 def log(msg):
+    """Log proprio /run/nura/wake.log (nura_log); nunca levanta.
+
+    0640 grupo dev: o diagnostico (dev, sem root) le blank/wake/
+    reataque apos a sessao. Stdout do nura_log e descartado pela
+    unidade (StandardOutput=null) e pelo supervisor do desktop
+    (DEVNULL); quem vale e o arquivo. Sem helper, stderr.
+    """
+    if nura_log is not None:
+        try:
+            nura_log.write_log('wake', msg, path=WAKE_LOG)
+            return
+        except Exception:
+            pass
     print('nura-wake: %s' % msg, file=sys.stderr, flush=True)
+
+
+def _prepare_log_file(path=None, uid=None, gid=None):
+    """Garante wake.log gravavel/legivel por dev apos o drop.
+
+    Se o processo nasce root, as primeiras linhas criam o arquivo
+    root:dev 0640 -- grupo so le, e apos drop_privileges o dev nao
+    conseguiria mais anexar (o log pararia em silencio). Antes do
+    drop, entrega o arquivo ao dev. Como dev (unidade/supervisor)
+    so confirma modo. Nunca levanta; retorna True se preparou.
+    """
+    path = WAKE_LOG if path is None else path
+    try:
+        directory = os.path.dirname(path)
+        if directory:
+            os.makedirs(directory, mode=0o750, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o640)
+        try:
+            os.fchmod(fd, 0o640)
+            if uid is None and os.geteuid() == 0:
+                user = pwd.getpwnam('dev')
+                uid, gid = user.pw_uid, user.pw_gid
+            if uid is not None:
+                os.fchown(fd, uid, -1 if gid is None else gid)
+        finally:
+            os.close(fd)
+        return True
+    except (OSError, KeyError):
+        return False
 
 
 _logged_once = set()
@@ -248,25 +319,41 @@ def reenable_touch(runner=None, which=shutil.which):
     runner = runner or subprocess.run
     exe = which('xinput')
     if not exe:
+        # Silencio aqui ja custou diagnostico (Etapa A): sem o
+        # binario o reataque nem tenta, e isso tem que estar no log.
+        log_once('xinput-ausente',
+                 'xinput ausente: reataque do toque indisponivel '
+                 '(binario nao encontrado no PATH)')
         return 0
     ensure_x_env()
     try:
         listing = runner([exe, 'list'], timeout=3,
                          capture_output=True, text=True).stdout or ''
     except (OSError, subprocess.SubprocessError) as exc:
-        log('xinput list falhou: %s' % exc)
+        log('reataque xinput: list falhou: %s' % exc)
         return 0
-    reatados = 0
-    for dev_id in xinput_touch_ids(listing):
+    ids = xinput_touch_ids(listing)
+    if not ids:
+        # Assinatura do Xorg que descartou o evdev no blank: nem
+        # aparece no xinput. Registrar separa isso de "reataque ok
+        # mas toque morto" na leitura pos-sessao.
+        log('reataque xinput: nenhum dispositivo de toque na '
+            'listagem (Xorg descartou o evdev?)')
+        return 0
+    reatados = []
+    for dev_id in ids:
         try:
             if runner([exe, 'enable', dev_id],
                       timeout=3).returncode == 0:
-                reatados += 1
+                reatados.append(dev_id)
+            else:
+                log('reataque xinput: enable %s recusado' % dev_id)
         except (OSError, subprocess.SubprocessError) as exc:
-            log('xinput enable %s falhou: %s' % (dev_id, exc))
+            log('reataque xinput: enable %s falhou: %s' % (dev_id, exc))
     if reatados:
-        log('toque reatado via xinput (%d dispositivo(s))' % reatados)
-    return reatados
+        log('reataque xinput: toque reatado (%d dispositivo(s), '
+            'id=%s)' % (len(reatados), ','.join(reatados)))
+    return len(reatados)
 
 
 def acquire_single_instance(paths=None):
@@ -461,7 +548,7 @@ class WakeController:
         if not self.set_b(1):
             log('nao consegui reduzir o brilho; capa preta mantida')
         self.last = now
-        print('dim', flush=True)
+        log('blank: tela escura (brilho salvo %s)' % self.saved)
         return True
 
     def wake(self, now):
@@ -478,7 +565,7 @@ class WakeController:
             self.restore_pending = False
             self._restore_logged = False
             self.release_at = now + 0.35
-            print('awake', flush=True)
+            log('wake: brilho restaurado para %s' % target)
             return True
         # Nao desiste: continua escuro mas retenta com backoff (o tick
         # roda a cada 0,25 s; sem isso o helper sudo era martelado),
@@ -580,6 +667,7 @@ def run():
         log('outra instancia do wake ja esta viva; saindo')
         return
     inputs = open_inputs()
+    _prepare_log_file()  # antes do drop: wake.log fica do dev
     drop_privileges()
     ensure_x_env()
     # Sonda pos-drop (M20): sem escrita direta no backlight, o caminho
@@ -609,7 +697,8 @@ def run():
     buffers = {}
     last_reopen = time.monotonic()
     last_dpms = last_reopen
-    print('ready', flush=True)
+    log('ready: blank/wake sob controle NurArm (idle %ss, log %s)'
+        % (IDLE, WAKE_LOG))
     try:
         while True:
             try:
@@ -626,6 +715,7 @@ def run():
                 log_once('heartbeat', 'heartbeat falhou: %s' % exc)
             action = requests.pop(0) if requests else None
             if action == 'stop':
+                log('stop: encerrando (SIGTERM)')
                 return
             for fd in ready:
                 try:

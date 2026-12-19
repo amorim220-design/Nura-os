@@ -12,13 +12,21 @@ User=dev
 SupplementaryGroups=input video
 Environment=DISPLAY=:0
 Environment=XAUTHORITY=/run/nura/xauthority
+# '+' = root so para preparar diretorio/arquivo do log legiveis
+# por dev desde o boot; o servico em si roda como dev.
+ExecStartPre=+/bin/sh -c 'install -d -o root -g dev -m 0750 /run/nura && touch /run/nura/wake.log && chown dev:dev /run/nura/wake.log && chmod 0640 /run/nura/wake.log'
 ExecStart=/usr/bin/python3 -B /usr/share/nura/desktop/wake/wake.py
 # Se cair com a tela escura, volta sozinho: nunca deixar o painel
 # apagado sem processo de wake.
 Restart=always
 RestartSec=2
-StandardOutput=journal
-StandardError=journal
+# Journal do aparelho nao sobe (socket ausente, CANDW 19/12/2026):
+# log proprio /run/nura/wake.log (nura_log, 0640 grupo dev, teto,
+# carimbo monotonico) com blank/wake/reataque/xinput ausente.
+# Stdout fora do caminho; stderr anexa no mesmo arquivo so para
+# traceback nao se perder.
+StandardOutput=null
+StandardError=append:/run/nura/wake.log
 
 [Install]
 # CANDW 19/12/2026: wake desabilitado com o shell no ar = DPMS

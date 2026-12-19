@@ -75,7 +75,12 @@ aparelho; é item para aparelho futuro com Vulkan aberto. O
 toggle Modo jogo vale igual para port web (CPU + prioridade,
 travas térmicas/bateria do serviço). Abrir usa o Chromium do
 sistema no perfil padrão (saves e permissão da pasta do jogo
-persistem), sem `--no-sandbox`.
+persistem), sem `--no-sandbox`. As flags de GPU/WebGL do
+Chromium (`--enable-gpu-rasterization`, `--ignore-gpu-blocklist`;
+no desktop, também a retirada do `--disable-gpu`) ficam atrás da
+chave `NURA_CHROMIUM_GPU=on`, desligada por padrão: sem a chave o
+comando é o de sempre. A chave não liga a GPU — só prepara o
+caminho para a sessão de validação com a GPU ligada no DT.
 
 ## Botão "Modo jogo" por jogo
 
@@ -118,7 +123,9 @@ Nunca é forçado: recusou, o dono decide jogar sem ou cancelar.
 - **GPU/aceleração**: o botão não liga a GPU — isso é device
   tree/imagem de boot, candidata própria com bateria cheia,
   rollback e OK separado. A faixa de estado mostra GPU
-  presente/ausente e aceleração real (`graphics_status`); sem
+  presente/ausente e aceleração real (`graphics_status`, leitura
+  DT + render node do `nura_gpu` — card/conector do display não
+  prova GPU); sem
   GPU na build, o modo jogo é CPU + prioridade, e a tela diz
   isso sem fingir.
 

@@ -30,6 +30,9 @@ sys.exit(0 if nura_recovery.should_fallback() else 1)"; then
         ewarn "NURA shell: falhas repetidas -> modo recuperacao (console)"
         return 1
     fi
+    # Teto do cache do Chromium no overlay (Etapa A GPU): como dev,
+    # antes do desktop; falha aqui nunca bloqueia o boot.
+    su dev -s /bin/sh -c 'HOME=/home/dev /usr/bin/python3 -B /usr/share/nura/nura-cache-limpeza.py' || true
     # Intro NurArm + barra real: dentro do shell (--boot-progress).
 }
 

@@ -125,7 +125,50 @@ with tempfile.TemporaryDirectory() as td:
     check("sysfs governors", gm.cpu_governors(td)[0][1] == "schedutil")
     check("sysfs temp miligraus", gm.max_temp_c(td) == 47.0)
     check("sysfs bateria", gm.battery(td) == (84, True))
-    check("sysfs sem gpu", gm.gpu_present(td, td) is False)
+    check("sysfs sem gpu", gm.gpu_present(td, td, td) is False)
+
+# GPU honesta (Etapa A): render node do display msm existe mesmo com
+# a Adreno disabled no DT -- gpu=on so com DT habilitado + render.
+def _arvore_gpu(td, status, render=True, no="gpu@1c00000",
+                compatible=b"qcom,adreno-510.0\x00qcom,adreno\x00"):
+    sysr = os.path.join(td, "sys")
+    devr = os.path.join(td, "dev")
+    procr = os.path.join(td, "proc")
+    if render:
+        os.makedirs(os.path.join(devr, "dri"))
+        open(os.path.join(devr, "dri", "renderD128"), "w").close()
+    if status is not None:
+        node = os.path.join(procr, "device-tree", "soc", no)
+        os.makedirs(node)
+        if compatible is not None:
+            open(os.path.join(node, "compatible"), "wb").write(compatible)
+        if status:
+            open(os.path.join(node, "status"), "wb").write(
+                status.encode() + b"\x00")
+    return sysr, devr, procr
+
+with tempfile.TemporaryDirectory() as td:
+    check("DT disabled + render do display = gpu off",
+          gm.gpu_present(*_arvore_gpu(td, "disabled")) is False)
+with tempfile.TemporaryDirectory() as td:
+    check("DT okay + render = gpu on",
+          gm.gpu_present(*_arvore_gpu(td, "okay")) is True)
+with tempfile.TemporaryDirectory() as td:
+    check("DT sem status + render = gpu on",
+          gm.gpu_present(*_arvore_gpu(td, "")) is True)
+with tempfile.TemporaryDirectory() as td:
+    check("DT okay sem render = gpu off",
+          gm.gpu_present(*_arvore_gpu(td, "okay", render=False))
+          is False)
+with tempfile.TemporaryDirectory() as td:
+    check("sem DT + render decide (dev x86)",
+          gm.gpu_present(*_arvore_gpu(td, None)) is True)
+with tempfile.TemporaryDirectory() as td:
+    # gpucc e clock controller, nao a GPU: DT legivel sem no de GPU
+    check("so gpucc no DT + render = gpu off",
+          gm.gpu_present(*_arvore_gpu(
+              td, "okay", no="gpucc@1930000",
+              compatible=b"qcom,gcc-msm8976\x00")) is False)
 
 # cartao: offline honesto, parse do protocolo
 if cc is not None:

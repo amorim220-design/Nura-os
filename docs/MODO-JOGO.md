@@ -6,8 +6,11 @@ Cartão **Modo jogo** no Control Center, para jogos nativos Linux.
 
 - Liga o governor `performance` nas CPUs online e restaura
   exatamente os governors anteriores ao desligar.
-- Mostra o estado real da GPU: `gpu=on` só quando o render node
-  DRM existe. Este serviço **não liga a GPU** — isso é device
+- Mostra o estado real da GPU: `gpu=on` só com o nó da Adreno
+  habilitado no device tree **e** o render node DRM presente
+  (`nura_gpu`). Render node sozinho não conta: o display msm
+  registra um mesmo com a GPU `disabled` no DT, e era isso que
+  fazia o `gpu=on` mentir. Este serviço **não liga a GPU** — isso é device
   tree/imagem de boot, com validação física própria (bateria
   cheia, rollback à mão, OK separado). Sem GPU, o modo jogo é
   CPU e o cartão diz isso, sem fingir.

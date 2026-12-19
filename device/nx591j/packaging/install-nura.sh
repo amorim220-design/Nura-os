@@ -32,6 +32,10 @@
 #      /usr/share/nura/xorg/ + drivers evdev/modesetting listados,
 #      SEM habilitar (glamor nao entra persistente sem validacao
 #      fisica; ver packaging/nura-xorg-glamor.conf)
+#   6b. garante xinput (reataque do toque pos-wake) e scrot
+#      (screenshot de diagnostico) e o teto do cache do Chromium
+#      no overlay (nura-cache-limpeza no ExecStartPre do shell;
+#      Etapa A da frente GPU estavel, 19/12/2026)
 #   7. NAO habilita o desktop no boot (isso e um passo separado,
 #      autorizado a parte)
 #   8. registra tudo em /var/log/nura-install.log
@@ -135,6 +139,7 @@ for f in v9/src/nura_shell.py v9/src/nura_terminal.py v9/src/nura_recovery.py \
          packaging/game_mode_service.py \
          packaging/nura-game-mode.service packaging/nura-game-mode.initd \
          packaging/nura-shell.initd packaging/nura-xauth.py packaging/nura-xorg \
+         packaging/nura-cache-limpeza.py \
          v9/src/nura_log.py \
          packaging/nura-xorg-glamor.conf; do
     if [ ! -f "$SRC/$f" ]; then
@@ -324,9 +329,9 @@ if [ "$DRY" = "1" ]; then
     say "(dry-run) TV + som: apk add --no-cache pulseaudio pulseaudio-utils bluez bluez-systemd bluez-alsa bluez-alsa-systemd bluez-alsa-utils alsa-utils alsa-utils-systemd alsa-plugins-pulse (falha = aviso, video segue)"
     say "(dry-run) voz Jarvis: apk add --no-cache alsa-utils espeak-ng (falha = aviso; whisper/piper e modelos sao opcionais do dono; sem PCM fisico a voz segue indisponivel)"
     say "(dry-run) SSH rede local: apk add --no-cache openssh se nao houver sshd/sshd.pam/ssh-keygen (falha = aviso, toggle mostra bloqueado)"
-    say "(dry-run) ferramentas assumidas: apk add --no-cache xset util-linux iw se ausentes (rfkill mora no util-linux) (xset = blank sob controle NurArm; rfkill/iw = cartoes Wi-Fi/Bluetooth)"
+    say "(dry-run) ferramentas assumidas: apk add --no-cache xset util-linux iw xinput scrot se ausentes (rfkill mora no util-linux) (xset = blank sob controle NurArm; rfkill/iw = cartoes Wi-Fi/Bluetooth; xinput = reataque do toque pos-wake; scrot = screenshot de diagnostico, ~20 KiB no Alpine, ffmpeg nao cabe no overlay)"
     say "(dry-run) captura/navegador assumidos: apk add --no-cache chromium libx11 libxext alsa-lib gstreamer gst-plugins-base gst-plugins-bad so do que faltar (ja presentes na imagem = apk pulado)"
-    say "(dry-run) verificacao final confere binarios/libs assumidos (bluetoothd bluetoothctl bluealsad pulseaudio parec xset ssh-keygen rfkill iw chromium libX11 libXext GStreamer/openh264) e falha alto listando o que falta, com o pacote"
+    say "(dry-run) verificacao final confere binarios/libs assumidos (bluetoothd bluetoothctl bluealsad pulseaudio parec xset ssh-keygen rfkill iw xinput scrot chromium libX11 libXext GStreamer/openh264) e falha alto listando o que falta, com o pacote"
     run mkdir -p "$DEST" "$CONF" "$STATE/backup"
     say "(dry-run) backup da instalacao anterior em $STATE/backup (se houver)"
     run cp -r "$SRC/v9/src" "$DEST/"
@@ -378,6 +383,8 @@ if [ "$DRY" = "1" ]; then
     run install -o root -g root -m 0644 "$SRC/packaging/power_broker.py" "$DEST/power_broker.py"
     run install -o root -g root -m 0644 "$SRC/packaging/ssh_rede_service.py" "$DEST/ssh_rede_service.py"
     run install -o root -g root -m 0644 "$SRC/packaging/game_mode_service.py" "$DEST/game_mode_service.py"
+    run install -o root -g root -m 0644 "$SRC/packaging/nura-cache-limpeza.py" "$DEST/nura-cache-limpeza.py"
+    say "(dry-run) cache Chromium: teto de 64 MiB podado no ExecStartPre do nura-shell (so diretorios de cache; saves/dados do dono intactos; Chromium rodando = pula)"
     run install -o root -g root -m 0644 "$SRC/v9/src/nura_log.py" "$DEST/nura_log.py"
     say "(dry-run) log proprio por servico: nura_log.py tambem em $DEST/ld36/ (journal do aparelho nao sobe; /run/nura/<servico>.log 0640 grupo dev)"
     say "(dry-run) docs apontadas pelas unidades (MODO-JOGO/SSH-REDE-LOCAL/BROKER-ENERGIA/API-NURA) copiadas da raiz do repo para $DEST/docs/"
@@ -500,15 +507,20 @@ fi
 
 # Ferramentas pequenas assumidas pelo codigo: xset (blank sob
 # controle NurArm, sem ele o DPMS padrao mata o toque -- CANDW),
-# rfkill/iw (cartoes Wi-Fi/Bluetooth do Control Center).
+# rfkill/iw (cartoes Wi-Fi/Bluetooth do Control Center), xinput
+# (reataque do toque pos-wake do PR #49 chama `xinput enable` e o
+# binario nao existia no aparelho) e scrot (screenshot de
+# diagnostico da Etapa A GPU: pacote Alpine community ~20 KiB;
+# ffmpeg e pesado demais para o overlay de 256 MB).
 FERRAMENTAS_PKG_OK=1
-if tem_binario xset && tem_binario rfkill && tem_binario iw; then
-    say "xset + rfkill + iw ja presentes; apk pulado"
-elif apk_instala_lista xset util-linux iw; then
-    say "pacotes instalados: xset util-linux (rfkill) iw"
+if tem_binario xset && tem_binario rfkill && tem_binario iw && \
+   tem_binario xinput && tem_binario scrot; then
+    say "xset + rfkill + iw + xinput + scrot ja presentes; apk pulado"
+elif apk_instala_lista xset util-linux iw xinput scrot; then
+    say "pacotes instalados: xset util-linux (rfkill) iw xinput scrot"
 else
     FERRAMENTAS_PKG_OK=0
-    say "AVISO: nao consegui instalar xset/rfkill/iw (offline ou repo); a verificacao final vai falhar alto listando o que falta"
+    say "AVISO: nao consegui instalar xset/rfkill/iw/xinput/scrot (offline ou repo); a verificacao final vai falhar alto listando o que falta"
 fi
 
 # Captura LD36 + navegador assumidos: chromium (Game Hub/ports
@@ -918,6 +930,9 @@ fi
 install -o root -g root -m 0644 "$SRC/packaging/power_broker.py" "$DEST/power_broker.py"
 install -o root -g root -m 0644 "$SRC/packaging/ssh_rede_service.py" "$DEST/ssh_rede_service.py"
 install -o root -g root -m 0644 "$SRC/packaging/game_mode_service.py" "$DEST/game_mode_service.py"
+# Teto do cache do Chromium no overlay (Etapa A GPU): chamado no
+# ExecStartPre do nura-shell, como dev, antes do desktop subir.
+install -o root -g root -m 0644 "$SRC/packaging/nura-cache-limpeza.py" "$DEST/nura-cache-limpeza.py"
 # Log proprio (nura_log): ao lado de cada servico que o importa --
 # $DEST (game-mode/ssh-rede), $DEST/ld36 (ld36/tv-audio) e
 # $DEST/src (shell/assistente, via cp -r de v9/src).
@@ -973,6 +988,7 @@ for f in "$DEST/src/nura_shell.py" "$DEST/src/nura_terminal.py" \
          /usr/bin/nura-brightness /usr/bin/nura-update /usr/bin/nura-verify-update \
          /usr/bin/nura-power /usr/bin/nura-charge-control \
          "$DEST/power_broker.py" "$DEST/ssh_rede_service.py" "$DEST/game_mode_service.py" \
+         "$DEST/nura-cache-limpeza.py" \
          "$DEST/nura_log.py" "$DEST/src/nura_log.py" \
          "$DEST/nura-xauth.py" /usr/bin/nura-xorg \
          "$DEST/xorg/nura-xorg-glamor.conf"; do
@@ -1119,6 +1135,8 @@ conferir_binario xset xset
 conferir_binario ssh-keygen openssh
 conferir_binario rfkill util-linux
 conferir_binario iw iw
+conferir_binario xinput xinput
+conferir_binario scrot scrot
 conferir_binario chromium chromium
 conferir_lib libX11.so.6 libx11
 conferir_lib libXext.so.6 libxext
@@ -1166,8 +1184,9 @@ if [ "$TV_AUDIO_PKG_OK" != "1" ]; then
     say "AVISO: pacotes TV + som ausentes; instale pulseaudio pulseaudio-utils bluez bluez-alsa alsa-utils antes de testar o som"
 fi
 if [ "$FERRAMENTAS_PKG_OK" != "1" ]; then
-    say "AVISO: xset/rfkill/iw ausentes; instale xset util-linux iw (sem xset o blank nao fica sob controle NurArm)"
+    say "AVISO: xset/rfkill/iw/xinput/scrot ausentes; instale xset util-linux iw xinput scrot (sem xset o blank nao fica sob controle NurArm; sem xinput o toque nao reata pos-wake)"
 fi
+say "cache do Chromium com teto de 64 MiB no overlay (poda no ExecStartPre do nura-shell; log /run/nura/cache.log)"
 say "sessao de teste explicita (com rollback a mao): nura-xorg :0 -config $DEST/xorg/nura-xorg-glamor.conf"
 if [ "$GLAMOR_DRIVER_OK" != "1" ]; then
     say "AVISO: drivers evdev/modesetting ausentes; instale xf86-input-evdev e xf86-video-modesetting antes de qualquer teste glamor"

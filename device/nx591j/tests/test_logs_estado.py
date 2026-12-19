@@ -91,6 +91,7 @@ with tempfile.TemporaryDirectory() as td:
             ("nura-ld36.service", "ld36", "root"),
             ("nura-tv-audio.service", "tv-audio", "root"),
             ("nura-ssh-rede.service", "ssh-rede", "dev"),
+            ("nura-wake.service", "wake", "dev"),
             ("nura-shell.service", "shell", "dev")):
         texto = ler(NX, "packaging", unidade)
         check("%s sem journal, log proprio" % unidade,
@@ -107,6 +108,7 @@ with tempfile.TemporaryDirectory() as td:
             (("packaging", "game_mode_service.py"), "game-mode"),
             (("packaging", "ssh_rede_service.py"), "ssh-rede"),
             (("v9", "src", "nura_shell.py"), "shell"),
+            (("v9", "desktop", "wake", "wake.py"), "wake"),
             (("v9", "src", "nura_assistant.py"), "assistant")):
         texto = ler(NX, *rel)
         check("%s loga como %s" % (rel[-1], nome),
