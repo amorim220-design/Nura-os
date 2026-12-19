@@ -108,6 +108,7 @@ tem_binario() {
     return 1
 }
 
+
 # Origem conferida antes de qualquer alteracao (e tambem no dry-run,
 # que so le): instalar de uma arvore incompleta deixaria o aparelho
 # com servico apontando para arquivo inexistente.
@@ -184,6 +185,28 @@ conferir_espaco() {
     say "espaco livre OK: ${livre_kb} KB (precisa de ~${necessario_kb} KB)"
 }
 conferir_espaco
+
+# apk de lista: um nome errado/ausente no repo nao pode derrubar a
+# transacao inteira (CANDW/CI: lista TV+som com subpacote -systemd
+# inexistente num repo = bluetoothd nunca instalava). Tenta a lista;
+# se falhar, instala um a um e diz qual ficou de fora. Retorna 0 so
+# se todos entraram; quem chama decide aviso vs falha alta final.
+apk_instala_lista() {
+    if apk add --no-cache "$@"; then
+        return 0
+    fi
+    say "AVISO: apk da lista falhou ($*); tentando um a um"
+    _apk_falhas=""
+    for _pkg in "$@"; do
+        apk add --no-cache "$_pkg" || _apk_falhas="$_apk_falhas $_pkg"
+    done
+    if [ -n "$_apk_falhas" ]; then
+        say "AVISO: pacotes que nao instalaram:$_apk_falhas"
+        return 1
+    fi
+    return 0
+}
+
 
 # UnitPath real do systemd (achado no Nubia em 17/12/2026): a build
 # do aparelho tem UnitPath apenas /run/nura/units, entao unidade
@@ -438,7 +461,7 @@ TV_AUDIO_PKG_OK=1
 if tem_binario pulseaudio && tem_binario bluealsad && tem_binario parec && \
    tem_binario bluetoothd && tem_binario bluetoothctl; then
     say "pacotes TV + som ja presentes (incl. bluetoothd); apk pulado"
-elif apk add --no-cache pulseaudio pulseaudio-utils bluez bluez-systemd bluez-alsa bluez-alsa-systemd bluez-alsa-utils alsa-utils alsa-utils-systemd alsa-plugins-pulse; then
+elif apk_instala_lista pulseaudio pulseaudio-utils bluez bluez-systemd bluez-alsa bluez-alsa-systemd bluez-alsa-utils alsa-utils alsa-utils-systemd alsa-plugins-pulse; then
     say "pacotes TV + som instalados: pulseaudio pulseaudio-utils bluez bluez-alsa alsa-utils"
 else
     TV_AUDIO_PKG_OK=0
@@ -481,7 +504,7 @@ fi
 FERRAMENTAS_PKG_OK=1
 if tem_binario xset && tem_binario rfkill && tem_binario iw; then
     say "xset + rfkill + iw ja presentes; apk pulado"
-elif apk add --no-cache xset rfkill iw; then
+elif apk_instala_lista xset rfkill iw; then
     say "pacotes instalados: xset rfkill iw"
 else
     FERRAMENTAS_PKG_OK=0
@@ -508,7 +531,7 @@ if [ ! -e /usr/lib/gstreamer-1.0/libgstopenh264.so ] && \
 fi
 if [ -z "$CAPTURA_PKGS" ]; then
     say "captura/navegador ja presentes (chromium, libX11, GStreamer/openh264); apk pulado"
-elif apk add --no-cache $CAPTURA_PKGS; then
+elif apk_instala_lista $CAPTURA_PKGS; then
     say "pacotes de captura/navegador instalados:$CAPTURA_PKGS"
 else
     say "AVISO: nao consegui instalar captura/navegador ($CAPTURA_PKGS); a verificacao final vai falhar alto listando o que falta"
