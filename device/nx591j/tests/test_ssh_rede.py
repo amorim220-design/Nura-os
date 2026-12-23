@@ -248,6 +248,9 @@ for trecho in ("packaging/ssh_rede_service.py",
                '"$DEST/ssh_rede_service.py"',
                'FALTA: $dir/nura-ssh-rede.service',
                "authorized_keys NUNCA criado nem sobrescrito",
+               "mkdir -p /home/dev/.ssh",
+               "chmod 0700 /home/dev/.ssh",
+               "for g in video render input audio",
                "sshd DESLIGADO ate o toggle"):
     check("instalador: " + trecho[:52], trecho in inst)
 

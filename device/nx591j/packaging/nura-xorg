@@ -79,6 +79,21 @@ if [ -n "$TOUCH_DEVICE" ] && [ "$TOUCH_WAIT_SECS" -gt 0 ]; then
     done
 fi
 
+# Coleta 23/12/2026: /dev/dri/card0 e renderD128 nascem root:root
+# 0600 (sem udev nesta build) e o dev nao abre o render node.
+# Este wrapper roda como root no boot: concede grupo video (dev ja
+# e membro pelo instalador) 0660 nos nos DRI existentes. Falha aqui
+# nao segura o boot: avisa no log e segue.
+DRI_DIR="${NURA_DRI_DIR:-/dev/dri}"
+for no in "$DRI_DIR"/card* "$DRI_DIR"/renderD*; do
+    [ -c "$no" ] || continue
+    if chgrp video "$no" 2>/dev/null && chmod 0660 "$no" 2>/dev/null; then
+        echo "nura-xorg: $no video 0660" >&2
+    else
+        echo "nura-xorg: AVISO: nao consegui video 0660 em $no" >&2
+    fi
+done
+
 if python3 "$XAUTH_HELPER" --path "$XAUTH_FILE" \
         --owner dev >/dev/null 2>&1; then
     exec "$XORG_BIN" -auth "$XAUTH_FILE" -nolisten tcp "$@"

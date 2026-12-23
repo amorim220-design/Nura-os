@@ -396,7 +396,8 @@ if [ "$DRY" = "1" ]; then
     say "(dry-run) docs apontadas pelas unidades (MODO-JOGO/SSH-REDE-LOCAL/BROKER-ENERGIA/API-NURA) copiadas da raiz do repo para $DEST/docs/"
     say "(dry-run) avatar/wallpaper decodificados do .b64 na instalacao (runtime nao decodifica a cada boot)"
     say "(dry-run) voz Jarvis: apk add --no-cache alsa-utils espeak-ng (falha = aviso; whisper/piper e modelos sao opcionais do dono; sem PCM fisico a voz segue indisponivel)"
-    say "(dry-run) SSH rede local: estado em $STATE/ssh-rede (0700 dev, chave de host propria); ~/.ssh/authorized_keys NUNCA criado nem sobrescrito"
+    say "(dry-run) SSH rede local: estado em $STATE/ssh-rede (0700 dev, chave de host propria); /home/dev/.ssh garantido dev:dev 0700; authorized_keys NUNCA criado nem sobrescrito"
+    say "(dry-run) DRI: dev nos grupos video/render; nura-xorg concede video 0660 em /dev/dri/card* e renderD* no boot (sem udev nesta build)"
     run install -o root -g root -m 0755 "$SRC/packaging/nura-power" /usr/bin/nura-power
     run install -o root -g root -m 0755 "$SRC/packaging/nura-charge-control" /usr/bin/nura-charge-control
     run install -o root -g root -m 0440 "$SRC/packaging/nura-power-sudoers" /etc/sudoers.d/nura-power
@@ -585,8 +586,9 @@ chmod 0700 "$STATE/ssh-rede"
 mkdir -p /var/empty /run/sshd
 chown root:dev "$CONF"
 chmod 0750 "$CONF"
-# grupos minimos do shell: video (fb0), input (toque), audio (amixer)
-for g in video input audio; do
+# grupos minimos do shell: video (fb0 e nos DRI via nura-xorg),
+# render (renderD128), input (toque), audio (amixer)
+for g in video render input audio; do
     getent group "$g" >/dev/null 2>&1 || addgroup -S "$g" 2>/dev/null || true
     addgroup dev "$g" 2>/dev/null || true
 done
@@ -632,6 +634,25 @@ if [ -d /home/dev ] && [ ! -L /home/dev ]; then
     fi
 else
     say "cache Mesa: /home/dev ausente ou symlink; diretorio nao criado (aparelho tem HOME do dev)"
+fi
+# Coleta 23/12/2026: /home/dev/.ssh nem existia, entao a chave do
+# Termius nao tinha onde entrar. Garante so o diretorio dev:dev
+# 0700; authorized_keys NUNCA e criado nem sobrescrito (a chave e
+# do dono). Symlink nao e seguido, mesmo criterio do cache Mesa.
+if [ -d /home/dev ] && [ ! -L /home/dev ]; then
+    if [ -L /home/dev/.ssh ]; then
+        say "AVISO: /home/dev/.ssh e symlink; nao sigo nem corrijo permissao de alvo fora do HOME"
+    elif [ -e /home/dev/.ssh ] && [ ! -d /home/dev/.ssh ]; then
+        say "AVISO: /home/dev/.ssh existe e nao e diretorio; nao apago nem substituo"
+    elif mkdir -p /home/dev/.ssh && \
+         chown dev:dev /home/dev/.ssh && \
+         chmod 0700 /home/dev/.ssh; then
+        say "ssh: /home/dev/.ssh dev:dev 0700 (authorized_keys nao criado)"
+    else
+        say "AVISO: nao consegui garantir /home/dev/.ssh dev:dev 0700"
+    fi
+else
+    say "ssh: /home/dev ausente ou symlink; .ssh nao criado (aparelho tem HOME do dev)"
 fi
 # M10: backup do que sera sobrescrito, antes de sobrescrever.
 if [ -d "$DEST/src" ]; then
