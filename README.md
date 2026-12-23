@@ -1,5 +1,22 @@
 # NURA OS
 
+## English — Project overview
+
+NURA OS is an open-source experiment in extending the useful life of older smartphones by turning them into Linux desktop computers. Its first hardware target is the Nubia Z17 Lite (NX591J), using a postmarketOS-based Linux environment.
+
+**Documented hardware results:** landscape X11 desktop with touch input, virtual keyboard, Chromium, Wi-Fi, USB SSH, Bluetooth audio and experimental 720p TV output through the LD36 adapter. These are development observations, not a production-ready release or a guarantee of compatibility with other phones.
+
+**Development priorities:**
+- Improve desktop stability, touch gestures and suspend/resume reliability.
+- Reduce Chromium and display-streaming CPU load.
+- Validate charging, battery life and Bluetooth reconnection.
+- Improve reproducible tests and document the process of porting to additional devices.
+
+**Contribute:** start with [CONTRIBUTING.md](CONTRIBUTING.md) and the [development journal](DESENVOLVIMENTO.md). Reports, reproducibility checks, documentation translations and device-porting research are welcome. Clearly distinguish simulated tests from physical hardware results.
+
+The web demo on the main branch simulates hardware indicators; the Linux implementation is available in the linked snapshot branch below. See the [license and scope](LICENCIAMENTO.md) for distribution details.
+
+
 O NURA OS explora como usar um celular como computador de mesa. No **Nubia Z17 Lite (NX591J)**, o projeto já inicia uma área de trabalho Linux em paisagem, com janelas, teclado virtual e Chromium. Na prévia em RAM, o LD36 exibiu o Desktop na TV em 720p e o som do Chromium chegou à TV por Bluetooth.
 
 **[Explorar o código Linux](https://github.com/amorim220-design/Nura-os/tree/snapshot/nura-linux-20261213)** · [Histórico do Nubia](https://github.com/amorim220-design/Nura-os/blob/4ee81155e11de57ba069344c6f9fa26489ecb489/device/nx591j/v9/README.md) · [Guia para outros celulares](https://github.com/amorim220-design/Nura-os/blob/4ee81155e11de57ba069344c6f9fa26489ecb489/docs/ports/README.md)
