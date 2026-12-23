@@ -181,4 +181,11 @@ check("timeout padrao 10s com teto de 30s no wrapper",
       and '"$TOUCH_WAIT_SECS" -gt 30' in wrapper
       and "/dev/input/event3" in wrapper)
 
+check("DRI: wrapper concede video 0660 em card/renderD no boot",
+      'DRI_DIR="${NURA_DRI_DIR:-/dev/dri}"' in wrapper
+      and '"$DRI_DIR"/card*' in wrapper
+      and '"$DRI_DIR"/renderD*' in wrapper
+      and 'chgrp video "$no"' in wrapper
+      and 'chmod 0660 "$no"' in wrapper)
+
 print("TODOS OS TESTES PASSARAM (%d checks)" % CHECKS)
