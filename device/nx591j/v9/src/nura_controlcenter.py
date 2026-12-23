@@ -336,11 +336,14 @@ def probe_bluetooth(root=SYS_ROOT):
         state = True
         detail = "rfkill liberado, nenhum adaptador exposto"
 
-    available = os.path.isdir(base) or bool(devices) or bool(tools)
+    # Coleta 23/12/2026: ferramenta instalada nao e controlador.
+    # Sem hci* o cartao dizia "presente" e so errava ao tocar.
+    available = bool(devices)
     reason = ""
     if not available:
-        reason = ("sem /sys/class/bluetooth, sem adaptador hci* e sem "
-                  "bluetoothd/bluez")
+        reason = ("sem controlador Bluetooth (nenhum hci* em %s); "
+                  "bluez/rfkill instalados nao criam controlador"
+                  % base)
     return {"available": available, "reason": reason, "devices": devices,
             "tools": tools, "state": state, "detail": detail}
 
@@ -375,7 +378,10 @@ def probe_brightness(root=SYS_ROOT):
 def probe_volume(root=SYS_ROOT, proc=PROC_ROOT):
     """Detecta controle de volume de verdade (ALSA / Pulse / PipeWire)."""
     asound = os.path.join(proc, "asound")
-    has_alsa = os.path.isdir(asound)
+    # Coleta 23/12/2026: /dev/snd so com timer e sem PCM; /proc/asound
+    # ou ferramenta sozinhos nao sao placa de som. Exige cartao/PCM.
+    has_alsa = any(name.startswith(("card", "pcm"))
+                   for name in _listdir(asound))
     tools = {}
     for name in ("amixer", "pactl", "pulseaudio", "pipewire", "wpctl",
                  "pw-dump"):
@@ -383,10 +389,11 @@ def probe_volume(root=SYS_ROOT, proc=PROC_ROOT):
         if path:
             tools[name] = path
 
-    available = has_alsa or bool(tools)
+    available = has_alsa
     reason = ""
     if not available:
-        reason = ("sem ALSA (/proc/asound) e sem amixer/pulseaudio/pipewire")
+        reason = ("sem placa ALSA com PCM em /proc/asound "
+                  "(ferramenta instalada nao cria PCM)")
 
     percent = None
     muted = None

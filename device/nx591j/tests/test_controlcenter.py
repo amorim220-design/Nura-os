@@ -132,12 +132,9 @@ def _expect_wifi():
 
 
 def _expect_bluetooth():
-    if os.path.isdir("/sys/class/bluetooth"):
-        return True
-    if any(n.startswith("hci") for n in _listdir("/sys/class/bluetooth")):
-        return True
-    return any(_bin(b) for b in ("bluetoothctl", "bluetoothd", "hciconfig",
-                                 "rfkill", "bluez"))
+    # Ferramenta instalada nao e controlador: so hci* conta.
+    return any(n.startswith("hci")
+               for n in _listdir("/sys/class/bluetooth"))
 
 
 def _expect_brightness():
@@ -149,10 +146,9 @@ def _expect_brightness():
 
 
 def _expect_volume():
-    if os.path.isdir("/proc/asound"):
-        return True
-    return any(_bin(b) for b in ("amixer", "pactl", "pulseaudio", "pipewire",
-                                 "wpctl", "pw-dump"))
+    # So cartao/PCM conta; ferramenta instalada nao cria PCM.
+    return any(n.startswith(("card", "pcm"))
+               for n in _listdir("/proc/asound"))
 
 
 def _expect_battery():
